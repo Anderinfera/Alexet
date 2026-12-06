@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -25,8 +24,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.ander.alexet.R
+import dev.ander.alexet.ui.theme.tabular
+
+private val VideoPillScrim = Color.Black.copy(alpha = 0.62f)
+
+private val VideoDurationTextStyle = TextStyle(
+    fontSize = 11.sp,
+    lineHeight = 14.sp,
+    fontWeight = FontWeight.Medium,
+    letterSpacing = 0.1.sp,
+    fontFeatureSettings = "tnum",
+)
 
 /**
  * A small round indicator on a folder or file tile. Material You tonal colours on a solid
@@ -42,15 +55,16 @@ fun TileBadge(
 ) {
     Box(
         modifier = modifier
-            .size(26.dp)
-            .background(container, CircleShape),
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(container),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = content,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(15.dp),
         )
     }
 }
@@ -92,6 +106,55 @@ fun VideoBadge(modifier: Modifier = Modifier) = TileBadge(
     modifier = modifier,
 )
 
+/**
+ * Google Photos-style unified video indicator pill: compact dark translucent circle/pill
+ * with crisp white play icon and optional tabular duration text.
+ */
+@Composable
+fun VideoDurationPill(
+    durationText: String?,
+    modifier: Modifier = Modifier,
+) {
+    if (durationText == null) {
+        Box(
+            modifier = modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(VideoPillScrim),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        return
+    }
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(VideoPillScrim)
+            .padding(start = 5.dp, end = 7.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.PlayArrow,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = durationText,
+            style = VideoDurationTextStyle,
+            color = Color.White,
+            maxLines = 1,
+        )
+    }
+}
+
 /** File or folder still downloading, with how far it got when that is known. */
 @Composable
 fun DownloadBadge(modifier: Modifier = Modifier, percent: Int? = null) {
@@ -109,10 +172,10 @@ fun DownloadBadge(modifier: Modifier = Modifier, percent: Int? = null) {
     }
     Row(
         modifier = modifier
-            .height(26.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .height(24.dp)
+            .clip(CircleShape)
             .background(container)
-            .padding(start = 5.dp, end = 7.dp),
+            .padding(start = 6.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -120,12 +183,13 @@ fun DownloadBadge(modifier: Modifier = Modifier, percent: Int? = null) {
             imageVector = Icons.Rounded.FileDownload,
             contentDescription = stringResource(R.string.downloading),
             tint = content,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(14.dp),
         )
         Text(
             text = "$percent%",
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall.tabular(),
             color = content,
+            maxLines = 1,
         )
     }
 }

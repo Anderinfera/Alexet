@@ -6,14 +6,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -303,33 +300,25 @@ fun MediaThumbnail(
         if (isFavorite) {
             FavoriteBadge(
                 Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.BottomStart)
                     .padding(6.dp),
             )
         }
         if (media.isVideo && showPlayIcon) {
-            VideoBadge(
-                Modifier
+            val durationText = if (showDuration && durationMs > 0L) {
+                formatDuration(durationMs, durationFormat)
+            } else {
+                null
+            }
+            VideoDurationPill(
+                durationText = durationText,
+                modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp),
             )
-            if (showDuration && durationMs > 0) {
-                Text(
-                    text = formatDuration(durationMs, durationFormat),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .background(MaterialTheme.colorScheme.secondaryContainer, DurationPillShape)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
         }
     }
 }
-
-private val DurationPillShape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
 
 fun formatDuration(
     ms: Long,
@@ -429,10 +418,11 @@ fun SquareThumbnail(
     thumbGeneration: Int = LocalFolderThumbEpoch.current,
     skipLoad: Boolean = false,
     showDuration: Boolean = true,
+    shape: Shape = MaterialTheme.shapes.medium,
 ) {
     if (media.isOtherFile) {
         // Documents, archives, apps…: their own tile (type icon, preview, type badge).
-        OtherFileThumbnail(media = media, modifier = modifier)
+        OtherFileThumbnail(media = media, modifier = modifier, shape = shape)
         return
     }
     MediaThumbnail(
@@ -440,6 +430,7 @@ fun SquareThumbnail(
         modifier = modifier.aspectRatio(1f),
         showPlayIcon = showPlayIcon,
         showDuration = showDuration,
+        shape = shape,
         isFavorite = isFavorite,
         thumbGeneration = thumbGeneration,
         skipLoad = skipLoad,

@@ -38,11 +38,13 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.AnimatedContent as ComposeAnimatedContent
 import androidx.compose.animation.AnimatedVisibility as ComposeAnimatedVisibility
 import androidx.compose.animation.Crossfade as ComposeCrossfade
+import androidx.compose.animation.animateColorAsState as composeAnimateColorAsState
 import androidx.compose.animation.animateContentSize as composeAnimateContentSize
 import androidx.compose.animation.core.animateDpAsState as composeAnimateDpAsState
 import androidx.compose.animation.core.animateFloatAsState as composeAnimateFloatAsState
@@ -343,3 +345,20 @@ fun animateDpAsState(
     label = label,
     finishedListener = finishedListener,
 )
+
+@Composable
+fun animateColorAsState(
+    targetValue: Color,
+    animationSpec: AnimationSpec<Color> = spring(),
+    label: String = "ColorAnimation",
+    finishedListener: ((Color) -> Unit)? = null,
+): State<Color> = if (LocalLightMode.current) {
+    rememberUpdatedState(targetValue)
+} else {
+    composeAnimateColorAsState(
+        targetValue = targetValue,
+        animationSpec = animationSpec,
+        label = label,
+        finishedListener = finishedListener,
+    )
+}

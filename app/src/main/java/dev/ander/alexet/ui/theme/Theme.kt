@@ -23,6 +23,7 @@ private val lightScheme = expressiveLightColorScheme().copy(
     onPrimary = onPrimaryLight,
     primaryContainer = primaryContainerLight,
     onPrimaryContainer = onPrimaryContainerLight,
+    inversePrimary = inversePrimaryLight,
     secondary = secondaryLight,
     onSecondary = onSecondaryLight,
     secondaryContainer = secondaryContainerLight,
@@ -37,7 +38,23 @@ private val lightScheme = expressiveLightColorScheme().copy(
     onSurface = onSurfaceLight,
     surfaceVariant = surfaceVariantLight,
     onSurfaceVariant = onSurfaceVariantLight,
+    surfaceTint = primaryLight,
+    inverseSurface = inverseSurfaceLight,
+    inverseOnSurface = inverseOnSurfaceLight,
+    error = errorLight,
+    onError = onErrorLight,
+    errorContainer = errorContainerLight,
+    onErrorContainer = onErrorContainerLight,
     outline = outlineLight,
+    outlineVariant = outlineVariantLight,
+    scrim = scrimLight,
+    surfaceDim = surfaceDimLight,
+    surfaceBright = surfaceBrightLight,
+    surfaceContainerLowest = surfaceContainerLowestLight,
+    surfaceContainerLow = surfaceContainerLowLight,
+    surfaceContainer = surfaceContainerLight,
+    surfaceContainerHigh = surfaceContainerHighLight,
+    surfaceContainerHighest = surfaceContainerHighestLight,
 )
 
 private val darkScheme = darkColorScheme(
@@ -45,6 +62,7 @@ private val darkScheme = darkColorScheme(
     onPrimary = onPrimaryDark,
     primaryContainer = primaryContainerDark,
     onPrimaryContainer = onPrimaryContainerDark,
+    inversePrimary = inversePrimaryDark,
     secondary = secondaryDark,
     onSecondary = onSecondaryDark,
     secondaryContainer = secondaryContainerDark,
@@ -59,17 +77,53 @@ private val darkScheme = darkColorScheme(
     onSurface = onSurfaceDark,
     surfaceVariant = surfaceVariantDark,
     onSurfaceVariant = onSurfaceVariantDark,
+    surfaceTint = primaryDark,
+    inverseSurface = inverseSurfaceDark,
+    inverseOnSurface = inverseOnSurfaceDark,
+    error = errorDark,
+    onError = onErrorDark,
+    errorContainer = errorContainerDark,
+    onErrorContainer = onErrorContainerDark,
     outline = outlineDark,
+    outlineVariant = outlineVariantDark,
+    scrim = scrimDark,
+    surfaceDim = surfaceDimDark,
+    surfaceBright = surfaceBrightDark,
+    surfaceContainerLowest = surfaceContainerLowestDark,
+    surfaceContainerLow = surfaceContainerLowDark,
+    surfaceContainer = surfaceContainerDark,
+    surfaceContainerHigh = surfaceContainerHighDark,
+    surfaceContainerHighest = surfaceContainerHighestDark,
 )
 
 val AlexetShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(36.dp),
-    largeIncreased = RoundedCornerShape(36.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+    largeIncreased = RoundedCornerShape(32.dp),
 )
+
+/**
+ * Shared spacing, corner radius, and overlay tokens so grids, grouped cards,
+ * dialogs, and sheets across the app stay visually cohesive.
+ */
+object AlexetDesignTokens {
+    val MediaGridGap = 3.dp
+    val MediaTileCorner = 4.dp
+    val FolderGridGap = 4.dp
+    val FolderCardCorner = 16.dp
+    val GroupOuterCorner = 24.dp
+    val GroupInnerCorner = 6.dp
+    val GroupItemGap = 2.dp
+    val DialogCorner = 28.dp
+    val SheetCorner = 28.dp
+}
+
+val MEDIA_GRID_GAP = AlexetDesignTokens.MediaGridGap
+val MEDIA_TILE_CORNER = AlexetDesignTokens.MediaTileCorner
+val FOLDER_CARD_CORNER = AlexetDesignTokens.FolderCardCorner
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -95,6 +149,7 @@ fun AlexetTheme(
         colorScheme = colorScheme,
         motionScheme = motionScheme,
         shapes = AlexetShapes,
+        typography = AlexetTypography,
         content = content,
     )
 }

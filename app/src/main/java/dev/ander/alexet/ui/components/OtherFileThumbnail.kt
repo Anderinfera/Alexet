@@ -17,20 +17,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.FontDownload
-import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.TableChart
@@ -46,7 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -77,22 +79,24 @@ import java.io.File
 /** Colour and icon of a kind of file. */
 private class KindStyle(val color: Color, val icon: ImageVector)
 
+private val DarkBadgeInk = Color(0xFF1C1B1F)
+
 private fun styleOf(kind: OtherFiles.Kind, extension: String): KindStyle = when (kind) {
-    OtherFiles.Kind.PDF -> KindStyle(Color(0xFFE53935), Icons.Rounded.PictureAsPdf)
-    OtherFiles.Kind.WORD -> KindStyle(Color(0xFF1E88E5), Icons.Rounded.Description)
-    OtherFiles.Kind.SHEET -> KindStyle(Color(0xFF43A047), Icons.Rounded.TableChart)
+    OtherFiles.Kind.PDF -> KindStyle(Color(0xFFD32F2F), Icons.Rounded.PictureAsPdf)
+    OtherFiles.Kind.WORD -> KindStyle(Color(0xFF1976D2), Icons.Rounded.Description)
+    OtherFiles.Kind.SHEET -> KindStyle(Color(0xFF2E7D32), Icons.Rounded.TableChart)
     OtherFiles.Kind.SLIDES -> KindStyle(Color(0xFFFB8C00), Icons.Rounded.Slideshow)
-    OtherFiles.Kind.TEXT -> KindStyle(Color(0xFF78909C), Icons.Rounded.Article)
-    OtherFiles.Kind.CODE -> KindStyle(Color(0xFF7E57C2), Icons.Rounded.Code)
-    OtherFiles.Kind.EBOOK -> KindStyle(Color(0xFF8D6E63), Icons.Rounded.MenuBook)
+    OtherFiles.Kind.TEXT -> KindStyle(Color(0xFF546E7A), Icons.AutoMirrored.Rounded.Article)
+    OtherFiles.Kind.CODE -> KindStyle(Color(0xFF673AB7), Icons.Rounded.Code)
+    OtherFiles.Kind.EBOOK -> KindStyle(Color(0xFF6D4C41), Icons.AutoMirrored.Rounded.MenuBook)
     OtherFiles.Kind.ARCHIVE -> KindStyle(Color(0xFFF9A825), Icons.Rounded.FolderZip)
     OtherFiles.Kind.APP -> KindStyle(
-        Color(0xFF00897B),
+        Color(0xFF00796B),
         if (extension.startsWith("apk") || extension == "xapk" || extension == "aab") Icons.Rounded.Android else Icons.Rounded.Apps,
     )
-    OtherFiles.Kind.AUDIO -> KindStyle(Color(0xFFD81B60), Icons.Rounded.AudioFile)
-    OtherFiles.Kind.FONT -> KindStyle(Color(0xFF546E7A), Icons.Rounded.FontDownload)
-    OtherFiles.Kind.OTHER -> KindStyle(Color(0xFF607D8B), Icons.Rounded.InsertDriveFile)
+    OtherFiles.Kind.AUDIO -> KindStyle(Color(0xFFC2185B), Icons.Rounded.AudioFile)
+    OtherFiles.Kind.FONT -> KindStyle(Color(0xFF455A64), Icons.Rounded.FontDownload)
+    OtherFiles.Kind.OTHER -> KindStyle(Color(0xFF546E7A), Icons.AutoMirrored.Rounded.InsertDriveFile)
 }
 
 /** Colour and icon for any file name (also photos and videos), e.g. rows of an archive's contents. */
@@ -118,24 +122,35 @@ private fun hasPreview(kind: OtherFiles.Kind, extension: String): Boolean = when
  * PDF page is never taken for a photo.
  */
 @Composable
-fun OtherFileThumbnail(media: GalleryMedia, modifier: Modifier = Modifier) {
+fun OtherFileThumbnail(
+    media: GalleryMedia,
+    modifier: Modifier = Modifier,
+    shape: Shape = MaterialTheme.shapes.medium,
+) {
     val extension = remember(media.displayName) { OtherFiles.extensionOf(media.displayName) }
     val kind = remember(media.displayName) { OtherFiles.kindOf(media.displayName) }
     val style = remember(kind, extension) { styleOf(kind, extension) }
     val label = extension.uppercase().take(5).ifEmpty { "?" }
     val context = LocalContext.current
     val path = media.absolutePath
-    val request = remember(path, media.dateModifiedMs, media.sizeBytes) {
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val isTextPreview = kind == OtherFiles.Kind.TEXT || kind == OtherFiles.Kind.CODE
+    val darkTextPreview = isTextPreview && isDarkSurface
+    val request = remember(path, media.dateModifiedMs, media.sizeBytes, darkTextPreview) {
         if (path == null || !hasPreview(kind, extension)) {
             null
         } else {
-            val key = "other-${path}-${media.dateModifiedMs}-${media.sizeBytes}"
+            val key = if (darkTextPreview) {
+                "other-${path}-${media.dateModifiedMs}-${media.sizeBytes}-d"
+            } else {
+                "other-${path}-${media.dateModifiedMs}-${media.sizeBytes}"
+            }
             ImageRequest.Builder(context)
-                .data(OtherFilePreview(path))
+                .data(OtherFilePreview(path, dark = darkTextPreview))
                 .memoryCacheKey(key)
                 .diskCacheKey(key)
                 .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(if (isTextPreview) CachePolicy.DISABLED else CachePolicy.ENABLED)
                 .precision(coil3.size.Precision.INEXACT)
                 .size(Size(PREVIEW_PX, PREVIEW_PX))
                 .build()
@@ -147,7 +162,7 @@ fun OtherFileThumbnail(media: GalleryMedia, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(MaterialTheme.shapes.medium)
+            .clip(shape)
             .background(tint),
     ) {
         if (!previewShown) {
@@ -190,7 +205,7 @@ fun OtherFileThumbnail(media: GalleryMedia, modifier: Modifier = Modifier) {
             color = style.color,
             icon = style.icon,
             modifier = Modifier
-                .align(Alignment.TopStart)
+                .align(Alignment.TopEnd)
                 .padding(5.dp),
         )
     }
@@ -199,19 +214,21 @@ fun OtherFileThumbnail(media: GalleryMedia, modifier: Modifier = Modifier) {
 /** "PDF", "APK"…: on every file tile, also over a preview. */
 @Composable
 private fun FileTypeBadge(label: String, color: Color, icon: ImageVector, modifier: Modifier = Modifier) {
+    val contentColor = if (color.luminance() > 0.30f) DarkBadgeInk else Color.White
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .background(color)
-            .padding(horizontal = 4.dp, vertical = 1.dp),
+            .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(11.dp))
         Text(
             text = label,
-            color = Color.White,
+            color = contentColor,
             fontSize = 9.sp,
+            lineHeight = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
@@ -219,7 +236,7 @@ private fun FileTypeBadge(label: String, color: Color, icon: ImageVector, modifi
 }
 
 /** Coil model for the preview of a non-photo file. */
-data class OtherFilePreview(val path: String)
+data class OtherFilePreview(val path: String, val dark: Boolean = false)
 
 private const val PREVIEW_PX = 384
 
@@ -250,7 +267,7 @@ class OtherFilePreviewFetcher(
                 when (kind) {
                     OtherFiles.Kind.PDF -> pdfFirstPage(file, size)
                     OtherFiles.Kind.APP -> apkIcon(options.context, file, size)
-                    OtherFiles.Kind.TEXT, OtherFiles.Kind.CODE -> textLines(file, size)
+                    OtherFiles.Kind.TEXT, OtherFiles.Kind.CODE -> textLines(file, size, dark = data.dark)
                     else -> null
                 }
             }.getOrNull()
@@ -295,7 +312,7 @@ class OtherFilePreviewFetcher(
         return bmp
     }
 
-    private fun textLines(file: File, size: Int): Bitmap? {
+    private fun textLines(file: File, size: Int, dark: Boolean): Bitmap? {
         val buffer = ByteArray(TEXT_PREVIEW_BYTES)
         val read = file.inputStream().use { input ->
             var done = 0
@@ -314,9 +331,11 @@ class OtherFilePreviewFetcher(
         val lines = text.replace("\r", "").replace("\t", "  ").lines().take(TEXT_PREVIEW_LINES)
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        canvas.drawColor(android.graphics.Color.rgb(250, 250, 248))
+        val bgColor = if (dark) android.graphics.Color.rgb(28, 32, 35) else android.graphics.Color.rgb(248, 250, 251)
+        val fgColor = if (dark) android.graphics.Color.rgb(212, 220, 224) else android.graphics.Color.rgb(45, 52, 58)
+        canvas.drawColor(bgColor)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(55, 60, 66)
+            color = fgColor
             typeface = Typeface.MONOSPACE
             textSize = size / 15f
         }
