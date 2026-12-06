@@ -8,6 +8,8 @@ import dev.ander.alexet.data.videoeditor.VideoExportConfig
 import dev.ander.alexet.data.videoeditor.VideoExportPlanner
 import dev.ander.alexet.data.videoeditor.VideoProjectAspectRatio
 import dev.ander.alexet.data.videoeditor.VideoProjectState
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -41,9 +43,11 @@ data class QuickEditSettings(
  * Where a video's quick edit is being made: its new copy at [outputPath], written where it will
  * stay; null when the original is replaced (or the copy is made elsewhere first).
  */
+@androidx.compose.runtime.Immutable
 data class QuickEditTarget(val source: GalleryMedia, val outputPath: String?)
 
 /** A photo or video as quick edit needs it. */
+@androidx.compose.runtime.Immutable
 data class QuickEditSource(
     /** With [width] and [height] as read from the file. */
     val media: GalleryMedia,
@@ -254,18 +258,38 @@ object QuickEdit {
      * The first of [options] (best first) and the highest quality whose [sizeAt] is at most
      * [targetBytes]. When none gets there: the last option at the lowest quality (the smallest file).
      */
-    suspend fun <T> fitToSize(targetBytes: Long, options: List<T>, sizeAt: suspend (T, Int) -> Long): Fit<T>? {
-        if (options.isEmpty()) return null
-        for (option in options) {
-            if (sizeAt(option, MIN_QUALITY) > targetBytes) continue
-            var low = MIN_QUALITY
-            var high = MAX_QUALITY
-            while (low < high) {
-                val mid = (low + high + 1) / 2
-                if (sizeAt(option, mid) <= targetBytes) low = mid else high = mid - 1
+    suspend fun <T> fitToSize(targetBytes: Long, options: List<T>, sizeAt: suspend (T, Int) -> Long): Fit<T>? =
+        coroutineScope {
+            if (options.isEmpty()) return@coroutineScope null
+            for (option in options) {
+                if (sizeAt(option, MIN_QUALITY) > targetBytes) continue
+                var low = MIN_QUALITY
+                var high = MAX_QUALITY
+                // Parallel 3-way (trisection) search: evaluates 2 interior points concurrently per round,
+                // cutting convergence from ~7 sequential encodes down to ~4 rounds.
+                while (high - low >= 4) {
+                    val step = (high - low) / 3
+                    val m1 = low + step
+                    val m2 = high - step
+                    val d1 = async { sizeAt(option, m1) <= targetBytes }
+                    val d2 = async { sizeAt(option, m2) <= targetBytes }
+                    val ok1 = d1.await()
+                    val ok2 = d2.await()
+                    when {
+                        ok2 -> low = m2
+                        ok1 -> {
+                            low = m1
+                            high = m2 - 1
+                        }
+                        else -> high = m1 - 1
+                    }
+                }
+                while (low < high) {
+                    val mid = (low + high + 1) / 2
+                    if (sizeAt(option, mid) <= targetBytes) low = mid else high = mid - 1
+                }
+                return@coroutineScope Fit(option, low, reached = true)
             }
-            return Fit(option, low, reached = true)
+            Fit(options.last(), MIN_QUALITY, reached = false)
         }
-        return Fit(options.last(), MIN_QUALITY, reached = false)
-    }
 }

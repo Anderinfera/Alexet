@@ -24,14 +24,14 @@ class MediaIndexStore(context: Context) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(CREATE_MEDIA)
             db.execSQL(CREATE_INDEX_DATE_ADDED)
-            db.execSQL(CREATE_INDEX_BUCKET_ID)
             db.execSQL(CREATE_META)
         }
 
         override fun onOpen(db: SQLiteDatabase) {
             super.onOpen(db)
-            db.execSQL(CREATE_INDEX_DATE_ADDED)
-            db.execSQL(CREATE_INDEX_BUCKET_ID)
+            if (!db.isReadOnly) {
+                runCatching { db.rawQuery("PRAGMA synchronous = NORMAL", null).use { it.moveToFirst() } }
+            }
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -62,6 +62,11 @@ class MediaIndexStore(context: Context) {
                 null,
                 "date_added DESC",
             ).use { c ->
+                // Default 2 MB CursorWindow refills from row 0 (quadratic stepping for ~31k rows).
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    (c as? android.database.AbstractWindowedCursor)?.window =
+                        android.database.CursorWindow("media_index", 24L shl 20)
+                }
                 val id = c.getColumnIndexOrThrow("id")
                 val uri = c.getColumnIndexOrThrow("uri")
                 val name = c.getColumnIndexOrThrow("display_name")
@@ -80,12 +85,14 @@ class MediaIndexStore(context: Context) {
                 val absPath = c.getColumnIndexOrThrow("absolute_path")
                 val rawBucket = c.getColumnIndexOrThrow("raw_bucket_id")
                 out.ensureCapacity(c.count)
+                val internPool = HashMap<String, String>(256)
+                fun intern(s: String): String = if (s.isEmpty()) "" else internPool.getOrPut(s) { s }
                 while (c.moveToNext()) {
                     val parsed = runCatching { Uri.parse(c.getString(uri)) }.getOrNull() ?: continue
                     val displayName = c.getString(name).orEmpty()
                     val storedMime = c.getString(mime)
                     // Also for files saved before wrong system types were corrected.
-                    val mimeType = NomediaScanner.mediaMimeOf(storedMime, displayName).orEmpty()
+                    val mimeType = intern(NomediaScanner.mediaMimeOf(storedMime, displayName).orEmpty())
                     if (onMimeCorrected != null && mimeType != storedMime) onMimeCorrected()
                     out += GalleryMedia(
                         id = c.getLong(id),
@@ -100,8 +107,8 @@ class MediaIndexStore(context: Context) {
                         height = c.getInt(height),
                         durationMs = c.getLong(duration),
                         bucketId = c.getLong(bucketId),
-                        bucketName = c.getString(bucketName).orEmpty(),
-                        relativePath = c.getString(relPath).orEmpty(),
+                        bucketName = intern(c.getString(bucketName).orEmpty()),
+                        relativePath = intern(c.getString(relPath).orEmpty()),
                         isHidden = c.getInt(hidden) != 0,
                         absolutePath = if (c.isNull(absPath)) null else c.getString(absPath),
                         rawBucketId = c.getLong(rawBucket),
@@ -166,12 +173,12 @@ class MediaIndexStore(context: Context) {
         while (d < deleteList.size) {
             val end = minOf(d + CHUNK, deleteList.size)
             transaction(db) {
-                val stmt = db.compileStatement("DELETE FROM media WHERE id = ?")
-                for (i in d until end) {
-                    stmt.bindLong(1, deleteList[i])
-                    stmt.executeUpdateDelete()
+                db.compileStatement("DELETE FROM media WHERE id = ?").use { stmt ->
+                    for (i in d until end) {
+                        stmt.bindLong(1, deleteList[i])
+                        stmt.executeUpdateDelete()
+                    }
                 }
-                stmt.close()
             }
             d = end
             pause()
@@ -180,9 +187,9 @@ class MediaIndexStore(context: Context) {
         while (u < upserts.size) {
             val end = minOf(u + CHUNK, upserts.size)
             transaction(db) {
-                val stmt = db.compileStatement(UPSERT)
-                for (i in u until end) bindAndInsert(stmt, upserts[i])
-                stmt.close()
+                db.compileStatement(UPSERT).use { stmt ->
+                    for (i in u until end) bindAndInsert(stmt, upserts[i])
+                }
             }
             u = end
             pause()
@@ -200,9 +207,9 @@ class MediaIndexStore(context: Context) {
         val db = helper.writableDatabase
         transaction(db) {
             db.delete("media", null, null)
-            val stmt = db.compileStatement(UPSERT)
-            for (item in items) bindAndInsert(stmt, item)
-            stmt.close()
+            db.compileStatement(UPSERT).use { stmt ->
+                for (item in items) bindAndInsert(stmt, item)
+            }
             generations.forEach { (volume, gen) -> putMeta(db, "$KEY_GENERATION_PREFIX$volume", gen) }
             putMeta(db, KEY_LAST_FULL, fullReconcileAt)
         }
@@ -230,17 +237,17 @@ class MediaIndexStore(context: Context) {
                 }
             }
             if (stale.isNotEmpty()) {
-                val del = db.compileStatement("DELETE FROM media WHERE id = ?")
-                for (id in stale) {
-                    del.bindLong(1, id)
-                    del.executeUpdateDelete()
+                db.compileStatement("DELETE FROM media WHERE id = ?").use { del ->
+                    for (id in stale) {
+                        del.bindLong(1, id)
+                        del.executeUpdateDelete()
+                    }
                 }
-                del.close()
             }
             if (upserts.isNotEmpty()) {
-                val stmt = db.compileStatement(UPSERT)
-                for (item in upserts) bindAndInsert(stmt, item)
-                stmt.close()
+                db.compileStatement(UPSERT).use { stmt ->
+                    for (item in upserts) bindAndInsert(stmt, item)
+                }
             }
             generations.forEach { (volume, gen) -> putMeta(db, "$KEY_GENERATION_PREFIX$volume", gen) }
             putMeta(db, KEY_LAST_FULL, fullReconcileAt)

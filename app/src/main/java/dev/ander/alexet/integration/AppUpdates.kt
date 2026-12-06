@@ -158,7 +158,8 @@ object AppUpdates {
         _state.value = State.Downloading(release, 0f)
         try {
             val apk = withContext(Dispatchers.IO) { download(app, release) }
-            if (!signedLikeThisApp(app, apk)) {
+            val signedOk = withContext(Dispatchers.IO) { signedLikeThisApp(app, apk) }
+            if (!signedOk) {
                 Log.w(TAG, "downloaded APK is signed differently, not installed")
                 apk.delete()
                 _state.value = State.Failed(release)

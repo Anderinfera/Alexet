@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -33,6 +34,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /** Drag of one edge of a timeline item: finger movement in px. */
+@Immutable
 internal class EdgeDrag(
     val onStart: () -> Unit,
     val onDrag: (Float) -> Unit,
@@ -43,7 +45,16 @@ internal class EdgeDrag(
  * Whether an edge can still grow ([canGrow]: more of the source left, not at the start of the
  * timeline) and the free space before the next item on its track ([roomPx]; null = none there).
  */
-internal class EdgeRoom(val canGrow: Boolean, val roomPx: Float?)
+@Immutable
+internal data class EdgeRoom(val canGrow: Boolean, val roomPx: Float?)
+
+@Immutable
+internal data class EdgeHandleKey(val itemId: String, val pxPerMs: Float, val slot: String)
+
+private val InnerStartShape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp)
+private val InnerEndShape = RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)
+private val OuterStartShape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp)
+private val OuterEndShape = RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp)
 
 /** Handle outside a selected item, for items too short to grab by their edges. */
 private val OUTER_HANDLE_WIDTH = 14.dp
@@ -58,7 +69,8 @@ private val WAVE_MIN_WIDTH = 8.dp
  */
 @Composable
 internal fun EdgeHandles(
-    itemKey: Any,
+    itemId: String,
+    pxPerMs: Float,
     leftDp: Dp,
     widthDp: Dp,
     selected: Boolean,
@@ -73,18 +85,18 @@ internal fun EdgeHandles(
     val inner = minOf(innerWidth, widthDp / 3)
     val innerColor = if (selected) color else Color.White.copy(alpha = 0.55f)
     EdgeHandle(
-        key = itemKey to "inner-start",
+        key = EdgeHandleKey(itemId, pxPerMs, "inner-start"),
         modifier = Modifier.offset(x = leftDp).width(inner),
         color = innerColor,
-        shape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp),
+        shape = InnerStartShape,
         drag = startDrag,
         grip = false,
     )
     EdgeHandle(
-        key = itemKey to "inner-end",
+        key = EdgeHandleKey(itemId, pxPerMs, "inner-end"),
         modifier = Modifier.offset(x = leftDp + widthDp - inner).width(inner),
         color = innerColor,
-        shape = RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp),
+        shape = InnerEndShape,
         drag = endDrag,
         grip = false,
     )
@@ -95,10 +107,10 @@ internal fun EdgeHandles(
         val room = startRoom.roomPx
         if (room == null || room >= outerPx) {
             EdgeHandle(
-                key = itemKey to "outer-start",
+                key = EdgeHandleKey(itemId, pxPerMs, "outer-start"),
                 modifier = Modifier.offset(x = leftDp - OUTER_HANDLE_WIDTH).width(OUTER_HANDLE_WIDTH),
                 color = color,
-                shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp),
+                shape = OuterStartShape,
                 drag = startDrag,
                 grip = true,
             )
@@ -111,10 +123,10 @@ internal fun EdgeHandles(
         val room = endRoom.roomPx
         if (room == null || room >= outerPx) {
             EdgeHandle(
-                key = itemKey to "outer-end",
+                key = EdgeHandleKey(itemId, pxPerMs, "outer-end"),
                 modifier = Modifier.offset(x = leftDp + widthDp).width(OUTER_HANDLE_WIDTH),
                 color = color,
-                shape = RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp),
+                shape = OuterEndShape,
                 drag = endDrag,
                 grip = true,
             )
@@ -127,7 +139,7 @@ internal fun EdgeHandles(
 
 @Composable
 private fun EdgeHandle(
-    key: Any,
+    key: EdgeHandleKey,
     modifier: Modifier,
     color: Color,
     shape: Shape,
@@ -185,6 +197,7 @@ private fun EdgeWave(centerDp: Dp, gapDp: Dp, color: Color) {
 @Composable
 private fun EdgeWaveCanvas(centerDp: Dp, gapDp: Dp, color: Color, phase: () -> Float) {
     val width = maxOf(gapDp, WAVE_MIN_WIDTH)
+    val path = androidx.compose.runtime.remember { Path() }
     Canvas(
         modifier = Modifier
             .offset(x = centerDp - width / 2)
@@ -196,7 +209,7 @@ private fun EdgeWaveCanvas(centerDp: Dp, gapDp: Dp, color: Color, phase: () -> F
         val cx = size.width / 2f
         val steps = 24
         val shift = phase()
-        val path = Path()
+        path.reset()
         for (i in 0..steps) {
             val y = size.height * i / steps
             val x = cx + amplitude * sin(shift + (y / size.height) * 4f * PI.toFloat())

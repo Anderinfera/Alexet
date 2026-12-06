@@ -1,7 +1,10 @@
 package dev.ander.alexet.ui.player
 
 import android.content.res.Configuration
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import dev.ander.alexet.ui.components.DialogIconBadge
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -74,11 +77,17 @@ fun PlayerShortcutsDialog(
                 .widthIn(max = if (landscape) 640.dp else 440.dp),
         ) {
             Column(modifier = Modifier.padding(vertical = 20.dp)) {
-                Text(
-                    text = stringResource(R.string.player_shortcuts),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                Row(
                     modifier = Modifier.padding(horizontal = 24.dp),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    DialogIconBadge(icon = Icons.Rounded.Tune, highlighted = true)
+                    Text(
+                        text = stringResource(R.string.player_shortcuts),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f, fill = false)
@@ -132,20 +141,24 @@ private fun ShortcutRow(
 ) {
     val on = number != null
     val (icon, label) = shortcut.dialogEntry()
+    val colors = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (on) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else Color.Transparent,
+        shape = RoundedCornerShape(16.dp),
+        color = if (on) colors.primaryContainer.copy(alpha = 0.28f) else colors.surfaceContainer,
+        border = BorderStroke(
+            1.dp,
+            if (on) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant.copy(alpha = 0.35f),
+        ),
         modifier = modifier.toggleable(value = on, role = Role.Checkbox, onValueChange = onToggle),
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            DialogIconBadge(
+                icon = icon,
+                highlighted = on,
             )
             Text(
                 text = stringResource(label),

@@ -47,6 +47,7 @@ enum class PlayerShortcut {
     }
 }
 
+@androidx.compose.runtime.Immutable
 data class AnderLineConfig(
     val useMaterialYouControls: Boolean = true,
     val visibleShortcuts: Set<PlayerShortcut> = PlayerShortcut.DEFAULT_VISIBLE,
@@ -262,7 +263,7 @@ fun rememberAnderLineConfig(): AnderLineConfig {
     var config by remember { mutableStateOf(AnderLineConfig()) }
 
     val activity = context as? android.app.Activity
-    val configKey = activity?.hashCode() ?: System.nanoTime()
+    val configKey = activity?.hashCode() ?: 0
     LaunchedEffect(configKey) {
         withContext(Dispatchers.IO) {
             val fetched = AnderLineClient.fetchLocalConfig(context)

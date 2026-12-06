@@ -84,6 +84,8 @@ class MainActivity : FragmentActivity() {
             }
         }
         startFrameMonitor()
+        // Pre-open Coil's disk cache journal off Main so first cover thumbnails don't wait on it.
+        Thread({ runCatching { coil3.SingletonImageLoader.get(applicationContext).diskCache } }, "CoilDiskWarmup").start()
     }
 
     override fun onDestroy() {
@@ -98,6 +100,7 @@ class MainActivity : FragmentActivity() {
     private fun foldersFirstShown() {
         val slow = FrameMonitor.isTooSlow(frameMonitor?.recentAverageGapMs())
         frameMonitor?.stop()
+        if (!Log.enabled) frameMonitor = null
         viewModel.onFoldersFirstShown(slow)
     }
 
@@ -134,6 +137,7 @@ class MainActivity : FragmentActivity() {
         // A change from the last moment is otherwise written ~120 ms later; the system may kill a
         // stopped app before that.
         dev.ander.alexet.data.AppGraph.settings(this).flushInBackground()
+        dev.ander.alexet.data.FolderUsage.flush(this)
         lastVisibleFrom = visibleSince
         lastVisibleUntil = System.currentTimeMillis()
         visibleSince = 0L

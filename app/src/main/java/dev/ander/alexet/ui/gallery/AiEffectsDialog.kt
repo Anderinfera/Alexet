@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import dev.ander.alexet.ui.components.DialogMessageCard
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -593,7 +595,19 @@ private fun ColorsEditor(
     deleting?.let { index ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            text = { Text(stringResource(R.string.ai_palette_delete_confirm)) },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            text = {
+                DialogMessageCard(
+                    text = stringResource(R.string.ai_palette_delete_confirm),
+                    isDestructive = true,
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null

@@ -380,6 +380,9 @@
     <string name="show_all_files_body">Folders also show documents, archives, apps and other files, not only photos and videos. One folder at a time: its menu</string>
     <string name="show_other_file_folders_title">Also show folders with other files</string>
     <string name="show_other_file_folders_body">Folders without photos (e.g. Documents) appear in the folder list</string>
+    <string name="hide_raw_files_title">Hide RAW photos</string>
+    <string name="hide_raw_files_body">Hides RAW files (e.g. DNG saved by the camera alongside JPEG) in folders and search</string>
+    <string name="preview_info_hide_raw">Hides RAW files (such as camera DNG copies) from folders and search while leaving them on disk.</string>
     <string name="all_files_folder_on">See all files in this folder</string>
     <string name="all_files_folder_off">Stop showing all files in this folder</string>
     <string name="all_files_folder_global">On for every folder (settings)</string>
@@ -946,6 +949,18 @@
     <string name="hidden_cover_pick_image">Choose a picture</string>
     <string name="hidden_cover_change_image">Change the picture</string>
     <string name="hidden_cover_image_failed">Could not read the picture</string>
+    <string name="menu_card_position">Card %1$d of %2$d</string>
+    <string name="background_title">Background</string>
+    <string name="background_hint">A picture instead of the background color: one behind the folders, one behind the files. Settings keep their plain background.</string>
+    <string name="background_folders">Folders</string>
+    <string name="background_content">Folder contents</string>
+    <string name="background_remove">Remove the picture</string>
+    <string name="background_none">Now: plain color</string>
+    <string name="background_blur">Blur</string>
+    <string name="background_dim">Darken</string>
+    <string name="background_summary">Folders: %1$s · Contents: %2$s</string>
+    <string name="background_kind_picture">picture</string>
+    <string name="background_kind_color">color</string>
     <string name="hidden_cover_stripe_count">Frequency</string>
     <string name="hidden_cover_stripe_width">Stripe width</string>
     <string name="hidden_cover_angle">Rotation</string>
@@ -1128,7 +1143,7 @@
     <string name="player_lock">Lock controls</string>
     <string name="folder_settings">Folder settings</string>
     <string name="folder_numbering">Numbering</string>
-    <string name="folder_numbering_body">Files are always named by their place: 1, 2, 3… with their extension. New files get the next numbers, and after a deletion the numbers close up.</string>
+    <string name="folder_numbering_body">Files are always named by their place: 1, 2, 3… with their extension. New files go to the start and get the first numbers, the others move down. After a deletion the numbers close up.</string>
     <string name="folder_order_renames">Also changes the numbers in the file names</string>
     <string name="fold_shows_folders_title">Folders after folding</string>
     <string name="fold_shows_folders_body">Folding the phone with a folder open shows the folders on the outer screen instead of its contents. Unfolding brings the folder back.</string>

@@ -5,10 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import dev.ander.alexet.ui.components.AnimatedVisibility
+import dev.ander.alexet.ui.components.DialogMessageCard
+import androidx.compose.material.icons.rounded.EditOff
 import androidx.compose.animation.core.Spring
 import dev.ander.alexet.ui.components.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -124,6 +127,8 @@ import dev.ander.alexet.data.NormPoint
 import dev.ander.alexet.data.StickerOverlay
 import dev.ander.alexet.data.TextOverlay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -350,12 +355,13 @@ fun PhotoEditorPane(
     DisposableEffect(Unit) {
         onDispose {
             ImageEditEngine.clearCaches()
+            // Keep currently displayed bitmaps unrecycled so RenderThread cannot dereference a
+            // recycled native SkBitmap during exit animation; NativeAllocationRegistry frees them.
+            val displayed = setOfNotNull(decodedForDispose.value, liveForDispose.value)
             recycleEvictedBitmaps(
                 (undoStackForDispose.value + redoStackForDispose.value).map { it.workingBitmap },
-                emptySet(),
+                displayed,
             )
-            // A preview still computing on another thread keeps its base until it ends.
-            recycleEvictedBitmaps(listOf(decodedForDispose.value, liveForDispose.value), emptySet())
         }
     }
 
@@ -529,11 +535,14 @@ fun PhotoEditorPane(
         (currentTab == PhotoEditorTab.PARAMETERS || currentTab == PhotoEditorTab.BLUR)
     val gifAnimating = isGif && gifFrames.size > 1 && !gifPaused
     var gifFrameIndex by remember(media.uri) { mutableIntStateOf(0) }
-    LaunchedEffect(gifAnimating, gifFrames) {
+    val editorLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(editorLifecycleOwner, gifAnimating, gifFrames) {
         if (!gifAnimating) return@LaunchedEffect
-        while (true) {
-            kotlinx.coroutines.delay(gifFrames.getOrNull(gifFrameIndex)?.delayMs?.toLong() ?: 100L)
-            gifFrameIndex = (gifFrameIndex + 1) % gifFrames.size
+        editorLifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                kotlinx.coroutines.delay(gifFrames.getOrNull(gifFrameIndex)?.delayMs?.toLong() ?: 100L)
+                gifFrameIndex = (gifFrameIndex + 1) % gifFrames.size
+            }
         }
     }
     // The current frame, cut like the photo, as the base of the CPU effects while paused.
@@ -556,66 +565,75 @@ fun PhotoEditorPane(
     // A preview ran out of memory once: the message is not repeated on every slider move.
     var previewOomShown by remember { mutableStateOf(false) }
 
-    // Live preview processing for Blur, Shadows, Highlights, and Sharpness
-    LaunchedEffect(
-        decodedBitmap,
-        editState.blur,
-        editState.shadows,
-        editState.highlights,
-        editState.sharpness,
-        editState.rotation,
-        editState.flipH,
-        editState.flipV,
-        sliderDragged,
-        gifPausedBase,
-    ) {
-        val full = decodedBitmap ?: return@LaunchedEffect
-        if (full.isRecycled) return@LaunchedEffect
-        // A paused GIF: its current frame. Otherwise the small copy while dragging, the full
-        // preview once the finger is lifted.
-        val base = gifPausedBase?.takeIf { !it.isRecycled }
-            ?: draggingBase?.takeIf { sliderDragged && !it.isRecycled }
-            ?: full
-        kotlinx.coroutines.delay(16)
-        // Blur focus is placed on the displayed (rotated/flipped) image; the preview effects run on
-        // the unrotated bitmap, so the focus is mapped back before processing.
-        val previewState = editState.copy(
-            blur = ImageEditEngine.blurDisplayToSource(editState.blur, editState.rotation, editState.flipH, editState.flipV),
+    // Live preview processing for Blur, Shadows, Highlights, and Sharpness.
+    // Driven by snapshotFlow.conflate() instead of cancelling LaunchedEffect + delay(16), so
+    // 120 Hz slider drags always render the latest state smoothly without starving/freezing.
+    LaunchedEffect(Unit) {
+        data class PreviewRequest(
+            val full: Bitmap?,
+            val gifBase: Bitmap?,
+            val dragBase: Bitmap?,
+            val sliderDragged: Boolean,
+            val state: ImageEditState,
         )
-        // Computed off the main thread; assigned only after returning, so a newer slider value
-        // cancels this effect and the stale result is dropped (withContext resumes cancellably).
-        // Previous previews are not recycled by hand: the UI thread may still be drawing them.
-        previewBusyBitmaps[base] = (previewBusyBitmaps[base] ?: 0) + 1
-        val processed = try {
-            // One preview computed at a time: a cancelled one stopped only between stages, so a
-            // dragged slider ran several full-size passes at once. A newer value waiting here is
-            // cancelled in turn, so only the latest one runs next.
-            previewMutex.withLock {
-                withContext(Dispatchers.Default) {
-                    if (base.isRecycled) null else ImageEditEngine.generateLivePreviewBitmap(base, previewState, context) { !isActive }
-                }
-            }
-        } catch (oom: OutOfMemoryError) {
-            // Too big for the memory left (it closed the app): the last preview stays, the cached
-            // copies are let go.
-            dev.ander.alexet.data.AppLog.w("PhotoEditor", "Out of memory in the live preview", oom)
-            ImageEditEngine.clearCaches()
-            if (!previewOomShown) {
-                previewOomShown = true
-                android.widget.Toast.makeText(context, R.string.edit_preview_oom, android.widget.Toast.LENGTH_SHORT).show()
-            }
-            return@LaunchedEffect
-        } finally {
-            // Back on the main thread, after the computation really ended (cancelled or not).
-            val left = (previewBusyBitmaps[base] ?: 1) - 1
-            if (left > 0) {
-                previewBusyBitmaps[base] = left
-            } else {
-                previewBusyBitmaps.remove(base)
-                if (recycleAfterPreview.remove(base) && !base.isRecycled) base.recycle()
-            }
+        androidx.compose.runtime.snapshotFlow {
+            PreviewRequest(
+                full = decodedBitmap,
+                gifBase = gifPausedBase,
+                dragBase = draggingBase,
+                sliderDragged = sliderDragged,
+                state = editState,
+            )
         }
-        liveProcessedBitmap = processed?.takeIf { !it.isRecycled }
+            .distinctUntilChanged { a, b ->
+                a.full === b.full &&
+                    a.gifBase === b.gifBase &&
+                    a.dragBase === b.dragBase &&
+                    a.sliderDragged == b.sliderDragged &&
+                    a.state.blur == b.state.blur &&
+                    a.state.shadows == b.state.shadows &&
+                    a.state.highlights == b.state.highlights &&
+                    a.state.sharpness == b.state.sharpness &&
+                    a.state.rotation == b.state.rotation &&
+                    a.state.flipH == b.state.flipH &&
+                    a.state.flipV == b.state.flipV
+            }
+            .conflate()
+            .collect { req ->
+                val full = req.full ?: return@collect
+                if (full.isRecycled) return@collect
+                val base = req.gifBase?.takeIf { !it.isRecycled }
+                    ?: req.dragBase?.takeIf { req.sliderDragged && !it.isRecycled }
+                    ?: full
+                val previewState = req.state.copy(
+                    blur = ImageEditEngine.blurDisplayToSource(req.state.blur, req.state.rotation, req.state.flipH, req.state.flipV),
+                )
+                previewBusyBitmaps[base] = (previewBusyBitmaps[base] ?: 0) + 1
+                val processed = try {
+                    previewMutex.withLock {
+                        withContext(Dispatchers.Default) {
+                            if (base.isRecycled) null else ImageEditEngine.generateLivePreviewBitmap(base, previewState, context) { !isActive }
+                        }
+                    }
+                } catch (oom: OutOfMemoryError) {
+                    dev.ander.alexet.data.AppLog.w("PhotoEditor", "Out of memory in the live preview", oom)
+                    ImageEditEngine.clearCaches()
+                    if (!previewOomShown) {
+                        previewOomShown = true
+                        android.widget.Toast.makeText(context, R.string.edit_preview_oom, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    return@collect
+                } finally {
+                    val left = (previewBusyBitmaps[base] ?: 1) - 1
+                    if (left > 0) {
+                        previewBusyBitmaps[base] = left
+                    } else {
+                        previewBusyBitmaps.remove(base)
+                        if (recycleAfterPreview.remove(base) && !base.isRecycled) base.recycle()
+                    }
+                }
+                liveProcessedBitmap = processed?.takeIf { !it.isRecycled }
+            }
     }
 
     val colorMatrixArray = remember(
@@ -653,13 +671,14 @@ fun PhotoEditorPane(
     if (showDiscardDialog) {
         AlertDialog(
             onDismissRequest = { showDiscardDialog = false },
+            icon = { Icon(Icons.Rounded.EditOff, contentDescription = null) },
             title = { Text(stringResource(R.string.edit_discard_title)) },
-            text = { Text(stringResource(R.string.edit_discard_body)) },
+            text = { DialogMessageCard(text = stringResource(R.string.edit_discard_body)) },
             confirmButton = {
                 TextButton(onClick = {
                     showDiscardDialog = false
                     onClose()
-                }) { Text(stringResource(R.string.edit_discard_confirm)) }
+                }) { Text(stringResource(R.string.edit_discard_confirm), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showDiscardDialog = false }) { Text(stringResource(R.string.cancel)) }
@@ -1384,8 +1403,9 @@ private fun PhotoEditorMainLayout(
                                 )
                             }
                         } else if (currentBmp != null) {
+                            val currentImageBitmap = remember(currentBmp) { currentBmp.asImageBitmap() }
                             Image(
-                                bitmap = currentBmp.asImageBitmap(),
+                                bitmap = currentImageBitmap,
                                 contentDescription = null,
                                 colorFilter = composeColorFilter,
                                 contentScale = ContentScale.FillBounds,
@@ -1437,13 +1457,16 @@ private fun PhotoEditorMainLayout(
                             )
                         },
                         brushStrokes = editState.brushStrokes,
-                        liveStrokeTemplate = BrushStroke(
-                            color = brushColor,
-                            strokeWidthPx = brushSize,
-                            alpha = brushHardness,
-                            hardness = brushHardness,
-                            points = emptyList(),
-                        ),
+                        liveStrokeTemplate = remember(brushColor, brushSize, brushHardness) {
+                            BrushStroke(
+                                id = "live",
+                                color = brushColor,
+                                strokeWidthPx = brushSize,
+                                alpha = brushHardness,
+                                hardness = brushHardness,
+                                points = emptyList(),
+                            )
+                        },
                         onBrushStrokeCommit = { points ->
                             if (points.isNotEmpty()) {
                                 onDiscreteChange(
@@ -2162,10 +2185,10 @@ fun StickerPickerDialog(
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .clickable { onMediaPicked(item) },
                                         ) {
-                                            AsyncImage(
-                                                model = item.uri,
-                                                contentDescription = item.displayName,
-                                                contentScale = ContentScale.Crop,
+                                            dev.ander.alexet.ui.components.SquareThumbnail(
+                                                media = item,
+                                                showPlayIcon = false,
+                                                showDuration = false,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
                                         }

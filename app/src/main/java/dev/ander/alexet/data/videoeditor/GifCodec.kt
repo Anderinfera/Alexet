@@ -33,8 +33,15 @@ internal object GifCodec {
      */
     class Buffers {
         internal val hist = IntArray(32768)
-        internal val lookup = IntArray(32768)
+        internal val lookup = IntArray(32768) { -1 }
         internal var indices = ByteArray(0)
+        internal val countBuckets = IntArray(32)
+        internal val sortTmp = IntArray(32768)
+        internal val lzwHtab = IntArray(5003)
+        internal val lzwCodetab = IntArray(5003)
+        internal val lzwHtabGen = IntArray(5003)
+        internal var lzwGen = 0
+        internal val lzwBlock = ByteArray(256)
     }
 
     fun quantize(
@@ -65,7 +72,7 @@ internal object GifCodec {
         }
         val transparentIndex = if (hasTransparent) tableSize - 1 else -1
         val colorLimit = if (hasTransparent) minOf(clampedMax, tableSize - 1) else clampedMax
-        val hist = buffers?.hist?.also { it.fill(0) } ?: IntArray(32768)
+        val hist = buffers?.hist ?: IntArray(32768)
         for (i in 0 until nPixels) {
             val c = argb[i]
             if (!hasTransparent || (c ushr 24) >= 128) hist[key(c)]++
@@ -76,6 +83,9 @@ internal object GifCodec {
         val colors = IntArray(colorCount)
         var n = 0
         for (k in hist.indices) if (hist[k] > 0) colors[n++] = k
+
+        val countBuckets = buffers?.countBuckets ?: IntArray(32)
+        val sortTmp = buffers?.sortTmp ?: IntArray(colorCount)
 
         val boxes = ArrayList<IntArray>() // [start, end) ranges into `colors`
         // Score (range x population) and longest axis per box, worked out once per box: they were
@@ -109,7 +119,7 @@ internal object GifCodec {
             if (best < 0) break
             val box = boxes[best]
             val axis = axes[best]
-            sortByAxis(colors, box[0], box[1], axis)
+            sortByAxis(colors, box[0], box[1], axis, countBuckets, sortTmp)
             val half = population(hist, colors, box) / 2
             var acc = 0L
             var split = box[1] - 1
@@ -125,9 +135,10 @@ internal object GifCodec {
         }
 
         val palette = ByteArray(tableSize * 3)
-        val pr = IntArray(boxes.size)
-        val pg = IntArray(boxes.size)
-        val pb = IntArray(boxes.size)
+        val palSize = boxes.size
+        val pr = IntArray(palSize)
+        val pg = IntArray(palSize)
+        val pb = IntArray(palSize)
         for ((b, box) in boxes.withIndex()) {
             var r = 0L
             var g = 0L
@@ -150,7 +161,23 @@ internal object GifCodec {
             palette[b * 3 + 2] = pb[b].toByte()
         }
 
-        val lookup = buffers?.lookup?.also { it.fill(-1) } ?: IntArray(32768) { -1 }
+        // Order palette indices by green channel (highest weight = 4) for pruned nearest-color search.
+        val gOrder = IntArray(palSize) { it }
+        for (i in 1 until palSize) {
+            val cur = gOrder[i]
+            val curG = pg[cur]
+            var j = i - 1
+            while (j >= 0 && pg[gOrder[j]] > curG) {
+                gOrder[j + 1] = gOrder[j]
+                j--
+            }
+            gOrder[j + 1] = cur
+        }
+        val spr = IntArray(palSize) { pr[gOrder[it]] }
+        val spg = IntArray(palSize) { pg[gOrder[it]] }
+        val spb = IntArray(palSize) { pb[gOrder[it]] }
+
+        val lookup = buffers?.lookup ?: IntArray(32768) { -1 }
         val indices = if (buffers != null) {
             buffers.indices.takeIf { it.size >= nPixels } ?: ByteArray(nPixels).also { buffers.indices = it }
         } else {
@@ -189,16 +216,51 @@ internal object GifCodec {
                 val r = expand((k shr 10) and 31)
                 val g = expand((k shr 5) and 31)
                 val bl = expand(k and 31)
+                // Binary search starting position by green channel, then expand outward with 4*dg^2 pruning.
+                var lo = 0
+                var hi = palSize - 1
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (spg[mid] < g) lo = mid + 1 else hi = mid
+                }
                 var bestD = Int.MAX_VALUE
                 idx = 0
-                for (p in pr.indices) {
-                    val dr = pr[p] - r
-                    val dg = pg[p] - g
-                    val db = pb[p] - bl
-                    val d = dr * dr * 2 + dg * dg * 4 + db * db * 3
-                    if (d < bestD) {
-                        bestD = d
-                        idx = p
+                var left = lo - 1
+                var right = lo
+                while (left >= 0 || right < palSize) {
+                    if (right < palSize) {
+                        val dg = spg[right] - g
+                        val dg4 = dg * dg * 4
+                        if (dg4 > bestD) {
+                            right = palSize
+                        } else {
+                            val dr = spr[right] - r
+                            val db = spb[right] - bl
+                            val d = dr * dr * 2 + dg4 + db * db * 3
+                            val orig = gOrder[right]
+                            if (d < bestD || (d == bestD && orig < idx)) {
+                                bestD = d
+                                idx = orig
+                            }
+                            right++
+                        }
+                    }
+                    if (left >= 0) {
+                        val dg = spg[left] - g
+                        val dg4 = dg * dg * 4
+                        if (dg4 > bestD) {
+                            left = -1
+                        } else {
+                            val dr = spr[left] - r
+                            val db = spb[left] - bl
+                            val d = dr * dr * 2 + dg4 + db * db * 3
+                            val orig = gOrder[left]
+                            if (d < bestD || (d == bestD && orig < idx)) {
+                                bestD = d
+                                idx = orig
+                            }
+                            left--
+                        }
                     }
                 }
                 lookup[k] = idx
@@ -209,6 +271,14 @@ internal object GifCodec {
             lastG = pg[idx]
             lastB = pb[idx]
             col++
+        }
+        // Sparse cleanup: only clear keys touched by this frame instead of zeroing 256 KB every frame.
+        if (buffers != null) {
+            for (i in 0 until colorCount) {
+                val k = colors[i]
+                hist[k] = 0
+                lookup[k] = -1
+            }
         }
         return Indexed(palette, indices, transparentIndex, sizeBits, lzwMinCodeSize)
     }
@@ -248,19 +318,31 @@ internal object GifCodec {
         }
     }
 
-    private fun sortByAxis(colors: IntArray, from: Int, to: Int, axis: Int) {
+    private fun sortByAxis(colors: IntArray, from: Int, to: Int, axis: Int, counts: IntArray, tmp: IntArray) {
+        val len = to - from
+        if (len <= 1) return
         val shift = when (axis) {
             0 -> 10
             1 -> 5
             else -> 0
         }
-        // Colors are 15-bit: the axis value above them sorts by axis, then by color, on plain ints.
-        val keys = IntArray(to - from) { i ->
-            val c = colors[from + i]
-            (((c shr shift) and 31) shl 15) or c
+        // 32-bucket counting sort (5-bit channel axis): O(n) with zero per-split allocations.
+        counts.fill(0)
+        for (i in from until to) {
+            counts[(colors[i] shr shift) and 31]++
         }
-        keys.sort()
-        for (i in keys.indices) colors[from + i] = keys[i] and 0x7FFF
+        var sum = 0
+        for (b in 0 until 32) {
+            val c = counts[b]
+            counts[b] = sum
+            sum += c
+        }
+        for (i in from until to) {
+            val v = colors[i]
+            val bucket = (v shr shift) and 31
+            tmp[counts[bucket]++] = v
+        }
+        System.arraycopy(tmp, 0, colors, from, len)
     }
 
     /**
@@ -268,20 +350,29 @@ internal object GifCodec {
      * reference GIF compressor: the code width grows when the next code to be assigned no longer
      * fits, checked after each code is written, as decoders expect.
      */
-    fun writeLzw(indices: ByteArray, os: OutputStream, initCodeSize: Int = 8, length: Int = indices.size) {
-        LzwWriter(indices, initCodeSize.coerceIn(2, 8), length.coerceIn(0, indices.size)).write(os)
+    fun writeLzw(
+        indices: ByteArray,
+        os: OutputStream,
+        initCodeSize: Int = 8,
+        length: Int = indices.size,
+        buffers: Buffers? = null,
+    ) {
+        LzwWriter(indices, initCodeSize.coerceIn(2, 8), length.coerceIn(0, indices.size), buffers).write(os)
     }
 
     private class LzwWriter(
         private val pixels: ByteArray,
         private val initCodeSize: Int,
         private val length: Int,
+        private val buffers: Buffers?,
     ) {
         private val maxBits = 12
         private val maxMaxCode = 1 shl maxBits
         private val hsize = 5003
-        private val htab = IntArray(hsize)
-        private val codetab = IntArray(hsize)
+        private val htab = buffers?.lzwHtab ?: IntArray(hsize)
+        private val codetab = buffers?.lzwCodetab ?: IntArray(hsize)
+        private val htabGen = buffers?.lzwHtabGen ?: IntArray(hsize)
+        private var gen = buffers?.lzwGen ?: 0
 
         private var nBits = 0
         private var maxCode = 0
@@ -293,8 +384,17 @@ internal object GifCodec {
 
         private var curAccum = 0
         private var curBits = 0
-        private val block = ByteArray(256)
+        private val block = buffers?.lzwBlock ?: ByteArray(256)
         private var blockLen = 0
+
+        private fun nextGeneration() {
+            gen++
+            if (gen <= 0) {
+                htabGen.fill(0)
+                gen = 1
+            }
+            buffers?.lzwGen = gen
+        }
 
         fun write(os: OutputStream) {
             os.write(initCodeSize)
@@ -304,7 +404,7 @@ internal object GifCodec {
             clearCode = 1 shl initCodeSize
             eofCode = clearCode + 1
             freeEnt = clearCode + 2
-            htab.fill(-1)
+            nextGeneration()
 
             output(clearCode, os)
             if (length == 0) {
@@ -319,28 +419,30 @@ internal object GifCodec {
                 val c = pixels[p++].toInt() and 0xFF
                 val fcode = (c shl maxBits) + ent
                 var i = (c shl hshift) xor ent
-                if (htab[i] == fcode) {
-                    ent = codetab[i]
-                    continue
-                } else if (htab[i] >= 0) {
+                if (htabGen[i] == gen) {
+                    if (htab[i] == fcode) {
+                        ent = codetab[i]
+                        continue
+                    }
                     var disp = hsize - i
                     if (i == 0) disp = 1
                     do {
                         i -= disp
                         if (i < 0) i += hsize
-                        if (htab[i] == fcode) {
+                        if (htabGen[i] == gen && htab[i] == fcode) {
                             ent = codetab[i]
                             continue@outer
                         }
-                    } while (htab[i] >= 0)
+                    } while (htabGen[i] == gen)
                 }
                 output(ent, os)
                 ent = c
                 if (freeEnt < maxMaxCode) {
                     codetab[i] = freeEnt++
                     htab[i] = fcode
+                    htabGen[i] = gen
                 } else {
-                    htab.fill(-1)
+                    nextGeneration()
                     freeEnt = clearCode + 2
                     clearFlag = true
                     output(clearCode, os)

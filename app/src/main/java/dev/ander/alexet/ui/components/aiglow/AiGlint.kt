@@ -20,6 +20,7 @@ import dev.ander.alexet.data.AiEffectsConfig
  * The glowing border of the folders the AI search covers (provided around their grid).
  * [renderer]: one for every tile, so its shader is compiled once, not per folder.
  */
+@androidx.compose.runtime.Stable
 class AiGlint(
     val colors: List<Color>,
     val style: AiEffectStyle,
@@ -32,14 +33,16 @@ val LocalAiGlint = compositionLocalOf<AiGlint?> { null }
 
 /** The border while [active] (lasting, or timed and lit again by [trigger]); null when off. */
 @Composable
-fun rememberAiGlint(config: AiEffectsConfig, active: Boolean, trigger: Any? = null): AiGlint? {
+fun rememberAiGlint(config: AiEffectsConfig, active: Boolean, trigger: Int = 0): AiGlint? {
     val style = config.style(AiEffect.FOLDER_GLINT)
+    if (!style.enabled) return null
     val strength = rememberEffectStrength(config, AiEffect.FOLDER_GLINT, active, trigger)
-    val renderer = remember { AiGlowRenderer() }
     // Only on/off reaches composition: the fade is read when drawing, so the folders reading
     // the glint are not recomposed every frame of it.
     val shown by remember(strength) { derivedStateOf { strength.value > 0f } }
-    if (!style.enabled || !shown) return null
+    if (!shown) return null
+    // Compiled lazily only when the glint actually appears (never on Cold Start Frame 1).
+    val renderer = remember { AiGlowRenderer() }
     val colors = aiColors(config, AiEffect.FOLDER_GLINT)
     val phase = rememberAiPhase(style.speed, periodMs = GLINT_PERIOD_MS)
     return remember(colors, style, phase, strength, renderer) { AiGlint(colors, style, phase, strength, renderer) }

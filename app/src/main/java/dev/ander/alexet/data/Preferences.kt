@@ -73,6 +73,8 @@ data class AppSettings(
     val showAllFiles: Boolean = false,
     /** Folders holding only other files get a tile in the folder list too. */
     val showOtherFileFolders: Boolean = false,
+    /** Hides camera RAW files (e.g. DNG saved next to JPEG) in folders and search. */
+    val hideRawFiles: Boolean = false,
     /** Folders switched to "see all files" one by one (their folder menu). */
     val allFilesFolderIds: Set<Long> = emptySet(),
     val showHidden: Boolean = false,
@@ -158,6 +160,8 @@ data class AppSettings(
     val smartIndexPaused: Boolean = false,
     /** What hidden (.nomedia) folders show instead of their cover picture. */
     val hiddenCover: HiddenCoverConfig = HiddenCoverConfig(),
+    /** Pictures behind the folders and the files instead of the plain color; device-local, not exported. */
+    val background: AppBackgroundConfig = AppBackgroundConfig(),
 ) {
     companion object {
         /** Cards of the selection menu, the first one included. */

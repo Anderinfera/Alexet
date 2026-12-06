@@ -189,15 +189,19 @@ class TrashManager(private val context: Context) {
         }
         // 2. Any other file in the trash folder without an entry (index set aside, older crash):
         // its name is "<trashedAt>_<id>_<name>"; it is restored to Pictures/Restored.
-        val files = trashDir.listFiles().orEmpty()
-        for (file in files) {
-            if (!file.isFile || file.name.startsWith(INDEX_NAME) || file.name.startsWith(".")) continue
-            if (file.absolutePath in indexedPaths) continue
-            val parts = file.name.split('_', limit = 3)
+        val trashDirPath = trashDir.absolutePath
+        val names = trashDir.list().orEmpty()
+        for (rawName in names) {
+            if (rawName.startsWith(INDEX_NAME) || rawName.startsWith(".")) continue
+            val fullPath = "$trashDirPath/$rawName"
+            if (fullPath in indexedPaths) continue
+            val parts = rawName.split('_', limit = 3)
             val trashedAt = parts.getOrNull(0)?.toLongOrNull() ?: continue
             val id = parts.getOrNull(1)?.toLongOrNull() ?: continue
             val name = parts.getOrNull(2)?.takeIf { it.isNotBlank() } ?: continue
             if (merged.containsKey(id)) continue
+            val file = File(trashDir, rawName)
+            if (!file.isFile) continue
             val mime = android.webkit.MimeTypeMap.getSingleton()
                 .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()).orEmpty()
             val restoreDir = File(File(Environment.getExternalStorageDirectory(), Environment.DIRECTORY_PICTURES), "Restored")

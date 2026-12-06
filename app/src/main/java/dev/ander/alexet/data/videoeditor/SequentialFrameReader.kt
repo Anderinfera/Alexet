@@ -65,7 +65,21 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             codec = MediaCodec.createDecoderByType(mime)
             try {
-                codec.configure(format, null, null, 0)
+                // Request max throughput / non-realtime priority for offline GIF export; retry
+                // without these hints on strict codecs that reject KEY_OPERATING_RATE.
+                val configured = try {
+                    format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                    format.setInteger(MediaFormat.KEY_PRIORITY, 1)
+                    codec.configure(format, null, null, 0)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                if (!configured) {
+                    val fallbackFormat = extractor.getTrackFormat(track)
+                    fallbackFormat.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+                    codec.configure(fallbackFormat, null, null, 0)
+                }
                 codec.start()
             } catch (e: Exception) {
                 codec.release()
@@ -104,8 +118,10 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
                         } finally {
                             codec.releaseOutputBuffer(index, false)
                         }
-                        lastBitmap?.recycle()
-                        lastBitmap = bitmap
+                        if (lastBitmap !== bitmap) {
+                            lastBitmap?.recycle()
+                            lastBitmap = bitmap
+                        }
                         lastPts = pts
                         return bitmap
                     }
@@ -127,16 +143,20 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
     }
 
     private fun feed() {
-        val index = codec.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
-        if (index < 0) return
-        val buffer = codec.getInputBuffer(index) ?: return
-        val size = extractor.readSampleData(buffer, 0)
-        if (size < 0) {
-            codec.queueInputBuffer(index, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-            inputDone = true
-        } else {
-            codec.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
-            extractor.advance()
+        // Non-blocking (timeout 0): never stall 10 ms waiting for input while output buffers are ready.
+        while (!inputDone) {
+            val index = codec.dequeueInputBuffer(0L)
+            if (index < 0) return
+            val buffer = codec.getInputBuffer(index) ?: return
+            val size = extractor.readSampleData(buffer, 0)
+            if (size < 0) {
+                codec.queueInputBuffer(index, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                inputDone = true
+                return
+            } else {
+                codec.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
+                extractor.advance()
+            }
         }
     }
 
@@ -164,7 +184,10 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
                 ),
                 rotation, outW, outH, argb,
             )
-            return Bitmap.createBitmap(argb, outW, outH, Bitmap.Config.ARGB_8888)
+            val reuse = lastBitmap?.takeIf { !it.isRecycled && it.isMutable && it.width == outW && it.height == outH }
+            val outBmp = reuse ?: Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            outBmp.setPixels(argb, 0, outW, 0, 0, outW, outH)
+            return outBmp
         }
     }
 
@@ -208,52 +231,89 @@ internal class YuvFrame(
 /**
  * [frame] as [outW] x [outH] ARGB pixels into [out], turned clockwise by [rotation] (0/90/180/270,
  * so [outW] x [outH] is the turned size) and scaled by taking the nearest pixel.
+ * Uses Q14 fixed-point integer arithmetic and bulk byte-array plane snapshots.
  */
 internal fun yuvToArgb(frame: YuvFrame, rotation: Int, outW: Int, outH: Int, out: IntArray) {
     val swapped = rotation == 90 || rotation == 270
     // The scaled frame before turning.
     val scaledW = if (swapped) outH else outW
     val scaledH = if (swapped) outW else outH
-    val yScale = if (frame.fullRange) 1f else 255f / 219f
-    val cScale = if (frame.fullRange) 1f else 255f / 224f
     val yOffset = if (frame.fullRange) 0 else 16
-    // Kr/Kb of the colour standard.
-    val rv = if (frame.bt709) 1.5748f else 1.402f
-    val gu = if (frame.bt709) 0.1873f else 0.3441f
-    val gv = if (frame.bt709) 0.4681f else 0.7141f
-    val bu = if (frame.bt709) 1.8556f else 1.772f
+    val yScaleF = if (frame.fullRange) 1f else 255f / 219f
+    val cScaleF = if (frame.fullRange) 1f else 255f / 224f
+    val rvF = (if (frame.bt709) 1.5748f else 1.402f) * cScaleF
+    val guF = (if (frame.bt709) 0.1873f else 0.3441f) * cScaleF
+    val gvF = (if (frame.bt709) 0.4681f else 0.7141f) * cScaleF
+    val buF = (if (frame.bt709) 1.8556f else 1.772f) * cScaleF
+
+    // Q14 fixed-point coefficients (scale = 16384 = 1 shl 14) with +8192 rounding bias.
+    val yMul = (yScaleF * 16384f).roundToInt()
+    val rvQ = (rvF * 16384f).roundToInt()
+    val guQ = (guF * 16384f).roundToInt()
+    val gvQ = (gvF * 16384f).roundToInt()
+    val buQ = (buF * 16384f).roundToInt()
+
+    // Bulk copy plane ByteBuffers once to avoid millions of per-pixel JNI ByteBuffer.get() calls.
+    fun toByteArray(buf: ByteBuffer): ByteArray {
+        val dup = buf.duplicate()
+        val len = dup.limit()
+        dup.position(0)
+        val arr = ByteArray(len)
+        dup.get(arr)
+        return arr
+    }
+    val yArr = toByteArray(frame.y)
+    val uArr = toByteArray(frame.u)
+    val vArr = toByteArray(frame.v)
+    val yRowStride = frame.yRowStride
+    val yPixelStride = frame.yPixelStride
+    val uvRowStride = frame.uvRowStride
+    val uvPixelStride = frame.uvPixelStride
+    val left = frame.left
+    val top = frame.top
+    val fw = frame.width
+    val fh = frame.height
+    val maxX = fw - 1
+    val maxY = fh - 1
+
+    // Precompute source X/Y coordinate tables for scaledW and scaledH.
+    val sxTable = IntArray(scaledW) { x -> left + (x * fw / scaledW).coerceIn(0, maxX) }
+    val syTable = IntArray(scaledH) { y -> top + (y * fh / scaledH).coerceIn(0, maxY) }
+
     for (oy in 0 until outH) {
+        val outRow = oy * outW
         for (ox in 0 until outW) {
-            val sxScaled: Int
-            val syScaled: Int
+            val sx: Int
+            val sy: Int
             when (rotation) {
                 90 -> {
-                    sxScaled = oy
-                    syScaled = scaledH - 1 - ox
+                    sx = sxTable[oy]
+                    sy = syTable[scaledH - 1 - ox]
                 }
                 180 -> {
-                    sxScaled = scaledW - 1 - ox
-                    syScaled = scaledH - 1 - oy
+                    sx = sxTable[scaledW - 1 - ox]
+                    sy = syTable[scaledH - 1 - oy]
                 }
                 270 -> {
-                    sxScaled = scaledW - 1 - oy
-                    syScaled = ox
+                    sx = sxTable[scaledW - 1 - oy]
+                    sy = syTable[ox]
                 }
                 else -> {
-                    sxScaled = ox
-                    syScaled = oy
+                    sx = sxTable[ox]
+                    sy = syTable[oy]
                 }
             }
-            val sx = frame.left + (sxScaled * frame.width / scaledW).coerceIn(0, frame.width - 1)
-            val sy = frame.top + (syScaled * frame.height / scaledH).coerceIn(0, frame.height - 1)
-            val yv = ((frame.y.get(sy * frame.yRowStride + sx * frame.yPixelStride).toInt() and 0xFF) - yOffset) * yScale
-            val c = (sy / 2) * frame.uvRowStride + (sx / 2) * frame.uvPixelStride
-            val uv = ((frame.u.get(c).toInt() and 0xFF) - 128) * cScale
-            val vv = ((frame.v.get(c).toInt() and 0xFF) - 128) * cScale
-            val r = (yv + rv * vv).roundToInt().coerceIn(0, 255)
-            val g = (yv - gu * uv - gv * vv).roundToInt().coerceIn(0, 255)
-            val b = (yv + bu * uv).roundToInt().coerceIn(0, 255)
-            out[oy * outW + ox] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            val yVal = ((yArr[sy * yRowStride + sx * yPixelStride].toInt() and 0xFF) - yOffset) * yMul + 8192
+            val cIdx = (sy ushr 1) * uvRowStride + (sx ushr 1) * uvPixelStride
+            val uVal = (uArr[cIdx].toInt() and 0xFF) - 128
+            val vVal = (vArr[cIdx].toInt() and 0xFF) - 128
+            var r = (yVal + rvQ * vVal) shr 14
+            var g = (yVal - guQ * uVal - gvQ * vVal) shr 14
+            var b = (yVal + buQ * uVal) shr 14
+            if (r < 0) r = 0 else if (r > 255) r = 255
+            if (g < 0) g = 0 else if (g > 255) g = 255
+            if (b < 0) b = 0 else if (b > 255) b = 255
+            out[outRow + ox] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
     }
 }

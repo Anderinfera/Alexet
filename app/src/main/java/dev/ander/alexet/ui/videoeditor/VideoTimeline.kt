@@ -368,7 +368,8 @@ fun VideoTimeline(
                         val currentClip by rememberUpdatedState(clip)
                         var fixedRightMs by remember(clip.id) { mutableLongStateOf(0L) }
                         EdgeHandles(
-                            itemKey = clip.id to pxPerMs,
+                            itemId = clip.id,
+                            pxPerMs = pxPerMs,
                             leftDp = clipLeftDp,
                             widthDp = clipWidthDp,
                             selected = isSelected,
@@ -386,6 +387,7 @@ fun VideoTimeline(
                             startDrag = EdgeDrag(
                                 onStart = {
                                     val c = currentClip
+                                    state.isScrubbing = true
                                     state.project.clips.indexOfFirst { it.id == c.id }
                                         .takeIf { it >= 0 }?.let { state.selectClip(it) }
                                     initialTrimStartMs = c.startTrimMs
@@ -402,11 +404,15 @@ fun VideoTimeline(
                                     state.playheadMs = newTimelineStart
                                 },
                                 // The gesture is over: the next one is a new undo step and starts from where the item is.
-                                onEnd = { state.endGesture() },
+                                onEnd = {
+                                    state.isScrubbing = false
+                                    state.endGesture()
+                                },
                             ),
                             endDrag = EdgeDrag(
                                 onStart = {
                                     val c = currentClip
+                                    state.isScrubbing = true
                                     state.project.clips.indexOfFirst { it.id == c.id }
                                         .takeIf { it >= 0 }?.let { state.selectClip(it) }
                                     initialTrimEndMs = c.endTrimMs
@@ -420,7 +426,10 @@ fun VideoTimeline(
                                     val currentTrimmed = ((initialTrimEndMs - c.startTrimMs) / c.speed).toLong()
                                     state.playheadMs = (c.timelineStartMs + currentTrimmed).coerceAtLeast(0L)
                                 },
-                                onEnd = { state.endGesture() },
+                                onEnd = {
+                                    state.isScrubbing = false
+                                    state.endGesture()
+                                },
                             ),
                         )
                     }
@@ -490,7 +499,8 @@ fun VideoTimeline(
                         val currentAudio by rememberUpdatedState(audio)
                         var audioFixedRightMs by remember(audio.id) { mutableLongStateOf(0L) }
                         EdgeHandles(
-                            itemKey = audio.id to pxPerMs,
+                            itemId = audio.id,
+                            pxPerMs = pxPerMs,
                             leftDp = audioLeftDp,
                             widthDp = audioWidthDp,
                             selected = isSelected,
@@ -604,7 +614,8 @@ fun VideoTimeline(
                         val otherTexts = project.textOverlays.filter { it.id != textOverlay.id }
                             .map { it.startTimelineMs to it.endTimelineMs }
                         EdgeHandles(
-                            itemKey = textOverlay.id to pxPerMs,
+                            itemId = textOverlay.id,
+                            pxPerMs = pxPerMs,
                             leftDp = startOffsetDp,
                             widthDp = overlayWidthDp,
                             selected = isSelected,
@@ -694,7 +705,8 @@ fun VideoTimeline(
                         val otherImages = project.imageOverlays.filter { it.id != imageOverlay.id }
                             .map { it.startTimelineMs to it.endTimelineMs }
                         EdgeHandles(
-                            itemKey = imageOverlay.id to pxPerMs,
+                            itemId = imageOverlay.id,
+                            pxPerMs = pxPerMs,
                             leftDp = startOffsetDp,
                             widthDp = overlayWidthDp,
                             selected = isSelected,

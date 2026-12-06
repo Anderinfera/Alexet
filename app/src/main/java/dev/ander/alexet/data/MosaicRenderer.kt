@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import java.io.File
@@ -93,6 +94,7 @@ object MosaicRenderer {
             val canvas = Canvas(result)
             canvas.drawColor(Color.BLACK)
             val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            val drawMatrix = Matrix()
             for (piece in pieces) {
                 val path = piece.source.media.absolutePath ?: continue
                 val dest = RectF(
@@ -101,8 +103,29 @@ object MosaicRenderer {
                     (piece.right - b.left) * factor,
                     (piece.bottom - b.top) * factor,
                 )
-                val bitmap = decodeFor(File(path), dest.width(), dest.height()) ?: continue
-                canvas.drawBitmap(bitmap, null, dest, paint)
+                val decoded = decodeFor(File(path), dest.width(), dest.height()) ?: continue
+                val (bitmap, orientation) = decoded
+                val ops = orientation?.let { ImageEditEngine.exifOrientationOps(it) }.orEmpty()
+                if (ops.isEmpty()) {
+                    canvas.drawBitmap(bitmap, null, dest, paint)
+                } else {
+                    // Fold EXIF rotation/flip directly into the draw matrix instead of allocating
+                    // a full rotated intermediate Bitmap copy (saves up to ~48 MB per piece).
+                    val turned = orientation == android.media.ExifInterface.ORIENTATION_ROTATE_90 ||
+                        orientation == android.media.ExifInterface.ORIENTATION_ROTATE_270 ||
+                        orientation == android.media.ExifInterface.ORIENTATION_TRANSPOSE ||
+                        orientation == android.media.ExifInterface.ORIENTATION_TRANSVERSE
+                    val rw = bitmap.width.toFloat()
+                    val rh = bitmap.height.toFloat()
+                    val sw = if (turned) rh else rw
+                    val sh = if (turned) rw else rh
+                    drawMatrix.reset()
+                    drawMatrix.postTranslate(-rw / 2f, -rh / 2f)
+                    ImageEditEngine.applyExifOpsToMatrix(drawMatrix, ops)
+                    drawMatrix.postScale(dest.width() / sw, dest.height() / sh)
+                    drawMatrix.postTranslate(dest.centerX(), dest.centerY())
+                    canvas.drawBitmap(bitmap, drawMatrix, paint)
+                }
                 bitmap.recycle()
             }
             return runCatching {
@@ -113,8 +136,8 @@ object MosaicRenderer {
         }
     }
 
-    /** [file] read at the smallest whole factor still at least [w] x [h], turned upright. */
-    private fun decodeFor(file: File, w: Float, h: Float): Bitmap? {
+    /** [file] read at the smallest whole factor still at least [w] x [h], with its EXIF orientation. */
+    private fun decodeFor(file: File, w: Float, h: Float): Pair<Bitmap, Int?>? {
         val info = imageInfo(file) ?: return null
         val shown = info.shown
         var sample = 1
@@ -122,7 +145,6 @@ object MosaicRenderer {
         val raw = runCatching {
             BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
         }.getOrNull() ?: return null
-        val orientation = info.orientation ?: return raw
-        return dev.ander.alexet.ui.components.orientByExif(raw, orientation)
+        return raw to info.orientation
     }
 }

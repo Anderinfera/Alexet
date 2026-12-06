@@ -72,6 +72,7 @@ import dev.ander.alexet.integration.ExternalPlayer
 import java.io.File
 import dev.ander.alexet.data.DuplicateFinder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
@@ -287,7 +288,9 @@ data class GalleryUiState(
         } else if (query.isBlank() || searchMode != SearchMode.FOLDERS) {
             albums
         } else {
-            albums.filter { it.name.contains(query, ignoreCase = true) }
+            UiStateMemo.get("searchAlbums", albums, query) {
+                albums.filter { it.name.contains(query, ignoreCase = true) }
+            }
         }
 
     /** The smart search can be used: switched on, and its model is installed. */
@@ -313,12 +316,16 @@ data class GalleryUiState(
             visibleFilesIn(phoneFolderId)
         } else if (searchMode == SearchMode.SMART) {
             UiStateMemo.get("smartSearchFiles", media, smartResultIds) {
-                val byId = media.associateBy { it.id }
+                val byId = UiStateMemo.get("folderRowIndex", media) { FolderRowIndex(media) }.byId
                 smartResultIds.mapNotNull { byId[it] }
             }
         } else {
             UiStateMemo.get("searchFiles", media, query) {
-                media.filter { it.displayName.contains(query, ignoreCase = true) }
+                // Prefix-narrowing: extending the query on the same media list filters the previous matches.
+                val parent = if (query.length > 1) {
+                    UiStateMemo.peek<List<GalleryMedia>>("searchFiles", media, query.dropLast(1))
+                } else null
+                (parent ?: media).filter { it.displayName.contains(query, ignoreCase = true) }
             }
         }
 
@@ -379,13 +386,16 @@ data class GalleryUiState(
             var oneBucket = true
             var allFavorites = files.isNotEmpty()
             var anyHidden = false
+            val favSet = UiStateMemo.get("favoriteIdSet", settings.favoriteMediaIds) {
+                settings.favoriteMediaIds.toHashSet()
+            }
             for (f in files) {
                 if (f.isVideo) videos++ else others++
                 if (f.isOtherFile) otherFile = true
                 if (oneBucket) {
                     if (bucket == null) bucket = f.bucketId else if (bucket != f.bucketId) oneBucket = false
                 }
-                if (allFavorites && f.id !in settings.favoriteMediaIds) allFavorites = false
+                if (allFavorites && f.id !in favSet) allFavorites = false
                 if (!anyHidden && (f.isHidden || f.id in settings.hiddenMediaIds)) anyHidden = true
             }
             SelectionSummary(
@@ -410,15 +420,17 @@ data class GalleryUiState(
     val reorderAlbums: List<Album> by lazy { computeReorderAlbums() }
     private fun computeReorderAlbums(): List<Album> {
             if (!reorderingFolders) return emptyList()
-            val byId = albums.associateBy { it.id }
-            val seen = HashSet<Long>()
-            return buildList {
-                for (id in reorderDraftIds) {
-                    val album = byId[id] ?: continue
-                    if (seen.add(id)) add(album)
-                }
-                for (album in albums) {
-                    if (seen.add(album.id)) add(album)
+            return UiStateMemo.get("reorderAlbums", albums, reorderDraftIds) {
+                val byId = albums.associateBy { it.id }
+                val seen = HashSet<Long>(albums.size * 2)
+                buildList(albums.size) {
+                    for (id in reorderDraftIds) {
+                        val album = byId[id] ?: continue
+                        if (seen.add(id)) add(album)
+                    }
+                    for (album in albums) {
+                        if (seen.add(album.id)) add(album)
+                    }
                 }
             }
         }
@@ -429,12 +441,17 @@ data class GalleryUiState(
             // The folder's own files, looked up once per folder list: a map of the whole library
             // (31,000 files) was built on every swap while dragging, up to 30 times a second.
             val folderFiles = filesIn(contentOrderFolderId)
-            val byId = UiStateMemo.get("contentOrderById", folderFiles) { folderFiles.associateBy { it.id } }
-            val found = contentOrderDraftIds.mapNotNull { byId[it] }
-            if (found.size == contentOrderDraftIds.size) return found
-            // Files the folder list doesn't hold (the order was started from the library's rows).
-            val all = UiStateMemo.get("contentOrderLibraryById", media) { media.associateBy { it.id } }
-            return contentOrderDraftIds.mapNotNull { byId[it] ?: all[it] }
+            return UiStateMemo.get("contentOrderFiles", folderFiles, contentOrderDraftIds, media) {
+                val byId = UiStateMemo.get("contentOrderById", folderFiles) { folderFiles.associateBy { it.id } }
+                val found = contentOrderDraftIds.mapNotNull { byId[it] }
+                if (found.size == contentOrderDraftIds.size) {
+                    found
+                } else {
+                    // Files the folder list doesn't hold (the order was started from the library's rows).
+                    val all = UiStateMemo.get("contentOrderLibraryById", media) { media.associateBy { it.id } }
+                    contentOrderDraftIds.mapNotNull { byId[it] ?: all[it] }
+                }
+            }
         }
 
     val sortTargetAlbumId: Long
@@ -632,17 +649,19 @@ data class GalleryUiState(
     private fun computeCurrentViewerList(): List<GalleryMedia> {
         val viewer = viewerMedia ?: return emptyList()
         val candidates = viewerCandidates(viewer)
-        // Player mode: only the videos of the list, the opened one always among them.
-        val list = if (viewerAsPlayer && viewer.isVideo) {
-            candidates.filter { it.isVideo }.takeIf { videos -> videos.any { it.id == viewer.id } } ?: listOf(viewer)
-        } else {
-            candidates
-        }
-        // Other files (documents…) open outside: the viewer pages over photos, videos and audio.
-        return if (list.any { it.isOtherFile && !it.isAudio }) {
-            list.filter { !it.isOtherFile || it.isAudio }.ifEmpty { listOf(viewer) }
-        } else {
-            list
+        return UiStateMemo.get("currentViewerList", candidates, viewerAsPlayer, viewer.isVideo, viewer.id) {
+            // Player mode: only the videos of the list, the opened one always among them.
+            val list = if (viewerAsPlayer && viewer.isVideo) {
+                candidates.filter { it.isVideo }.takeIf { videos -> videos.any { it.id == viewer.id } } ?: listOf(viewer)
+            } else {
+                candidates
+            }
+            // Other files (documents…) open outside: the viewer pages over photos, videos and audio.
+            if (list.any { it.isOtherFile && !it.isAudio }) {
+                list.filter { !it.isOtherFile || it.isAudio }.ifEmpty { listOf(viewer) }
+            } else {
+                list
+            }
         }
     }
 
@@ -849,7 +868,9 @@ class GalleryViewModel(
             val state = uiState.value
             val media = state.allCandidateMedia
             val embeddings = if (state.settings.smartSearchEnabled) {
-                runCatching { smartSearch.embeddings() }.getOrNull()
+                runCatching { smartSearch.embeddings() }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
             } else {
                 null
             }
@@ -1135,7 +1156,7 @@ class GalleryViewModel(
      * disk; now only these fields do.
      */
     private class AlbumSettings(val settings: AppSettings) {
-        private val key = listOf(settings.sort, settings.folderSorts, settings.favoriteMediaIds, settings.hideFavoritesFolder)
+        private val key = listOf(settings.sort, settings.folderSorts, settings.favoriteMediaIds, settings.hideFavoritesFolder, settings.hideRawFiles)
         override fun equals(other: Any?) = other is AlbumSettings && other.key == key
         override fun hashCode() = key.hashCode()
     }
@@ -1155,6 +1176,7 @@ class GalleryViewModel(
         val media: List<GalleryMedia>,
         val sort: SortSpec,
         val folderSorts: Map<Long, SortSpec>,
+        val hideRawFiles: Boolean,
         /** Made of the library alone (not of the seed folders). */
         val ownFolders: Boolean,
         val albums: List<Album>,
@@ -1169,7 +1191,12 @@ class GalleryViewModel(
         combine(repository.seedAlbums, SecureFolderManager.unlockedFolderPaths) { seedAlbums, unlockedPaths ->
             seedAlbums to unlockedPaths
         },
-    ) { (media, settings, trashed), (seedAlbums, unlockedPaths) ->
+    ) { (rawMedia, settings, trashed), (seedAlbums, unlockedPaths) ->
+        val media = if (settings.hideRawFiles) {
+            UiStateMemo.get("mediaWithoutRaw", rawMedia) { rawMedia.filterNot { it.isRawImage } }
+        } else {
+            rawMedia
+        }
         // A sync publishes the library and then the seed folders made of it: built again only
         // when the seed holds more folders than the library (a cold start on an older index).
         // Each sync built every folder twice (12-68 ms each).
@@ -1188,7 +1215,8 @@ class GalleryViewModel(
         // seed folders they are made of the library alone, as before).
         val kept = lastLibraryFolders?.takeIf { prev ->
             prev.ownFolders && prev.media === media && seedAlbums.size <= prev.computedCount &&
-                prev.sort == settings.sort && prev.folderSorts == settings.folderSorts
+                prev.sort == settings.sort && prev.folderSorts == settings.folderSorts &&
+                prev.hideRawFiles == settings.hideRawFiles
         }
         val rawRepoAlbums: List<Album>
         val computedCount: Int
@@ -1215,7 +1243,7 @@ class GalleryViewModel(
             } else seedAlbums
             computedCount = computed.size
             usedSeed = !ownFolders
-            lastLibraryFolders = LibraryFolders(media, settings.sort, settings.folderSorts, ownFolders, rawRepoAlbums, computedCount)
+            lastLibraryFolders = LibraryFolders(media, settings.sort, settings.folderSorts, settings.hideRawFiles, ownFolders, rawRepoAlbums, computedCount)
         }
 
         val unlockedAlbums = unlockedPaths.mapNotNull { path ->
@@ -1242,7 +1270,7 @@ class GalleryViewModel(
         // Always hide MediaStore shells of AES folders — unlocked ones come from unlockedAlbums (synthetic id).
         // Checked on disk only when the folders or the private folder list change: each library
         // change (every finished download) checked every folder.
-        val albumPathsKey = rawRepoAlbums.joinToString("\n") { it.relativePath }
+        val albumPathsKey = rawRepoAlbums.map { it.relativePath }.sorted().joinToString("\n")
         val securePathsKey = SecureFolderManager.getKnownSecurePaths().sorted().joinToString("\n")
         val secureAlbumPaths: Set<String> = UiStateMemo.get("secureAlbumPaths", albumPathsKey, securePathsKey) {
             rawRepoAlbums.filter { album ->
@@ -1519,24 +1547,34 @@ class GalleryViewModel(
         }
         val visible = processed.visibleMedia
         val albums = processed.albums
-        val sanitizedOpenFolders = remapAlbumIds(ix.openFolderIds, processed.allAlbums)
-            .filter { it in processed.validAlbumIds }
+        val sanitizedOpenFolders = UiStateMemo.get("sanitizedOpenFolders", ix.openFolderIds, processed.allAlbums, processed.validAlbumIds) {
+            remapAlbumIds(ix.openFolderIds, processed.allAlbums)
+                .filter { it in processed.validAlbumIds }
+        }
         GalleryUiState(
             media = visible,
             albums = albums,
             allAlbums = processed.allAlbums,
             trashedItems = processed.trashedItems,
             settings = processed.settings,
-            // Files hidden one by one are filtered from the folder caches too, not only from the
-            // library list (an open folder kept showing them). isHidden rows stay: private-folder
+            // Files hidden one by one (and RAW files when "Hide RAW photos" is on) are filtered from
+            // the folder caches too, not only from the library list. isHidden rows stay: private-folder
             // and opened hidden-folder listings consist of them.
-            folderMedia = if (processed.settings.showHidden || ix.revealHidden || processed.settings.hiddenMediaIds.isEmpty()) {
-                folderMedia
-            } else {
-                val hiddenIds = processed.settings.hiddenMediaIds
-                // Same map while its inputs stay: the per-folder lists keep their identity.
-                UiStateMemo.get("visibleFolderMedia", folderMedia, hiddenIds) {
-                    folderMedia.mapValues { (_, list) -> list.filter { it.id !in hiddenIds } }
+            folderMedia = run {
+                val filterHidden = !(processed.settings.showHidden || ix.revealHidden || processed.settings.hiddenMediaIds.isEmpty())
+                val hideRaw = processed.settings.hideRawFiles
+                if (!filterHidden && !hideRaw) {
+                    folderMedia
+                } else {
+                    val hiddenIds = if (filterHidden) processed.settings.hiddenMediaIds else emptySet()
+                    // Same map while its inputs stay: the per-folder lists keep their identity.
+                    UiStateMemo.get("visibleFolderMedia", folderMedia, hiddenIds, hideRaw) {
+                        folderMedia.mapValues { (_, list) ->
+                            list.filter { item ->
+                                (!filterHidden || item.id !in hiddenIds) && (!hideRaw || !item.isRawImage)
+                            }
+                        }
+                    }
                 }
             },
             searchMode = ix.searchMode,
@@ -1913,13 +1951,18 @@ class GalleryViewModel(
     /** The ✨ button of the search field: AI search on, or back to the mode it replaced. */
     fun toggleSmartSearchMode() {
         val available = store.settings.value.smartSearchEnabled && interaction.value.smartStatus.ready
+        var enteredSmart = false
         interaction.update {
             when {
                 it.searchMode == SearchMode.SMART -> it.copy(searchMode = it.modeBeforeSmart)
-                available -> it.copy(searchMode = SearchMode.SMART, modeBeforeSmart = it.searchMode)
+                available -> {
+                    enteredSmart = true
+                    it.copy(searchMode = SearchMode.SMART, modeBeforeSmart = it.searchMode)
+                }
                 else -> it
             }
         }
+        if (enteredSmart) smartSearch.prewarmTextEncoder()
         runSmartSearch()
     }
 
@@ -2197,29 +2240,7 @@ class GalleryViewModel(
         val appContext = context.applicationContext
         viewModelScope.launch(Dispatchers.IO) {
             val file = java.io.File(appContext.filesDir, "hidden_cover.jpg")
-            val ok = runCatching {
-                fun sampleFor(longSide: Int): Int {
-                    var sample = 1
-                    while (longSide / (sample * 2) >= 1024) sample *= 2
-                    return sample
-                }
-                val bitmap = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                    // Turned as the photo's EXIF says.
-                    android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(appContext.contentResolver, uri)) { decoder, info, _ ->
-                        decoder.setTargetSampleSize(sampleFor(maxOf(info.size.width, info.size.height)))
-                        decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-                    }
-                } else {
-                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    appContext.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
-                    appContext.contentResolver.openInputStream(uri)?.use {
-                        android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleFor(maxOf(bounds.outWidth, bounds.outHeight)) })
-                    } ?: return@runCatching false
-                }
-                java.io.FileOutputStream(file).use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
-                bitmap.recycle()
-                true
-            }.getOrDefault(false)
+            val ok = savePictureCopy(appContext, uri, file, maxSide = 1024)
             if (ok) {
                 store.update {
                     it.copy(
@@ -2235,6 +2256,75 @@ class GalleryViewModel(
             }
         }
     }
+
+    fun updateBackground(target: dev.ander.alexet.data.BackgroundTarget, transform: (dev.ander.alexet.data.PaneBackground) -> dev.ander.alexet.data.PaneBackground) {
+        store.update { it.copy(background = it.background.with(target, transform(it.background[target]))) }
+    }
+
+    /**
+     * A background picture, copied into the app (at most 2560 px): it stays when the original is
+     * moved or deleted. The blur and darkening chosen so far stay.
+     */
+    fun setBackgroundImage(context: Context, target: dev.ander.alexet.data.BackgroundTarget, uri: Uri) {
+        val appContext = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = backgroundFile(appContext, target)
+            if (savePictureCopy(appContext, uri, file, maxSide = 2560)) {
+                updateBackground(target) { it.copy(imagePath = file.absolutePath, imageVersion = System.currentTimeMillis()) }
+            } else {
+                withContext(Dispatchers.Main) { toast(R.string.hidden_cover_image_failed) }
+            }
+        }
+    }
+
+    /** Back to the plain color: the app's copy of the picture goes too. */
+    fun removeBackgroundImage(context: Context, target: dev.ander.alexet.data.BackgroundTarget) {
+        val appContext = context.applicationContext
+        updateBackground(target) { it.copy(imagePath = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { backgroundFile(appContext, target).delete() }
+        }
+    }
+
+    private fun backgroundFile(context: Context, target: dev.ander.alexet.data.BackgroundTarget): java.io.File =
+        java.io.File(context.filesDir, if (target == dev.ander.alexet.data.BackgroundTarget.FOLDERS) "background_folders.jpg" else "background_content.jpg")
+
+    /**
+     * A picked picture saved as a JPEG of at most [maxSide] px, turned as its EXIF says (Android 9+).
+     * Written beside [file] first, so a failed read leaves the old copy whole.
+     */
+    private fun savePictureCopy(appContext: Context, uri: Uri, file: java.io.File, maxSide: Int): Boolean = runCatching {
+        fun sampleFor(longSide: Int): Int {
+            var sample = 1
+            while (longSide / (sample * 2) >= maxSide) sample *= 2
+            return sample
+        }
+        val decoded = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(appContext.contentResolver, uri)) { decoder, info, _ ->
+                decoder.setTargetSampleSize(sampleFor(maxOf(info.size.width, info.size.height)))
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } else {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            appContext.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+            appContext.contentResolver.openInputStream(uri)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleFor(maxOf(bounds.outWidth, bounds.outHeight)) })
+            } ?: return@runCatching false
+        }
+        // Sampling halves only: a picture still past the limit is scaled down the rest of the way.
+        val long = maxOf(decoded.width, decoded.height)
+        val bitmap = if (long > maxSide) {
+            val scale = maxSide.toFloat() / long
+            android.graphics.Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt().coerceAtLeast(1), (decoded.height * scale).toInt().coerceAtLeast(1), true)
+                .also { if (it !== decoded) decoded.recycle() }
+        } else {
+            decoded
+        }
+        val temp = java.io.File(file.parentFile, file.name + ".tmp")
+        java.io.FileOutputStream(temp).use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        bitmap.recycle()
+        temp.renameTo(file) || run { temp.copyTo(file, overwrite = true); temp.delete(); true }
+    }.getOrDefault(false)
 
     fun setNewpipeFolder(relativePath: String) {
         store.setNewpipeFolder(relativePath)
@@ -2363,8 +2453,8 @@ class GalleryViewModel(
                 while (next != null) {
                     val (text, act) = next
                     pendingUnlockQuery = null
-                    // PBKDF2 per private folder: far too slow for the main thread.
-                    val result = withContext(Dispatchers.Default) { SecureFolderManager.verifyQueryAgainstKnownFolders(text) }
+                    // PBKDF2 + interrupted-file disk recovery per private folder: runs on IO so Default stays free.
+                    val result = withContext(Dispatchers.IO) { SecureFolderManager.verifyQueryAgainstKnownFolders(text) }
                     // Something newer was typed meanwhile: that one counts.
                     next = pendingUnlockQuery
                     if (next != null) continue
@@ -2388,13 +2478,12 @@ class GalleryViewModel(
             title = activity.getString(R.string.secure_folder_auth_title),
             subtitle = activity.getString(R.string.secure_folder_auth_subtitle),
             onSuccess = {
-                SecureFolderManager.unlockFolder(dir, key)
                 setQuery("")
                 toast(R.string.secure_folder_unlocked)
                 viewModelScope.launch {
-                    // Listing the folder (and a date per file) took seconds on the main thread
-                    // for a folder with thousands of files.
+                    // Unlocking (canonicalPath + prefs commit) and listing run off the main thread.
                     val (bucketId, album) = withContext(Dispatchers.IO) {
+                        SecureFolderManager.unlockFolder(dir, key)
                         val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
                         val id = NomediaScanner.syntheticBucketId(canonical)
                         val encFiles = dir.listFiles()?.filter { it.isFile && it.name.endsWith(SecureFolderManager.ENC_EXTENSION) }.orEmpty()
@@ -3462,7 +3551,7 @@ class GalleryViewModel(
     /** Numbered folder → names of the files Alexet just moved or copied in, in selection order. */
     private val numberingNewNames = java.util.concurrent.ConcurrentHashMap<Long, List<String>>()
 
-    /** Files moved or copied into a numbered folder get the next numbers in this order. */
+    /** Files moved or copied into a numbered folder get the first numbers in this order. */
     private fun noteNumberingOrder(folderId: Long, items: List<GalleryMedia>) {
         if (folderId !in store.settings.value.numberedFolderIds) return
         numberingNewNames[folderId] = numberingNewNames[folderId].orEmpty() + items.map { it.displayName }
@@ -3520,7 +3609,8 @@ class GalleryViewModel(
 
     /**
      * Keeps a numbered folder's names in order after any change: a deleted file's gap closes, and
-     * files that came in (from Alexet in selection order, from elsewhere by date) get the next numbers.
+     * files that came in (from Alexet in selection order, from elsewhere newest first) get the first
+     * numbers, the older files moving down.
      */
     private suspend fun keepFolderNumbered(folderId: Long) {
         val state = uiState.value
@@ -3556,6 +3646,7 @@ class GalleryViewModel(
                 .map { s ->
                     s.settings.numberedFolderIds.associateWith { id -> s.filesIn(id).map { it.id to it.displayName } }
                 }
+                .flowOn(Dispatchers.Default)
                 .distinctUntilChanged()
                 .collectLatest { folders ->
                     if (folders.isEmpty()) return@collectLatest
@@ -3920,6 +4011,10 @@ class GalleryViewModel(
         store.setShowOtherFileFolders(show)
     }
 
+    fun setHideRawFiles(hide: Boolean) {
+        store.setHideRawFiles(hide)
+    }
+
     /** "See all files" for one folder, kept until switched back (also across restarts). */
     fun toggleAllFilesFolder(albumId: Long) {
         if (albumId == AlbumIds.NONE || albumId == AlbumIds.TRASH || albumId == AlbumIds.FAVORITES) return
@@ -3966,7 +4061,16 @@ class GalleryViewModel(
         AppLog.event("Action") { "openUri $uri" }
         interaction.update { it.copy(pendingUri = uri, viewerMediaId = null, viewerAsPlayer = false) }
         viewModelScope.launch {
-            val match = matchIncomingUri(uri, repository.refresh())
+            // Fast path (like editUri): match against the in-memory index first instead of stalling
+            // 0.3-3 s behind a full MediaStore sync on cold start / widget tap.
+            val existing = repository.media.value.ifEmpty {
+                kotlinx.coroutines.withTimeoutOrNull(1_500L) { repository.media.first { it.isNotEmpty() } }.orEmpty()
+            }
+            var match = withContext(Dispatchers.Default) { matchIncomingUri(uri, existing) }
+            if (match == null) {
+                val refreshed = repository.refresh()
+                match = withContext(Dispatchers.Default) { matchIncomingUri(uri, refreshed) }
+            }
             if (match != null) {
                 store.setLastOpenedFolder(match.bucketId)
                 interaction.update {
@@ -4141,13 +4245,19 @@ class GalleryViewModel(
             uiState.value.phoneFolderId != AlbumIds.NONE -> uiState.value.visibleFilesIn(uiState.value.phoneFolderId).filter { it.isVideo }
             else -> uiState.value.visibleFilesIn(media.bucketId).filter { it.isVideo }
         }
-        val ok = ExternalPlayer.play(context, media, playlist)
-        if (!ok) {
-            lastExternalPlayId = 0L
-            // No other app plays videos: Alexet's own player does.
-            openMedia(media, asPlayer)
+        val app = context.applicationContext
+        viewModelScope.launch {
+            val (primary, fallback) = withContext(Dispatchers.IO) {
+                ExternalPlayer.prepareIntents(app, media, playlist)
+            }
+            val ok = ExternalPlayer.launchPrepared(context, primary, fallback)
+            if (!ok) {
+                lastExternalPlayId = 0L
+                // No other app plays videos: Alexet's own player does.
+                openMedia(media, asPlayer)
+            }
         }
-        return ok
+        return true
     }
 
     /**
@@ -4684,11 +4794,12 @@ class GalleryViewModel(
         // toggled just before.
         store.update { current ->
             val currentFavs = current.favoriteMediaIds
-            val allSelectedAreFav = selectedIds.all { it in currentFavs }
+            val favSet = currentFavs.toHashSet()
+            val allSelectedAreFav = selectedIds.all { it in favSet }
             val newFavs = if (allSelectedAreFav) {
                 currentFavs.filter { it !in selectedIds }
             } else {
-                currentFavs + selectedIds.filter { it !in currentFavs }
+                currentFavs + selectedIds.filter { it !in favSet }
             }
             current.copy(favoriteMediaIds = newFavs)
         }
@@ -4777,6 +4888,14 @@ class GalleryViewModel(
                         )
                     }
                     repository.halfScanFolder(activeFolderId, focus)
+                    // The videos' thumbnails of that part are made again: a wrong frame is fixed.
+                    val videos = focus.filter { it.isVideo && !it.isEncrypted && !it.isOtherFile }
+                    if (videos.isNotEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            dev.ander.alexet.ui.components.ThumbnailCache.forget(getApplication(), videos)
+                        }
+                        dev.ander.alexet.ui.components.ThumbnailReload.bump(videos.map { it.id })
+                    }
                     delay(650L)
                 } else {
                     repository.refresh(rereadHidden = true)
@@ -4807,18 +4926,26 @@ class GalleryViewModel(
         val items = selectedMedia().filter { !repository.isDownloading(it) }
         if (items.isEmpty()) return
         val app = context.applicationContext
-        externalDragJob = viewModelScope.launch(Dispatchers.IO) {
+        var job: Job? = null
+        job = viewModelScope.launch(Dispatchers.IO) {
             cleanOldShareCache(app)
-            val ready = items.mapNotNull { item ->
-                resolveShareUri(app, item)?.let { uri -> uri to item.mimeType.ifBlank { "*/*" } }
+            val ready = ArrayList<Pair<Uri, String>>(items.size)
+            for (item in items) {
+                ensureActive()
+                resolveShareUri(app, item)?.let { uri -> ready += uri to item.mimeType.ifBlank { "*/*" } }
             }
+            ensureActive()
             if (ready.isEmpty()) return@launch
+            val thumb = dragThumbnail(app, items.first())
+            ensureActive()
+            if (externalDragJob !== job) return@launch
             externalDragFiles = ExternalDragFiles(
                 uris = ready.map { it.first },
                 mimeTypes = ready.map { it.second }.distinct(),
-                thumbnail = dragThumbnail(app, items.first()),
+                thumbnail = thumb,
             )
         }
+        externalDragJob = job
     }
 
     fun clearExternalDrag() {
@@ -6234,7 +6361,7 @@ class GalleryViewModel(
                         ?: throw java.io.IOException("Cannot open output stream")
                 }
                 true
-            }.getOrDefault(false)
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
             toast(if (ok) R.string.debug_log_saved else R.string.debug_log_save_failed)
         }
     }
@@ -6279,7 +6406,7 @@ class GalleryViewModel(
                     }
                 }
                 true
-            }.getOrDefault(false)
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
             withContext(Dispatchers.Main) {
                 if (ok) toast(R.string.config_exported) else toast(R.string.config_export_failed)
             }
@@ -6350,11 +6477,11 @@ class GalleryViewModel(
                     idForPath = { index[it] },
                     onSecurePaths = { paths -> registerImportedSecureFolders(paths) },
                 )
-            }.getOrDefault(false)
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
             if (ok) {
                 before?.let { applyImportedSettings(it, store.settings.value) }
                 // The whole imported config on disk now, not ~120 ms later.
-                runCatching { store.flush() }
+                runCatching { store.flush() }.onFailure { if (it is CancellationException) throw it }
                 // "Pokaż ukryte" and the hidden folder list may come from the file: apply them now,
                 // not on the next launch.
                 repository.setScanHidden(store.settings.value.showHidden || interaction.value.revealHidden || pickerHiddenHold)
@@ -7460,10 +7587,17 @@ class GalleryViewModel(
             // Keeps the process alive when the user leaves the app during a long export.
             dev.ander.alexet.integration.ExportService.start(app)
             val ext = config.format.extension
-            val tempExportFile = File(app.cacheDir, "alexet_export_${System.currentTimeMillis()}.$ext")
+            val firstClipMedia = project.clips.firstOrNull()?.media
+            val sourceFile = firstClipMedia?.let { repository.fileForMedia(it) }
+            val preferredFolder = sourceFile?.parentFile?.takeIf { it.exists() && it.canWrite() }
+            val directInFolder = preferredFolder != null
+            val tempExportFile = if (directInFolder) {
+                File(preferredFolder, ".alexet_export_${System.currentTimeMillis()}.$ext.part")
+            } else {
+                File(app.cacheDir, "alexet_export_${System.currentTimeMillis()}.$ext")
+            }
+            if (directInFolder) dev.ander.alexet.data.StartupRecovery.notePartial(app, tempExportFile)
             try {
-                val firstClipMedia = project.clips.firstOrNull()?.media
-                val sourceFile = firstClipMedia?.let { repository.fileForMedia(it) }
                 val baseName = firstClipMedia?.displayName?.substringBeforeLast('.') ?: "video"
 
                 val success = dev.ander.alexet.data.videoeditor.VideoExportEngine.exportVideo(
@@ -7507,6 +7641,7 @@ class GalleryViewModel(
             } finally {
                 videoExportSaving = false
                 tempExportFile.delete()
+                if (directInFolder) dev.ander.alexet.data.StartupRecovery.donePartial(app, tempExportFile)
                 _isExportingVideo.value = false
                 dev.ander.alexet.integration.ExportService.stop(app)
             }
@@ -7528,6 +7663,19 @@ class GalleryViewModel(
                 while (candidate.exists()) {
                     candidate = File(preferredFolder, "${baseName}_edit_$index.$ext")
                     index++
+                }
+                // Fast path: tempFile was already written directly into preferredFolder as a .part
+                // file — rename atomically in O(1) without copying gigabytes out of cacheDir.
+                if (tempFile.parentFile == preferredFolder) {
+                    repository.noteOwnWrite(candidate)
+                    try {
+                        if (tempFile.renameTo(candidate)) {
+                            MediaScannerConnection.scanFile(context, arrayOf(candidate.absolutePath), null, null)
+                            return@withContext true
+                        }
+                    } finally {
+                        repository.endOwnWrite(candidate)
+                    }
                 }
                 // Written under a hidden name and renamed when complete: a failed copy (full
                 // disk, card removed) must not leave a broken "_edit" file next to the original.
@@ -7662,9 +7810,24 @@ class GalleryViewModel(
     private fun selectedMedia(): List<GalleryMedia> {
         val state = uiState.value
         val fromFiles = state.selectedFiles
-        val allMedia = if (state.folderMedia.isEmpty()) state.media else (state.media + state.folderMedia.values.flatten()).distinctBy { it.id }
-        val fromAlbums = allMedia.filter { it.bucketId in state.selectedAlbumIds }
-        return (fromFiles + fromAlbums).distinctBy { it.id }
+        val albumIds = state.selectedAlbumIds
+        if (albumIds.isEmpty()) return fromFiles.distinctBy { it.id }
+        val fromAlbums = ArrayList<GalleryMedia>()
+        val seen = HashSet<Long>(fromFiles.size + 16)
+        val out = ArrayList<GalleryMedia>(fromFiles.size + 16)
+        for (item in fromFiles) {
+            if (seen.add(item.id)) out += item
+        }
+        for (item in state.media) {
+            if (item.bucketId in albumIds && seen.add(item.id)) fromAlbums += item
+        }
+        for (list in state.folderMedia.values) {
+            for (item in list) {
+                if (item.bucketId in albumIds && seen.add(item.id)) fromAlbums += item
+            }
+        }
+        out.addAll(fromAlbums)
+        return out
     }
 
     private fun excludeDownloading(items: List<GalleryMedia>): List<GalleryMedia> {
@@ -7786,6 +7949,12 @@ class GalleryViewModel(
         persistFolderScrolls()
         repository.stopForegroundWatch()
         notifier.close()
+        UiStateMemo.clear()
+        FolderSortCache.clear()
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            runCatching { quickPhotoEncoder.clear() }
+            runCatching { quickGifEncoder.clear() }
+        }
         super.onCleared()
     }
 

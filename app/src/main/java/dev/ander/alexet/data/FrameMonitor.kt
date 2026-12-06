@@ -30,8 +30,36 @@ class FrameMonitor(private val maxRunMs: Long = LOG_AFTER_MS) {
     private var finished = false
     private var resumedAt = 0L
 
-    /** (time of the frame, gap before it) for the last [RECENT_MS]. */
-    private val recent = ArrayDeque<Pair<Long, Long>>()
+    /** Circular buffer of (time, gap) for the last [RECENT_MS], without Pair/Long boxing. */
+    private var recentTimes = LongArray(RECENT_CAPACITY)
+    private var recentGaps = LongArray(RECENT_CAPACITY)
+    private var recentHead = 0
+    private var recentCount = 0
+
+    private fun pushRecent(time: Long, gap: Long) {
+        if (recentCount == recentTimes.size) {
+            val newCap = recentTimes.size * 2
+            val newTimes = LongArray(newCap)
+            val newGaps = LongArray(newCap)
+            val firstPart = recentTimes.size - recentHead
+            System.arraycopy(recentTimes, recentHead, newTimes, 0, firstPart)
+            System.arraycopy(recentTimes, 0, newTimes, firstPart, recentHead)
+            System.arraycopy(recentGaps, recentHead, newGaps, 0, firstPart)
+            System.arraycopy(recentGaps, 0, newGaps, firstPart, recentHead)
+            recentTimes = newTimes
+            recentGaps = newGaps
+            recentHead = 0
+        }
+        val tail = (recentHead + recentCount) % recentTimes.size
+        recentTimes[tail] = time
+        recentGaps[tail] = gap
+        recentCount++
+    }
+
+    private fun clearRecent() {
+        recentHead = 0
+        recentCount = 0
+    }
 
     private val callback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -50,8 +78,11 @@ class FrameMonitor(private val maxRunMs: Long = LOG_AFTER_MS) {
                     worstGapMs = gap
                     worstAtMs = now - startedAt
                 }
-                if (now - resumedAt >= WARMUP_MS) recent.addLast(now to gap)
-                while (recent.isNotEmpty() && now - recent.first().first > RECENT_MS) recent.removeFirst()
+                if (now - resumedAt >= WARMUP_MS) pushRecent(now, gap)
+                while (recentCount > 0 && now - recentTimes[recentHead] > RECENT_MS) {
+                    recentHead = (recentHead + 1) % recentTimes.size
+                    recentCount--
+                }
             }
             lastFrameAt = now
             val elapsed = now - startedAt
@@ -73,7 +104,7 @@ class FrameMonitor(private val maxRunMs: Long = LOG_AFTER_MS) {
         // A pause (app in the background draws no frames) must not look like one long slow frame.
         lastFrameAt = 0L
         resumedAt = SystemClock.elapsedRealtime()
-        recent.clear()
+        clearRecent()
         Choreographer.getInstance().postFrameCallback(callback)
     }
 
@@ -88,8 +119,13 @@ class FrameMonitor(private val maxRunMs: Long = LOG_AFTER_MS) {
      * to tell (nothing is drawn while the app is idle or in the background).
      */
     fun recentAverageGapMs(): Float? {
-        if (recent.size < MIN_FRAMES) return null
-        return recent.sumOf { it.second }.toFloat() / recent.size
+        if (recentCount < MIN_FRAMES) return null
+        var sum = 0L
+        val cap = recentTimes.size
+        for (i in 0 until recentCount) {
+            sum += recentGaps[(recentHead + i) % cap]
+        }
+        return sum.toFloat() / recentCount
     }
 
     private fun logSummary() {
@@ -109,6 +145,7 @@ class FrameMonitor(private val maxRunMs: Long = LOG_AFTER_MS) {
         /** Longest the first-run check waits for the folders to appear. */
         const val FIRST_RUN_MAX_MS = 120_000L
         private const val RECENT_MS = 4_000L
+        private const val RECENT_CAPACITY = 512
         /** Fewer frames say nothing: one janky frame after a resume used to decide alone. */
         private const val MIN_FRAMES = 30
         /** Frames right after (re)start are slow on any phone (resume, first composition). */

@@ -21,14 +21,11 @@ import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
-import androidx.media3.effect.Brightness
-import androidx.media3.effect.Contrast
 import androidx.media3.effect.FrameDropEffect
-import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
-import androidx.media3.effect.RgbAdjustment
+import androidx.media3.effect.RgbMatrix
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TimestampWrapper
@@ -71,6 +68,16 @@ object VideoExportEngine {
             }
         }
 
+        // Fast path: lossless MediaExtractor + MediaMuxer remux for single-clip trim/mute/rotate/audio-only
+        // when no re-encoding is needed (10x-100x faster than full decode+encode).
+        if (canRemuxFastPath(project, config)) {
+            val remuxed = withContext(Dispatchers.IO) {
+                tryRemuxFastPath(context, project.clips[0], config, outputFile, onProgress)
+            }
+            if (remuxed) return true
+            outputFile.delete()
+        }
+
         // Sticker and text bitmaps of the overlays: freed when the export is over, not left to GC.
         val overlayBitmaps = java.util.Collections.synchronizedList(ArrayList<Bitmap>())
         return try {
@@ -82,6 +89,7 @@ object VideoExportEngine {
                 val deferredResult = kotlinx.coroutines.CompletableDeferred<Boolean>()
 
                 val transformerBuilder = Transformer.Builder(context)
+                    .experimentalSetTrimOptimizationEnabled(true)
                 applyOutputMime(transformerBuilder, config)
                 val bitrate = videoBitrate(project, config)
                 transformerBuilder.setEncoderFactory(
@@ -252,7 +260,7 @@ object VideoExportEngine {
             emptyList()
         } else {
             val list = mutableListOf<Effect>()
-            if (config.fps in 10..120) {
+            if (config.fps in 10..120 && needsFrameDrop(context, usedClips, config.fps)) {
                 list.add(FrameDropEffect.createDefaultFrameDropEffect(config.fps.toFloat()))
             }
             list.addAll(buildOverlayEffects(context, project, outSize, overlayBitmaps))
@@ -330,30 +338,25 @@ object VideoExportEngine {
                 ),
             )
         }
-        if (clip.brightness != 0f) {
-            videoEffects.add(Brightness(clip.brightness.coerceIn(-1f, 1f)))
-        }
-        if (clip.contrast != 0f) {
-            videoEffects.add(Contrast(clip.contrast.coerceIn(-1f, 1f)))
-        }
-        if (clip.saturation != 0f) {
-            videoEffects.add(
-                HslAdjustment.Builder()
-                    .adjustSaturation((clip.saturation * 100f).coerceIn(-100f, 100f))
-                    .build(),
+        if (clip.brightness != 0f || clip.contrast != 0f || clip.saturation != 0f || clip.gamma != 1.0f) {
+            val cm = ImageEditEngine.createColorMatrixArray(
+                brightness = clip.brightness,
+                contrast = clip.contrast,
+                saturation = clip.saturation,
+                gamma = clip.gamma.coerceIn(0.2f, 3.0f),
             )
-        }
-        if (clip.gamma != 1.0f) {
-            val gFactor = ImageEditEngine.gammaRgbScale(clip.gamma.coerceIn(0.2f, 3.0f))
-            if (gFactor != 1.0f) {
-                videoEffects.add(
-                    RgbAdjustment.Builder()
-                        .setRedScale(gFactor)
-                        .setGreenScale(gFactor)
-                        .setBlueScale(gFactor)
-                        .build(),
-                )
-            }
+            // Column-major 4x4 RGBA matrix matching Android ColorMatrixColorFilter (preview & GIF).
+            val glMatrix = floatArrayOf(
+                cm[0], cm[5], cm[10], 0f,
+                cm[1], cm[6], cm[11], 0f,
+                cm[2], cm[7], cm[12], 0f,
+                cm[4] / 255f, cm[9] / 255f, cm[14] / 255f, 1f,
+            )
+            videoEffects.add(
+                object : RgbMatrix {
+                    override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray = glMatrix
+                },
+            )
         }
 
         val targetHeight = config.resolution.targetHeight
@@ -654,22 +657,40 @@ object VideoExportEngine {
         val totalFramesEstimate = (durationMs / frameIntervalMs).toInt().coerceAtLeast(1)
         val encoder = GifEncoder()
         if (!encoder.start(outputFile)) return@withContext false
-        encoder.setDelay(frameIntervalMs.toInt())
-        encoder.setRepeat(0)
-
         val clipFrames = HashMap<String, ClipFrames>()
         val overlayBitmaps = HashMap<String, Bitmap?>()
-        // One frame drawn into the same bitmap each time (a new bitmap, canvas and paints per
-        // frame before); the encoder reads it before the next one is drawn.
-        val canvas = GifFrameCanvas(gifWidth, gifHeight)
+        var canvas: GifFrameCanvas? = null
         var processedFrames = 0
         var framesAdded = 0
         var gifFailed = false
+        var encoderClosed = false
 
         try {
+            encoder.setDelay(frameIntervalMs.toInt())
+            encoder.setRepeat(0)
+            // One frame drawn into the same bitmap each time (a new bitmap, canvas and paints per
+            // frame before); the encoder reads it before the next one is drawn.
+            val frameCanvas = GifFrameCanvas(gifWidth, gifHeight).also { canvas = it }
             var t = 0L
             while (t < durationMs && isActive) {
                 val clip = VideoExportPlanner.clipAt(project.clips, t)
+                // Close decoders for clips whose timeline span has already finished so multi-clip
+                // GIF exports never keep all hardware MediaCodec instances alive simultaneously.
+                if (clipFrames.size > 1) {
+                    val it = clipFrames.entries.iterator()
+                    while (it.hasNext()) {
+                        val (id, cf) = it.next()
+                        if (id != clip?.id) {
+                            val finished = project.clips.none { c ->
+                                c.id == id && (c.timelineStartMs + c.trimmedDurationMs) > t
+                            }
+                            if (finished) {
+                                runCatching { cf.close() }
+                                it.remove()
+                            }
+                        }
+                    }
+                }
                 // Owned by its ClipFrames: not recycled here.
                 val frame = if (clip != null) {
                     val localMs = ((t - clip.timelineStartMs) * clip.speed.coerceIn(0.2f, 5f)).toLong()
@@ -682,10 +703,10 @@ object VideoExportEngine {
                     null
                 }
 
-                canvas.bitmap.eraseColor(Color.BLACK)
-                if (frame != null && clip != null) drawClipFrame(frame, clip, canvas, project.preview)
-                drawGifOverlays(context, canvas, project, t, overlayBitmaps, pxPerDp, fontScale)
-                val addedOk = encoder.addFrame(canvas.bitmap)
+                frameCanvas.bitmap.eraseColor(Color.BLACK)
+                if (frame != null && clip != null) drawClipFrame(frame, clip, frameCanvas, project.preview)
+                drawGifOverlays(context, frameCanvas, project, t, overlayBitmaps, pxPerDp, fontScale)
+                val addedOk = encoder.addFrame(frameCanvas.bitmap)
                 if (addedOk) framesAdded++
                 if (!addedOk) {
                     // Part of the frame may already be in the file: the GIF is broken, not a
@@ -708,11 +729,14 @@ object VideoExportEngine {
             dev.ander.alexet.data.AppLog.e("VideoExport", "GIF export failed at ${processedFrames} frame(s)", e)
         } finally {
             clipFrames.values.forEach { runCatching { it.close() } }
-            canvas.bitmap.recycle()
+            canvas?.bitmap?.let { if (!it.isRecycled) it.recycle() }
             overlayBitmaps.values.forEach { bmp -> if (bmp != null && !bmp.isRecycled) bmp.recycle() }
-            if (!isActive) {
-                // Cancelled: the file is left open and unfinished otherwise.
-                encoder.close()
+            if (!isActive || gifFailed) {
+                // Cancelled or failed before finish(): ensure output stream is always closed.
+                if (!encoderClosed) {
+                    encoderClosed = true
+                    runCatching { encoder.close() }
+                }
                 outputFile.delete()
             }
         }
@@ -846,10 +870,17 @@ object VideoExportEngine {
         val outH = target.bitmap.height
         val canvas = target.canvas
         val paint = target.framePaint.apply {
-            colorFilter = target.filters.getOrPut(clip.id) {
-                ColorMatrixColorFilter(
-                    ColorMatrix(ImageEditEngine.createColorMatrixArray(clip.brightness, clip.contrast, clip.saturation, clip.gamma)),
-                )
+            colorFilter = if (
+                clip.brightness == 0f && clip.contrast == 0f &&
+                clip.saturation == 0f && clip.gamma == 1.0f
+            ) {
+                null
+            } else {
+                target.filters.getOrPut(clip.id) {
+                    ColorMatrixColorFilter(
+                        ColorMatrix(ImageEditEngine.createColorMatrixArray(clip.brightness, clip.contrast, clip.saturation, clip.gamma)),
+                    )
+                }
             }
         }
         val rotation = Math.floorMod(clip.rotation, 360)
@@ -876,5 +907,215 @@ object VideoExportEngine {
         if (rotation != 0) matrix.postRotate(rotation.toFloat())
         matrix.postTranslate(outW / 2f + panX, outH / 2f + panY)
         canvas.drawBitmap(source, matrix, paint)
+    }
+
+    /**
+     * Checks whether a single-clip export can be satisfied by lossless MediaExtractor + MediaMuxer
+     * remuxing (10x-100x faster than decode+encode): no overlays, no extra audio tracks, no speed,
+     * no visual/color/framing/resolution/aspect/bitrate overrides, and no mid-GOP video start trim.
+     */
+    private fun canRemuxFastPath(project: VideoProjectState, config: VideoExportConfig): Boolean {
+        if (config.format != ExportFormat.MP4 && config.format != ExportFormat.AUDIO_ONLY) return false
+        if (project.clips.size != 1 || project.audioTracks.isNotEmpty()) return false
+        if (project.textOverlays.isNotEmpty() || project.imageOverlays.isNotEmpty()) return false
+        val c = project.clips[0]
+        if (c.timelineStartMs != 0L) return false
+        if (kotlin.math.abs(c.speed - 1.0f) > 0.001f) return false
+        val audioOnly = VideoExportPlanner.removesVideoTrack(config.format)
+        if (!c.isMuted && kotlin.math.abs(c.volume - 1.0f) > 0.001f) return false
+        if (audioOnly) {
+            // Audio frames (AAC) are independently decodable, so even startTrimMs > 0 is exact.
+            return !clipRemovesAudio(c)
+        }
+        // Video remux: require startTrimMs == 0 so we never snap backwards to an earlier keyframe
+        // (Media3 Transformer with experimentalSetTrimOptimizationEnabled handles startTrimMs > 0).
+        if (c.startTrimMs > 0L) return false
+        if (c.flipH || c.flipV || kotlin.math.abs(c.zoomScale - 1.0f) > 0.001f) return false
+        if (c.panX != 0f || c.panY != 0f) return false
+        if (c.brightness != 0f || c.contrast != 0f || c.saturation != 0f || c.gamma != 1.0f) return false
+        if (Math.floorMod(c.rotation, 90) != 0) return false
+        if (config.resolution.targetHeight != null || config.aspectRatio.ratio != null) return false
+        if (config.videoBitrate != null || config.constantBitrate) return false
+        return true
+    }
+
+    /**
+     * Lossless remux for MP4/M4A via MediaExtractor + MediaMuxer. Returns true on success;
+     * returns false to fall back cleanly to Media3 Transformer whenever anything is unsupported.
+     */
+    private fun tryRemuxFastPath(
+        context: Context,
+        clip: VideoClipItem,
+        config: VideoExportConfig,
+        outputFile: File,
+        onProgress: (Int) -> Unit,
+    ): Boolean {
+        val audioOnly = VideoExportPlanner.removesVideoTrack(config.format)
+        val dropAudio = clipRemovesAudio(clip)
+        val extractor = android.media.MediaExtractor()
+        var muxer: android.media.MediaMuxer? = null
+        var muxerStarted = false
+        try {
+            val path = clip.media.absolutePath
+            if (path != null && File(path).canRead()) {
+                extractor.setDataSource(path)
+            } else {
+                extractor.setDataSource(context, clip.media.uri, null)
+            }
+            var videoTrack = -1
+            var audioTrack = -1
+            var sourceRotation = 0
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+                if (!audioOnly && videoTrack < 0 && mime.startsWith("video/")) {
+                    // Only remux standard MP4-compatible codecs.
+                    if (mime != MimeTypes.VIDEO_H264 && mime != MimeTypes.VIDEO_H265) return false
+                    // Respect explicit FPS cap: if source FPS exceeds target FPS, fall back to Transformer.
+                    if (config.fps in 10..120 && fmt.containsKey(android.media.MediaFormat.KEY_FRAME_RATE)) {
+                        val srcFps = runCatching { fmt.getInteger(android.media.MediaFormat.KEY_FRAME_RATE).toFloat() }
+                            .getOrElse { runCatching { fmt.getFloat(android.media.MediaFormat.KEY_FRAME_RATE) }.getOrDefault(0f) }
+                        if (srcFps > config.fps + 0.5f) return false
+                    }
+                    if (fmt.containsKey(android.media.MediaFormat.KEY_ROTATION)) {
+                        sourceRotation = Math.floorMod(fmt.getInteger(android.media.MediaFormat.KEY_ROTATION), 360)
+                    }
+                    videoTrack = i
+                } else if (!dropAudio && audioTrack < 0 && mime.startsWith("audio/")) {
+                    if (mime != MimeTypes.AUDIO_AAC) return false
+                    audioTrack = i
+                }
+            }
+            if (audioOnly && audioTrack < 0) return false
+            if (!audioOnly && videoTrack < 0) return false
+
+            muxer = android.media.MediaMuxer(outputFile.absolutePath, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val trackMap = HashMap<Int, Int>(2)
+            var maxBuf = 256 * 1024
+            if (videoTrack >= 0) {
+                val vFmt = extractor.getTrackFormat(videoTrack)
+                if (vFmt.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    maxBuf = maxOf(maxBuf, vFmt.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE))
+                }
+                extractor.selectTrack(videoTrack)
+                trackMap[videoTrack] = muxer.addTrack(vFmt)
+                val finalRot = Math.floorMod(sourceRotation + clip.rotation, 360)
+                if (finalRot != 0) muxer.setOrientationHint(finalRot)
+            }
+            if (audioTrack >= 0) {
+                val aFmt = extractor.getTrackFormat(audioTrack)
+                if (aFmt.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    maxBuf = maxOf(maxBuf, aFmt.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE))
+                }
+                extractor.selectTrack(audioTrack)
+                trackMap[audioTrack] = muxer.addTrack(aFmt)
+            }
+
+            val startUs = clip.startTrimMs.coerceAtLeast(0L) * 1000L
+            val cutEnd = clip.endTrimMs > 0L && (clip.endTrimMs < clip.sourceDurationMs || clip.media.durationMs <= 0L)
+            val endUs = if (cutEnd) clip.endTrimMs * 1000L else Long.MAX_VALUE
+            val durationUs = ((if (cutEnd) clip.endTrimMs else clip.sourceDurationMs) - clip.startTrimMs).coerceAtLeast(1L) * 1000L
+            if (startUs > 0L) {
+                extractor.seekTo(startUs, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
+
+            muxer.start()
+            muxerStarted = true
+            val buffer = java.nio.ByteBuffer.allocateDirect(maxBuf.coerceIn(256 * 1024, 4 * 1024 * 1024))
+            val info = android.media.MediaCodec.BufferInfo()
+            var basePtsUs = -1L
+            var lastPct = -1
+            var samplesWritten = 0
+            while (true) {
+                if (Thread.currentThread().isInterrupted) return false
+                val srcTrack = extractor.sampleTrackIndex
+                if (srcTrack < 0) break
+                val dstTrack = trackMap[srcTrack]
+                if (dstTrack == null) {
+                    extractor.advance()
+                    continue
+                }
+                val pts = extractor.sampleTime
+                if (pts < 0L) break
+                if (pts > endUs) {
+                    if (videoTrack >= 0 && audioTrack >= 0) {
+                        // Other track may still have a few samples <= endUs; advance until both pass endUs.
+                        if (pts > endUs + 500_000L) break
+                        extractor.advance()
+                        continue
+                    } else {
+                        break
+                    }
+                }
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) break
+                if (pts >= startUs) {
+                    if (basePtsUs < 0L) basePtsUs = pts
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = (pts - basePtsUs).coerceAtLeast(0L)
+                    val sampleFlags = extractor.sampleFlags
+                    var codecFlags = 0
+                    if (sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+                        codecFlags = codecFlags or android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    }
+                    info.flags = codecFlags
+                    muxer.writeSampleData(dstTrack, buffer, info)
+                    samplesWritten++
+                    val pct = (((pts - startUs) * 100L) / durationUs).toInt().coerceIn(0, 99)
+                    if (pct != lastPct) {
+                        lastPct = pct
+                        onProgress(pct)
+                    }
+                }
+                extractor.advance()
+            }
+            if (samplesWritten <= 0) return false
+            muxer.stop()
+            muxerStarted = false
+            onProgress(100)
+            return true
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            dev.ander.alexet.data.AppLog.w("VideoExportEngine", "Remux fast-path unavailable, falling back to Transformer", e)
+            return false
+        } finally {
+            if (muxerStarted) runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    /** Returns false when every clip's video track already runs at or below [targetFps], avoiding redundant FrameDropEffect. */
+    private fun needsFrameDrop(context: Context, clips: List<VideoClipItem>, targetFps: Int): Boolean {
+        if (clips.isEmpty()) return false
+        for (clip in clips) {
+            if (clip.speed > 1.01f) return true
+            val fps = probeVideoFps(context, clip) ?: return true
+            if (fps > targetFps + 0.5f) return true
+        }
+        return false
+    }
+
+    private fun probeVideoFps(context: Context, clip: VideoClipItem): Float? {
+        val extractor = android.media.MediaExtractor()
+        return try {
+            val path = clip.media.absolutePath
+            if (path != null && File(path).canRead()) extractor.setDataSource(path)
+            else extractor.setDataSource(context, clip.media.uri, null)
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/") && fmt.containsKey(android.media.MediaFormat.KEY_FRAME_RATE)) {
+                    return runCatching { fmt.getInteger(android.media.MediaFormat.KEY_FRAME_RATE).toFloat() }
+                        .getOrElse { runCatching { fmt.getFloat(android.media.MediaFormat.KEY_FRAME_RATE) }.getOrNull() }
+                }
+            }
+            null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { extractor.release() }
+        }
     }
 }

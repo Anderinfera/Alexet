@@ -60,6 +60,7 @@ fun nextRequestedOrientation(isLandscape: Boolean): Int =
  * The window's orientation before the player first turned it; given back when the viewer closes,
  * so the next video keeps the turn but the gallery is as it was.
  */
+@androidx.compose.runtime.Stable
 class ScreenOrientationKeeper {
     private var original: Int? = null
 

@@ -42,6 +42,7 @@ import java.text.Normalizer
  * [extraRes] only adds words to match. [visible] hides options that are not on screen right now
  * (e.g. the parts under a switch that is off).
  */
+@androidx.compose.runtime.Immutable
 class SettingsSearchEntry(
     @StringRes val key: Int,
     val category: SettingsCategory,
@@ -92,6 +93,7 @@ val settingsSearchEntries: List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(R.string.file_columns_title, SettingsCategory.VIEW, R.string.file_columns_body),
     SettingsSearchEntry(R.string.show_all_files_title, SettingsCategory.FOLDERS, R.string.show_all_files_body),
     SettingsSearchEntry(R.string.show_other_file_folders_title, SettingsCategory.FOLDERS, R.string.show_other_file_folders_body),
+    SettingsSearchEntry(R.string.hide_raw_files_title, SettingsCategory.FOLDERS, R.string.hide_raw_files_body),
     SettingsSearchEntry(R.string.video_duration_format_title, SettingsCategory.VIEW, R.string.video_duration_format_body),
     SettingsSearchEntry(R.string.light_mode_title, SettingsCategory.APP, R.string.light_mode_body),
     SettingsSearchEntry(R.string.thumbnails_high_res_title, SettingsCategory.APP, R.string.thumbnails_high_res_body),

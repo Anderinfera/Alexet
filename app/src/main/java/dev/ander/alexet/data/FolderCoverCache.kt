@@ -11,9 +11,9 @@ import androidx.collection.LruCache
  * a folder whose hundreds of media tiles fill the primary [MemoryCache].
  */
 object FolderCoverCache {
-    /** An eighth of the heap (the app runs with largeHeap), at least 32 MB, at most 160 MB. */
+    /** Capped independently of largeHeap so background PSS stays below LMK thresholds. */
     private val MAX_BYTES = (Runtime.getRuntime().maxMemory() / 8)
-        .coerceIn(32L * 1024 * 1024, 160L * 1024 * 1024)
+        .coerceIn(16L * 1024 * 1024, 48L * 1024 * 1024)
         .toInt()
 
     /** Generation-free key -> key of the entry holding the bitmap; one bitmap is counted once. */
@@ -47,6 +47,12 @@ object FolderCoverCache {
         synchronized(cache) {
             cache.put(key, bitmap)
             if (alias != key) aliases[alias] = key
+        }
+    }
+
+    fun trimToHalf() {
+        synchronized(cache) {
+            cache.trimToSize(cache.size() / 2)
         }
     }
 

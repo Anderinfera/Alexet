@@ -28,6 +28,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.RotateLeft
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SaveAs
+import dev.ander.alexet.ui.components.DialogActionRow
+import dev.ander.alexet.ui.components.DialogCard
+import dev.ander.alexet.ui.components.DialogCardDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -358,27 +364,37 @@ fun QuickEditDialog(
     if (askSaveAs) {
         AlertDialog(
             onDismissRequest = { askSaveAs = false },
+            icon = { Icon(Icons.Rounded.Save, contentDescription = null) },
             title = { Text(stringResource(R.string.quick_edit_save_as)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        askSaveAs = false
-                        onSave(settings, false)
-                    },
-                    shape = ButtonShape,
-                ) {
-                    Text(stringResource(R.string.quick_edit_save_copy))
+            text = {
+                DialogCard {
+                    DialogActionRow(
+                        icon = Icons.Rounded.ContentCopy,
+                        title = stringResource(R.string.quick_edit_save_copy),
+                        highlighted = true,
+                        onClick = {
+                            askSaveAs = false
+                            onSave(settings, false)
+                        },
+                    )
+                    DialogCardDivider()
+                    DialogActionRow(
+                        icon = Icons.Rounded.SaveAs,
+                        title = stringResource(R.string.quick_edit_save_replace),
+                        onClick = {
+                            askSaveAs = false
+                            onSave(settings, true)
+                        },
+                    )
                 }
             },
+            confirmButton = {},
             dismissButton = {
                 TextButton(
-                    onClick = {
-                        askSaveAs = false
-                        onSave(settings, true)
-                    },
+                    onClick = { askSaveAs = false },
                     shape = ButtonShape,
                 ) {
-                    Text(stringResource(R.string.quick_edit_save_replace))
+                    Text(stringResource(R.string.cancel))
                 }
             },
         )

@@ -96,10 +96,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import dev.ander.alexet.ui.components.animateContentSize
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -148,6 +148,7 @@ import kotlin.math.min
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -251,7 +252,7 @@ fun ViewerPane(
         effectiveMedia.getOrNull(pagerState.settledPage) ?: selected
     }
     // In the small window over other apps the video shows alone.
-    val inPictureInPicture by dev.ander.alexet.ui.player.PictureInPicture.active.collectAsState()
+    val inPictureInPicture by dev.ander.alexet.ui.player.PictureInPicture.active.collectAsStateWithLifecycle()
     val chromeVisible = showChrome && !inPictureInPicture
     val gifPlayingStates = remember { mutableStateMapOf<Long, Boolean>() }
 
@@ -434,6 +435,9 @@ fun ViewerPane(
                         FilledTonalIconButton(onClick = { showDetails = true }) {
                             Icon(Icons.Rounded.Info, contentDescription = stringResource(R.string.details))
                         }
+                        FilledTonalIconButton(onClick = { onDelete(current) }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.delete))
+                        }
                         Box {
                             FilledTonalIconButton(onClick = { menu = true }) {
                                 Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more_options))
@@ -497,14 +501,6 @@ fun ViewerPane(
                                         onShare(current)
                                     },
                                     leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.delete)) },
-                                    onClick = {
-                                        menu = false
-                                        onDelete(current)
-                                    },
-                                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
                                 )
                             }
                         }
@@ -836,7 +832,30 @@ private fun MediaPager(
     // cleared when it is swiped away, released when the viewer closes.
     val viewerContext = androidx.compose.ui.platform.LocalContext.current
     val sharedPlayer = remember { dev.ander.alexet.ui.player.SharedVideoPlayer(viewerContext.applicationContext) }
-    DisposableEffect(sharedPlayer) { onDispose { sharedPlayer.release() } }
+    val lastViewedIdState = rememberUpdatedState(media.getOrNull(pagerState.settledPage)?.id)
+    val closeWithStop = remember(onClose, sharedPlayer) {
+        {
+            sharedPlayer.stopForClose()
+            onClose()
+        }
+    }
+    DisposableEffect(sharedPlayer) {
+        onDispose {
+            sharedPlayer.release()
+            // Evict full-resolution viewer bitmaps (except the last photo viewed) so grid tiles stay cached.
+            runCatching {
+                val keepPrefix = lastViewedIdState.value?.let { "full-$it-" }
+                val mem = coil3.SingletonImageLoader.get(viewerContext.applicationContext).memoryCache
+                if (mem != null) {
+                    for (k in mem.keys.toList()) {
+                        if (k.key.startsWith("full-") && (keepPrefix == null || !k.key.startsWith(keepPrefix))) {
+                            mem.remove(k)
+                        }
+                    }
+                }
+            }
+        }
+    }
     HorizontalPager(
         state = pagerState,
         modifier = Modifier.fillMaxSize().background(Color.Black),
@@ -853,7 +872,7 @@ private fun MediaPager(
                     media = item,
                     controlsVisible = controlsVisible,
                     onToggleControls = onToggleChrome,
-                    onBack = onClose,
+                    onBack = closeWithStop,
                     externalPlayerAvailable = externalPlayerAvailable,
                     onPlayElsewhere = { onPlayVideo(item) },
                     onShare = { onShare(item) },
@@ -904,7 +923,10 @@ private fun MediaPager(
             }
         } else {
             val zoomState = zoomStates.getOrPut(item.id) { PhotoZoomState() }
-            val isItemGifPlaying = gifPlayingStates[item.id] ?: autoplayGifs
+            val isPageVisible by remember(pagerState, page) {
+                derivedStateOf { pagerState.layoutInfo.visiblePagesInfo.any { it.index == page } }
+            }
+            val isItemGifPlaying = (gifPlayingStates[item.id] ?: autoplayGifs) && isPageVisible
             ZoomablePhoto(
                 media = item,
                 zoomState = zoomState,
@@ -1441,8 +1463,10 @@ private fun FilmstripBar(
             }
                 .filterNotNull()
                 .distinctUntilChanged()
-                .collect { centerIndex ->
+                .collectLatest { centerIndex ->
                     if (centerIndex in mediaState.value.indices && centerIndex != selectedIndexState.value) {
+                        // Debounce pager jumps during fast filmstrip scrub so intermediate full-res decodes are skipped.
+                        delay(120L)
                         onScrubState.value(centerIndex)
                     }
                 }

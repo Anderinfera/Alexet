@@ -91,9 +91,12 @@ data class FoldableState(
     }
 }
 
+val LocalFoldableState = androidx.compose.runtime.compositionLocalOf<FoldableState?> { null }
+
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun rememberFoldableState(): FoldableState {
+    LocalFoldableState.current?.let { return it }
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val layoutInfo by produceState<WindowLayoutInfo?>(initialValue = null, activity) {

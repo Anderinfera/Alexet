@@ -13,6 +13,7 @@ enum class HiddenCoverRandom { NONE, ORIENTATION, COLOR, ALL }
 /** Where random colors come from: anywhere, a hue range or the saved palette. */
 enum class HiddenCoverColorLimit { NONE, RANGE, PALETTE }
 
+@androidx.compose.runtime.Immutable
 data class HiddenCoverConfig(
     val style: HiddenCoverStyle = HiddenCoverStyle.OFF,
     /** Pixelation: blocks along a side of the tile (Y×Y). */

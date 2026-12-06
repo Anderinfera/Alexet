@@ -43,6 +43,10 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
+import dev.ander.alexet.ui.components.DialogActionRow
+import dev.ander.alexet.ui.components.DialogCard
+import dev.ander.alexet.ui.components.DialogCardDivider
+import dev.ander.alexet.ui.components.DialogIconBadge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -728,31 +732,28 @@ fun VideoEditorControls(
     if (showAudioSourceDialog) {
         AlertDialog(
             onDismissRequest = { showAudioSourceDialog = false },
+            icon = { Icon(Icons.Rounded.Audiotrack, contentDescription = null) },
             title = { Text(stringResource(R.string.add_audio)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
+                DialogCard {
+                    DialogActionRow(
+                        icon = Icons.Rounded.Audiotrack,
+                        title = stringResource(R.string.select_audio_file),
+                        highlighted = true,
                         onClick = {
                             showAudioSourceDialog = false
                             onAddAudioClick()
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Rounded.Audiotrack, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.select_audio_file))
-                    }
-                    FilledTonalButton(
+                    )
+                    DialogCardDivider()
+                    DialogActionRow(
+                        icon = Icons.Rounded.VideoLibrary,
+                        title = stringResource(R.string.extract_audio_from_video),
                         onClick = {
                             showAudioSourceDialog = false
                             onAddVideoAsAudioClick()
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Rounded.VideoLibrary, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.extract_audio_from_video))
-                    }
+                    )
                 }
             },
             confirmButton = {},
@@ -772,12 +773,11 @@ fun VideoEditorControls(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.RotateRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                        DialogIconBadge(
+                            icon = Icons.AutoMirrored.Rounded.RotateRight,
+                            highlighted = true,
                         )
                         Text(stringResource(R.string.rotate_overlay))
                     }
@@ -785,125 +785,142 @@ fun VideoEditorControls(
                 text = {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        // Current angle display
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.ve_rotation_angle),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "${targetClip.rotation}°",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                        DialogCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                // Current angle display
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.ve_rotation_angle),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "${targetClip.rotation}°",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+
+                                // Presets: -90°, +90°, 180°, 0°
+                                Text(
+                                    text = stringResource(R.string.ve_quick_options),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val newRot = (targetClip.rotation - 90 + 360) % 360
+                                            state.updateRotationFlip(newRot, targetClip.flipH, targetClip.flipV)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("-90°", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val newRot = (targetClip.rotation + 90) % 360
+                                            state.updateRotationFlip(newRot, targetClip.flipH, targetClip.flipV)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("+90°", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val newRot = (targetClip.rotation + 180) % 360
+                                            state.updateRotationFlip(newRot, targetClip.flipH, targetClip.flipV)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("180°", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            state.updateRotationFlip(0, targetClip.flipH, targetClip.flipV)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("0°", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
+                            }
                         }
 
-                        // Presets: -90°, +90°, 180°, 0°
-                        Text(
-                            text = stringResource(R.string.ve_quick_options),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            FilledTonalButton(
-                                onClick = {
-                                    val newRot = (targetClip.rotation - 90 + 360) % 360
-                                    state.updateRotationFlip(newRot, targetClip.flipH, targetClip.flipV)
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+                        DialogCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text("-90°", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    val newRot = (targetClip.rotation + 90) % 360
-                                    state.updateRotationFlip(newRot, targetClip.flipH, targetClip.flipV)
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
-                            ) {
-                                Text("+90°", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    val newRot = (targetClip.rotation + 180) % 360
-                                    state.updateRotationFlip(newRot, targetClip.flipH, targetClip.flipV)
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
-                            ) {
-                                Text("180°", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    state.updateRotationFlip(0, targetClip.flipH, targetClip.flipV)
-                                },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
-                            ) {
-                                Text("0°", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
-                        }
+                                // Custom angle slider (0°..360°)
+                                Text(
+                                    text = stringResource(R.string.ve_custom_angle),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Slider(
+                                    value = targetClip.rotation.toFloat(),
+                                    onValueChange = { newVal ->
+                                        // One undo step per drag (recorded inside updateRotationFlip).
+                                        val rounded = (newVal.roundToInt() % 360 + 360) % 360
+                                        state.updateRotationFlip(rounded, targetClip.flipH, targetClip.flipV, recordUndo = false)
+                                    },
+                                    valueRange = 0f..360f,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                // Stepper buttons -1° / +1°
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            val newRot = (targetClip.rotation - 1 + 360) % 360
+                                            state.updateRotationFlip(newRot, targetClip.flipH, targetClip.flipV)
+                                        },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Remove, contentDescription = "-1°", modifier = Modifier.size(18.dp))
+                                    }
 
-                        // Custom angle slider (0°..360°)
-                        Text(
-                            text = stringResource(R.string.ve_custom_angle),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Slider(
-                            value = targetClip.rotation.toFloat(),
-                            onValueChange = { newVal ->
-                                // One undo step per drag (recorded inside updateRotationFlip).
-                                val rounded = (newVal.roundToInt() % 360 + 360) % 360
-                                state.updateRotationFlip(rounded, targetClip.flipH, targetClip.flipV, recordUndo = false)
-                            },
-                            valueRange = 0f..360f,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                                    Text(
+                                        text = stringResource(R.string.ve_step_1deg),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.outline,
+                                    )
 
-                        // Stepper buttons -1° / +1°
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    val newRot = (targetClip.rotation - 1 + 360) % 360
-                                    state.updateRotationFlip(newRot, targetClip.flipH, targetClip.flipV)
-                                },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "-1°", modifier = Modifier.size(18.dp))
-                            }
-
-                            Text(
-                                text = stringResource(R.string.ve_step_1deg),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline,
-                            )
-
-                            FilledTonalIconButton(
-                                onClick = {
-                                    val newRot = (targetClip.rotation + 1) % 360
-                                    state.updateRotationFlip(newRot, targetClip.flipH, targetClip.flipV)
-                                },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "+1°", modifier = Modifier.size(18.dp))
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            val newRot = (targetClip.rotation + 1) % 360
+                                            state.updateRotationFlip(newRot, targetClip.flipH, targetClip.flipV)
+                                        },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "+1°", modifier = Modifier.size(18.dp))
+                                    }
+                                }
                             }
                         }
                     }

@@ -8,19 +8,44 @@ import android.content.Context
  */
 object FolderUsage {
     private const val PREFS = "folder_usage"
+    private val cache = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+    private val dirty = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
     fun markOpened(context: Context, folderId: Long, now: Long = System.currentTimeMillis()) {
         if (folderId == AlbumIds.NONE) return
-        prefs(context).edit().putLong(folderId.toString(), now).apply()
+        cache[folderId] = now
+        dirty[folderId] = now
     }
 
     /** 0 when it was never opened (since this was first recorded). */
-    fun lastOpenedMs(context: Context, folderId: Long): Long = prefs(context).getLong(folderId.toString(), 0L)
+    fun lastOpenedMs(context: Context, folderId: Long): Long {
+        cache[folderId]?.let { return it }
+        val stored = prefs(context).getLong(folderId.toString(), 0L)
+        if (stored != 0L) cache.putIfAbsent(folderId, stored)
+        return stored
+    }
+
+    /** Flushes pending timestamps in one batched SharedPreferences write (called from Activity.onStop). */
+    fun flush(context: Context) {
+        if (dirty.isEmpty()) return
+        val snapshot = HashMap<Long, Long>(dirty.size)
+        val it = dirty.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            snapshot[e.key] = e.value
+            it.remove()
+        }
+        if (snapshot.isEmpty()) return
+        val editor = prefs(context).edit()
+        for ((id, ts) in snapshot) editor.putLong(id.toString(), ts)
+        editor.apply()
+    }
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
 
 /** What a folder's info shows beyond its name. */
+@androidx.compose.runtime.Immutable
 data class FolderDetails(
     /** The whole path on the phone, or null for a folder that is not one on disk (favorites). */
     val path: String?,

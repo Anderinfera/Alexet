@@ -20,6 +20,7 @@ import dev.ander.alexet.ui.components.aiglow.rememberTimedGlow
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Gavel
@@ -31,6 +32,8 @@ import dev.ander.alexet.ui.components.LocalLightMode
 import dev.ander.alexet.ui.components.AnimatedContent
 import dev.ander.alexet.ui.components.AnimatedVisibility
 import dev.ander.alexet.ui.components.Crossfade
+import dev.ander.alexet.ui.components.DialogIconBadge
+import dev.ander.alexet.ui.components.DialogMessageCard
 import dev.ander.alexet.ui.components.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -314,6 +317,7 @@ fun SettingsScreen(
     onFileColumns: (Int) -> Unit = {},
     onShowAllFiles: (Boolean) -> Unit = {},
     onShowOtherFileFolders: (Boolean) -> Unit = {},
+    onHideRawFiles: (Boolean) -> Unit = {},
     onFoldableFileColumns: (Int) -> Unit = {},
     onFileSelectMode: (FileSelectMode) -> Unit,
     onShowHidden: (Boolean) -> Unit,
@@ -369,8 +373,9 @@ fun SettingsScreen(
     val foldable = rememberFoldableState()
     // A tapped search result: the option it names scrolls into view and pulses.
     val searchJump = remember { SettingsJumpController() }
+    val settingsCover = remember { SettingsCoverState() }
 
-    CompositionLocalProvider(LocalSettingsJump provides searchJump) {
+    CompositionLocalProvider(LocalSettingsJump provides searchJump, LocalSettingsCover provides settingsCover) {
         if (wide) {
             MasterDetailSettingsLayout(
                 settings = settings,
@@ -400,6 +405,7 @@ fun SettingsScreen(
                 onFileColumns = onFileColumns,
                 onShowAllFiles = onShowAllFiles,
                 onShowOtherFileFolders = onShowOtherFileFolders,
+                onHideRawFiles = onHideRawFiles,
                 onFoldableFileColumns = onFoldableFileColumns,
                 onFileSelectMode = onFileSelectMode,
                 onShowHidden = onShowHidden,
@@ -472,6 +478,7 @@ fun SettingsScreen(
                 onFileColumns = onFileColumns,
                 onShowAllFiles = onShowAllFiles,
                 onShowOtherFileFolders = onShowOtherFileFolders,
+                onHideRawFiles = onHideRawFiles,
                 onFoldableFileColumns = onFoldableFileColumns,
                 onFileSelectMode = onFileSelectMode,
                 onShowHidden = onShowHidden,
@@ -599,6 +606,7 @@ private fun MasterDetailSettingsLayout(
     onFileColumns: (Int) -> Unit,
     onShowAllFiles: (Boolean) -> Unit,
     onShowOtherFileFolders: (Boolean) -> Unit,
+    onHideRawFiles: (Boolean) -> Unit,
     onFoldableFileColumns: (Int) -> Unit,
     onFileSelectMode: (FileSelectMode) -> Unit,
     onShowHidden: (Boolean) -> Unit,
@@ -789,6 +797,7 @@ private fun MasterDetailSettingsLayout(
                             showHeader = false,
                             onShowAllFiles = onShowAllFiles,
                             onShowOtherFileFolders = onShowOtherFileFolders,
+                            onHideRawFiles = onHideRawFiles,
                             onHideFavoritesFolder = onHideFavoritesFolder,
                             onMultiFolderMemory = onMultiFolderMemory,
                             onRememberFolderScrollAcrossSessions = onRememberFolderScrollAcrossSessions,
@@ -1197,6 +1206,7 @@ private fun PhoneSettingsLayout(
     onFileColumns: (Int) -> Unit,
     onShowAllFiles: (Boolean) -> Unit,
     onShowOtherFileFolders: (Boolean) -> Unit,
+    onHideRawFiles: (Boolean) -> Unit,
     onFoldableFileColumns: (Int) -> Unit,
     onFileSelectMode: (FileSelectMode) -> Unit,
     onShowHidden: (Boolean) -> Unit,
@@ -1389,6 +1399,7 @@ private fun PhoneSettingsLayout(
                                     showHeader = false,
                                     onShowAllFiles = onShowAllFiles,
                                     onShowOtherFileFolders = onShowOtherFileFolders,
+                                    onHideRawFiles = onHideRawFiles,
                                     onHideFavoritesFolder = onHideFavoritesFolder,
                                     onMultiFolderMemory = onMultiFolderMemory,
                                     onRememberFolderScrollAcrossSessions = onRememberFolderScrollAcrossSessions,
@@ -2316,6 +2327,21 @@ private fun ViewSettingsSectionContent(
             }
         }
 
+        // Tło: zdjęcie zamiast koloru pod folderami i plikami.
+        LocalBackgroundSettings.current?.let { backgroundUi ->
+            SettingsItemDivider()
+            var showBackground by rememberSaveable { mutableStateOf(false) }
+            SettingsActionRow(
+                title = stringResource(R.string.background_title),
+                modifier = Modifier.settingsSearchTarget(R.string.background_title),
+                body = backgroundSummary(settings.background),
+                icon = Icons.Rounded.Wallpaper,
+                onClick = { showBackground = true },
+            )
+            SettingsSubPage(open = showBackground, onClose = { showBackground = false }) { onBack ->
+                BackgroundSettingsPage(config = settings.background, ui = backgroundUi, onBack = onBack)
+            }
+        }
     }
 }
 
@@ -2337,20 +2363,21 @@ private fun SmartSearchSettingsCard(settings: AppSettings, ui: SmartSearchSettin
     // Switching the AI search on lights a ring around it for a moment.
     var ringTrigger by remember { mutableIntStateOf(0) }
     val ringStyle = aiEffects.style(AiEffect.SETTINGS_RING)
-    val ringStrength by rememberTimedGlow(ringTrigger, ringStyle.durationMs)
+    val ringStrength = rememberTimedGlow(ringTrigger, ringStyle.durationMs)
+    val ringShown by remember(ringStrength) { androidx.compose.runtime.derivedStateOf { ringStrength.value > 0f } }
     SettingsCardContainer {
         SettingsSwitchRow(
             title = stringResource(R.string.smart_search_title),
             modifier = Modifier
                 .settingsSearchTarget(R.string.smart_search_title)
                 .then(
-                    if (ringStyle.enabled && ringStrength > 0f) {
+                    if (ringStyle.enabled && ringShown) {
                         Modifier.aiGlowHalo(
                             colors = aiColors(aiEffects, AiEffect.SETTINGS_RING),
                             style = ringStyle,
                             cornerRadius = 12.dp,
                             phase = rememberAiPhase(ringStyle.speed, periodMs = 2_000),
-                            strength = { ringStrength },
+                            strength = { ringStrength.value },
                             glow = 10.dp,
                         )
                     } else {
@@ -2500,7 +2527,19 @@ private fun SmartSearchSettingsCard(settings: AppSettings, ui: SmartSearchSettin
     confirmRes?.let { res ->
         AlertDialog(
             onDismissRequest = { confirmRes = null },
-            text = { Text(stringResource(res)) },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteForever,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            text = {
+                DialogMessageCard(
+                    text = stringResource(res),
+                    isDestructive = true,
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmRes = null
@@ -2544,6 +2583,7 @@ private fun FoldersSettingsSectionContent(
     showHeader: Boolean,
     onShowAllFiles: (Boolean) -> Unit,
     onShowOtherFileFolders: (Boolean) -> Unit,
+    onHideRawFiles: (Boolean) -> Unit,
     onHideFavoritesFolder: (Boolean) -> Unit,
     onMultiFolderMemory: (MultiFolderMemory) -> Unit,
     onRememberFolderScrollAcrossSessions: (Boolean) -> Unit,
@@ -2576,6 +2616,15 @@ private fun FoldersSettingsSectionContent(
             onCheckedChange = onShowOtherFileFolders,
             icon = Icons.Rounded.FolderOpen,
             preview = { OptionPreview(OptionPreviewKind.OTHER_FILE_FOLDERS, active = settings.showOtherFileFolders) },
+        )
+        SettingsSwitchRow(
+            title = stringResource(R.string.hide_raw_files_title),
+            modifier = Modifier.settingsSearchTarget(R.string.hide_raw_files_title),
+            body = stringResource(R.string.hide_raw_files_body),
+            checked = settings.hideRawFiles,
+            onCheckedChange = onHideRawFiles,
+            icon = Icons.Rounded.HideImage,
+            preview = { OptionPreview(OptionPreviewKind.HIDE_RAW, active = settings.hideRawFiles) },
         )
 
         SettingsItemDivider()
@@ -3347,14 +3396,25 @@ private fun SystemSettingsSectionContent(
         if (confirmRescan) {
             AlertDialog(
                 onDismissRequest = { confirmRescan = false },
-                icon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null) },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                },
                 title = { Text(stringResource(R.string.rescan_confirm_title)) },
-                text = { Text(stringResource(R.string.rescan_confirm_body)) },
+                text = {
+                    DialogMessageCard(
+                        text = stringResource(R.string.rescan_confirm_body),
+                        isDestructive = true,
+                    )
+                },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmRescan = false
                         onResetThumbnails()
-                    }) { Text(stringResource(R.string.rescan_confirm_start)) }
+                    }) { Text(stringResource(R.string.rescan_confirm_start), color = MaterialTheme.colorScheme.error) }
                 },
                 dismissButton = {
                     TextButton(onClick = { confirmRescan = false }) { Text(stringResource(R.string.cancel)) }
@@ -3378,7 +3438,7 @@ private fun SystemSettingsSectionContent(
                 onDismissRequest = { confirmDebugLogging = false },
                 icon = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
                 title = { Text(stringResource(R.string.debug_logging_confirm_title)) },
-                text = { Text(stringResource(R.string.debug_logging_confirm_body)) },
+                text = { DialogMessageCard(text = stringResource(R.string.debug_logging_confirm_body)) },
                 confirmButton = {
                     TextButton(onClick = {
                         confirmDebugLogging = false
@@ -3875,12 +3935,11 @@ private fun SettingsInfoDialog(
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                DialogIconBadge(
+                    icon = Icons.Rounded.Info,
+                    highlighted = true,
                 )
                 Text(title, style = MaterialTheme.typography.titleLarge)
             }
@@ -5181,7 +5240,7 @@ private fun ActionCardsConfigSection(
     var dragGlobalPos by remember { mutableStateOf(Offset.Zero) }
     var rootLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var hoveredTargetSlot by remember { mutableStateOf<Int?>(null) }
-    val targetBounds = remember { mutableStateMapOf<Int, Rect>() }
+    val targetBounds = remember { HashMap<Int, Rect>() }
     var cardRowWidthPx by remember { mutableFloatStateOf(0f) }
 
     var hoveredMenuInsertionIndex by remember { mutableStateOf<Int?>(null) }
@@ -5533,7 +5592,13 @@ private fun ActionCardsConfigSection(
 
                         Box(
                             modifier = Modifier
-                                .onGloballyPositioned { targetBounds[slotIndex] = it.boundsInRoot() }
+                                .then(
+                                    if (isReorderingMode) {
+                                        Modifier.onGloballyPositioned { targetBounds[slotIndex] = it.boundsInRoot() }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
                                 .graphicsLayer {
                                     scaleX = animatedSlotScale
                                     scaleY = animatedSlotScale
@@ -6427,7 +6492,7 @@ private fun ScrollerPreviewTile(
     // Read only where the pill is placed (layout), not here: reading it in composition
     // recomposed both tiles on every frame of the animation.
     val onScreen = rememberPreviewOnScreen()
-    val progressState: androidx.compose.runtime.State<Float>? = if (LocalLightMode.current || !onScreen.value) {
+    val rawProgress: androidx.compose.runtime.State<Float>? = if (LocalLightMode.current || !onScreen.value) {
         null
     } else {
         val infiniteTransition = rememberInfiniteTransition(label = "scrollerPreview")
@@ -6441,6 +6506,7 @@ private fun ScrollerPreviewTile(
             label = "scrollerPreviewPill",
         )
     }
+    val progressState = rememberPreviewDrawTime(rawProgress, cycleMs = 2000)
 
     Surface(
         shape = RoundedCornerShape(14.dp),

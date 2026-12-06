@@ -18,16 +18,16 @@ object FolderNumbering {
     }
 
     /**
-     * The order the files should be numbered in: the numbered ones keep theirs (a gap left by a
-     * deleted file closes), the others come after them, first in [newNames] order (the files
-     * Alexet just moved or copied in, in selection order), then by when they came in.
+     * The order the files should be numbered in: new files (any not named by a number) go first,
+     * in [newNames] order (the files Alexet just moved or copied in, in selection order), then
+     * newest first; the numbered ones follow in their order (a gap left by a deleted file closes).
      */
     fun order(entries: List<Entry>, newNames: List<String> = emptyList()): List<Entry> {
         val (numbered, others) = entries.partition { numberOf(it.name) != null }
         val rank = HashMap<String, Int>(newNames.size * 2)
         newNames.forEachIndexed { i, name -> rank.putIfAbsent(name, i) }
-        return numbered.sortedWith(compareBy<Entry>({ numberOf(it.name) }, { it.name })) +
-            others.sortedWith(compareBy<Entry>({ rank[it.name] ?: Int.MAX_VALUE }, { it.addedMs }, { it.name }))
+        return others.sortedWith(compareBy<Entry>({ rank[it.name] ?: Int.MAX_VALUE }, { -it.addedMs }, { it.name })) +
+            numbered.sortedWith(compareBy<Entry>({ numberOf(it.name) }, { it.name }))
     }
 
     /** Index of the first file in [ordered] not named by its place (1-based), -1 when all are. */

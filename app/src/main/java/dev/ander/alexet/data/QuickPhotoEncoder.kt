@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -26,30 +27,51 @@ class QuickPhotoEncoder {
      * Sizes already measured for [rendered]: "fit to size" tries settings that are then set, and
      * the slider comes back to qualities it passed. Cleared with the picture.
      */
-    private val sizes = HashMap<Triple<Float, Int, String>, Long>()
+    private val sizes = java.util.concurrent.ConcurrentHashMap<Triple<Float, Int, String>, Long>()
+
+    @Volatile private var lastEncodedKey: Any? = null
+    @Volatile private var lastEncodedBytes: ByteArray? = null
+
+    /** Returns the already-encoded bytes for [source]+[settings] if it was the last preview encoded. */
+    fun cachedBytes(source: QuickEditSource, settings: QuickEditSettings): ByteArray? {
+        val ext = QuickEdit.photoExtension(source.media, settings.quality)
+        val key = listOf(renderedKeyOf(source, settings), settings.scale, settings.quality, ext)
+        return if (lastEncodedKey == key) lastEncodedBytes else null
+    }
 
     suspend fun bytes(context: Context, source: QuickEditSource, file: File?, settings: QuickEditSettings): Long? =
-        withContext(Dispatchers.Default) {
-            mutex.withLock {
-                try {
-                    val ext = QuickEdit.photoExtension(source.media, settings.quality)
-                    val sizeKey = Triple(settings.scale, settings.quality, ext)
-                    if (renderedKey == renderedKeyOf(source, settings)) sizes[sizeKey]?.let { return@withLock it }
-                    val picture = picture(context, source, file, settings) ?: return@withLock null
-                    val counter = CountingStream()
-                    if (!picture.compress(formatFor(ext), settings.quality, counter)) return@withLock null
-                    counter.count.also { sizes[sizeKey] = it }
-                } catch (_: OutOfMemoryError) {
-                    clearLocked()
-                    null
+        withContext(Dispatchers.IO) {
+            try {
+                ensureActive()
+                val ext = QuickEdit.photoExtension(source.media, settings.quality)
+                val rKey = renderedKeyOf(source, settings)
+                val sizeKey = Triple(settings.scale, settings.quality, ext)
+                val picture = mutex.withLock {
+                    if (renderedKey == rKey) sizes[sizeKey]?.let { return@withContext it }
+                    picture(context, source, file, settings)
+                } ?: return@withContext null
+                ensureActive()
+                // Compress outside the mutex so parallel trisection probes in QuickEdit.fitToSize run concurrently!
+                val format = formatFor(ext)
+                val out = java.io.ByteArrayOutputStream(64 * 1024)
+                if (!picture.compress(format, settings.quality, out)) return@withContext null
+                val count = out.size().toLong()
+                sizes[sizeKey] = count
+                if (count <= 16L * 1024L * 1024L) {
+                    lastEncodedKey = listOf(rKey, settings.scale, settings.quality, ext)
+                    lastEncodedBytes = out.toByteArray()
                 }
+                count
+            } catch (_: OutOfMemoryError) {
+                mutex.withLock { clearLocked() }
+                null
             }
         }
 
     suspend fun clear() = mutex.withLock { clearLocked() }
 
     private fun renderedKeyOf(source: QuickEditSource, settings: QuickEditSettings): Any =
-        listOf(source.media.id, settings.rotation, settings.ratio, settings.panX, settings.panY)
+        listOf(source.media.id, source.media.dateModifiedMs, settings.rotation, settings.ratio, settings.panX, settings.panY)
 
     private fun picture(context: Context, source: QuickEditSource, file: File?, settings: QuickEditSettings): Bitmap? {
         val key = renderedKeyOf(source, settings)
@@ -64,7 +86,7 @@ class QuickPhotoEncoder {
         }
         if (settings.scale >= 0.999f) return base
         scaled?.takeIf { scaledKey == settings.scale && !it.isRecycled }?.let { return it }
-        scaled?.recycle()
+        scaled?.takeIf { it !== base }?.recycle()
         val w = (base.width * settings.scale).roundToInt().coerceAtLeast(1)
         val h = (base.height * settings.scale).roundToInt().coerceAtLeast(1)
         return Bitmap.createScaledBitmap(base, w, h, true).also {
@@ -80,6 +102,8 @@ class QuickPhotoEncoder {
         rendered = null
         renderedKey = null
         sizes.clear()
+        lastEncodedKey = null
+        lastEncodedBytes = null
     }
 
     private class CountingStream : OutputStream() {

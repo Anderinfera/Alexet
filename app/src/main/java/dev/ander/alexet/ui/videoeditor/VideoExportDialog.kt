@@ -10,12 +10,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import dev.ander.alexet.ui.components.DialogCard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +53,7 @@ fun VideoExportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
         title = {
             Text(stringResource(R.string.export_settings), style = MaterialTheme.typography.titleLarge)
         },
@@ -54,34 +61,48 @@ fun VideoExportDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 // 1. Format Selection
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(R.string.format), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(ExportFormat.entries) { fmt ->
-                            FilterChip(
-                                selected = config.format == fmt,
-                                onClick = { config = config.forFormat(fmt) },
-                                label = { Text(fmt.name) },
-                            )
+                DialogCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(stringResource(R.string.format), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(ExportFormat.entries) { fmt ->
+                                FilterChip(
+                                    selected = config.format == fmt,
+                                    onClick = { config = config.forFormat(fmt) },
+                                    label = { Text(fmt.name) },
+                                )
+                            }
                         }
                     }
                 }
 
                 // 2. Resolution Selection
                 if (config.format != ExportFormat.AUDIO_ONLY) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.resolution), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(resolutionsFor(config.format)) { res ->
-                                FilterChip(
-                                    selected = config.resolution == res,
-                                    onClick = { config = config.copy(resolution = res) },
-                                    label = { Text(res.label) },
-                                )
+                    DialogCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(stringResource(R.string.resolution), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(resolutionsFor(config.format)) { res ->
+                                    FilterChip(
+                                        selected = config.resolution == res,
+                                        onClick = { config = config.copy(resolution = res) },
+                                        label = { Text(res.label) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -89,39 +110,46 @@ fun VideoExportDialog(
 
                 // 3. Quality & Compression Slider
                 if (config.format != ExportFormat.GIF) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                    DialogCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(
-                                stringResource(R.string.quality),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    stringResource(R.string.quality),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "${config.qualityPercent}%",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            androidx.compose.material3.Slider(
+                                value = config.qualityPercent.toFloat(),
+                                onValueChange = { config = config.copy(qualityPercent = kotlin.math.round(it).toInt()) },
+                                valueRange = 10f..100f,
+                                steps = 17, // 5% increments
                             )
-                            Text(
-                                "${config.qualityPercent}%",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        androidx.compose.material3.Slider(
-                            value = config.qualityPercent.toFloat(),
-                            onValueChange = { config = config.copy(qualityPercent = kotlin.math.round(it).toInt()) },
-                            valueRange = 10f..100f,
-                            steps = 17, // 5% increments
-                        )
-                        if (estimatedBytes != null) {
-                            Text(
-                                stringResource(
-                                    R.string.export_estimated_size,
-                                    formatFileSize(estimatedBytes),
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (estimatedBytes != null) {
+                                Text(
+                                    stringResource(
+                                        R.string.export_estimated_size,
+                                        formatFileSize(estimatedBytes),
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

@@ -71,11 +71,13 @@ import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@androidx.compose.runtime.Immutable
 data class WallpaperCropRequest(
     val media: GalleryMedia,
     val whichFlags: Int,
 )
 
+@androidx.compose.runtime.Immutable
 data class WallpaperCropResult(
     val crop: CropRectPx,
     val outputWidth: Int,
@@ -132,12 +134,53 @@ fun WallpaperCropScreen(
         bitmap = null
         val decoded = withContext(Dispatchers.IO) {
             val file = media.absolutePath?.let { File(it) }?.takeIf { it.exists() }
-            ImageEditEngine.decodeSourceBitmap(
-                context = context,
-                sourceFile = file,
-                sourceUri = media.uri,
-                maxDim = 4096,
-            )
+            if (media.isEncrypted && file != null) {
+                val key = dev.ander.alexet.data.SecureFolderManager.getActiveKeyForFile(file)
+                val bytes = key?.let { dev.ander.alexet.data.SecureRamCache.getOrDecrypt(file, it, cache = true) }
+                if (bytes == null || bytes.isEmpty()) {
+                    null
+                } else {
+                    try {
+                        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                            null
+                        } else {
+                            var sample = 1
+                            val largest = maxOf(bounds.outWidth, bounds.outHeight)
+                            while (largest / sample > 4096) sample *= 2
+                            val opts = android.graphics.BitmapFactory.Options().apply {
+                                inSampleSize = sample
+                                inPreferredConfig = Bitmap.Config.ARGB_8888
+                            }
+                            val raw = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                            if (raw != null) {
+                                val orient = runCatching {
+                                    androidx.exifinterface.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
+                                        .getAttributeInt(
+                                            androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                                            androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL,
+                                        )
+                                }.getOrDefault(androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL)
+                                val oriented = ImageEditEngine.applyExifOrientation(raw, orient)
+                                if (oriented !== raw) raw.recycle()
+                                oriented
+                            } else {
+                                null
+                            }
+                        }
+                    } finally {
+                        java.util.Arrays.fill(bytes, 0.toByte())
+                    }
+                }
+            } else {
+                ImageEditEngine.decodeSourceBitmap(
+                    context = context,
+                    sourceFile = file,
+                    sourceUri = media.uri,
+                    maxDim = 4096,
+                )
+            }
         }
         if (decoded == null) {
             loadFailed = true
@@ -155,9 +198,9 @@ fun WallpaperCropScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            bitmap?.let { bmp ->
-                if (!bmp.isRecycled) bmp.recycle()
-            }
+            // Drop reference instead of manual recycle(): Compose/RenderThread may still draw the
+            // last frame of the exit transition before NativeAllocationRegistry reclaims the bitmap.
+            bitmap = null
         }
     }
 

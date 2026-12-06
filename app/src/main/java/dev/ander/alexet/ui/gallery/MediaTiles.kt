@@ -76,6 +76,11 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -99,6 +104,39 @@ import dev.ander.alexet.data.GalleryMedia
 import dev.ander.alexet.data.SortField
 import dev.ander.alexet.ui.components.LocalFolderThumbEpoch
 import dev.ander.alexet.ui.components.SquareThumbnail
+
+private val MediaTileSelectSpring = spring<Float>(
+    stiffness = Spring.StiffnessMediumLow,
+    dampingRatio = Spring.DampingRatioMediumBouncy,
+)
+private val MediaTilePlacementSpring = spring<IntOffset>(
+    stiffness = 180f,
+    dampingRatio = 0.92f,
+)
+private val MediaTileSelectFadeIn = fadeIn(tween(150))
+private val MediaTileSelectFadeOut = fadeOut(tween(120))
+private val MediaTileCheckEnter = scaleIn(
+    animationSpec = MediaTileSelectSpring,
+    initialScale = 0.4f,
+) + fadeIn(tween(150))
+private val MediaTileCheckExit = scaleOut(
+    animationSpec = tween(100),
+    targetScale = 0.4f,
+) + fadeOut(tween(100))
+private val DownloadOverlayEnter = fadeIn(tween(180)) + scaleIn(
+    animationSpec = MediaTileSelectSpring,
+    initialScale = 0.92f,
+)
+private val DownloadOverlayExit = fadeOut(tween(140)) + scaleOut(
+    animationSpec = tween(140),
+    targetScale = 0.92f,
+)
+
+private class MediaListSnapshot(
+    val safeMedia: List<GalleryMedia>,
+    val mediaIds: Set<Long>,
+    val orderedIds: List<Long>,
+)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -144,7 +182,25 @@ fun MediaTiles(
     scrollLabelField: SortField? = null,
 ) {
     val activeDownloads = LocalActiveDownloads.current
-    val safeMedia = remember(media) { media.distinctBy { it.id } }
+    // Single pass: dedupe only if needed (zero list copy in the common case) + collect id set and ordered ids.
+    val listSnapshot = remember(media) {
+        val seen = HashSet<Long>((media.size * 4) / 3 + 1)
+        val ids = ArrayList<Long>(media.size)
+        var deduped: ArrayList<GalleryMedia>? = null
+        for (i in media.indices) {
+            val item = media[i]
+            if (seen.add(item.id)) {
+                ids.add(item.id)
+                deduped?.add(item)
+            } else if (deduped == null) {
+                deduped = ArrayList<GalleryMedia>(media.size).apply {
+                    for (j in 0 until i) add(media[j])
+                }
+            }
+        }
+        MediaListSnapshot(deduped ?: media, seen, ids)
+    }
+    val safeMedia = listSnapshot.safeMedia
     val scrollDateFormat = remember {
         val locale = java.util.Locale.getDefault()
         java.text.SimpleDateFormat(
@@ -153,12 +209,15 @@ fun MediaTiles(
         )
     }
     // Live selection during marquee stays local so we do not thrash ViewModel/uiState every move.
+    // On regular taps we read `selectedIds` directly (no extra LaunchedEffect recomposition).
     var marqueeActive by remember { mutableStateOf(false) }
     var liveSelectedIds by remember { mutableStateOf(selectedIds) }
-    LaunchedEffect(selectedIds) {
-        if (!marqueeActive) liveSelectedIds = selectedIds
+    var pendingMarqueeIds by remember { mutableStateOf<List<Long>?>(null) }
+    if (pendingMarqueeIds != null && !marqueeActive) {
+        LaunchedEffect(selectedIds) { pendingMarqueeIds = null }
     }
-    val selectedIdSet = remember(liveSelectedIds) { liveSelectedIds.toSet() }
+    val effectiveSelectedIds = if (marqueeActive) liveSelectedIds else (pendingMarqueeIds ?: selectedIds)
+    val selectedIdSet = remember(effectiveSelectedIds) { effectiveSelectedIds.toSet() }
     // Tiles read the set through this State: captured as a value, every selection change
     // recomposed every visible tile.
     val selSet = rememberUpdatedState(selectedIdSet)
@@ -237,8 +296,8 @@ fun MediaTiles(
 
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val itemBounds = remember { TileBounds() }
-    val mediaIds = remember(safeMedia) { safeMedia.map { it.id }.toSet() }
-    val orderedIds = remember(safeMedia) { safeMedia.map { it.id } }
+    val mediaIds = listSnapshot.mediaIds
+    val orderedIds = listSnapshot.orderedIds
     // Order numbers are shown only while reordering.
     val orderIndexById = remember(orderedIds, contentOrderMode) {
         if (contentOrderMode) {
@@ -319,16 +378,16 @@ fun MediaTiles(
     LaunchedEffect(gridState, albumId, forceScrollToTopOnNewContent, marqueeActive, draggingId, isScrollerDragging) {
         snapshotFlow {
             val inProgress = gridState.isScrollInProgress || marqueeActive || (draggingId != null) || isScrollerDragging
-            Triple(
-                gridState.firstVisibleItemIndex,
-                gridState.firstVisibleItemScrollOffset,
-                inProgress,
-            )
-        }.collect { (index, offset, inProgress) ->
+            val isAway = gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
+            (if (isAway) 1 else 0) or (if (inProgress) 2 else 0)
+        }.collect { flags ->
+            val isAway = (flags and 1) != 0
+            val inProgress = (flags and 2) != 0
+            val syntheticIndex = if (isAway) 1 else 0
             val event = if (inProgress) {
-                FolderTopScrollEvent.ScrollInProgress(index, offset)
+                FolderTopScrollEvent.ScrollInProgress(syntheticIndex, 0)
             } else {
-                FolderTopScrollEvent.ScrollIdle(index, offset)
+                FolderTopScrollEvent.ScrollIdle(syntheticIndex, 0)
             }
             val (nextState, action) = FolderTopScrollReducer.reduce(
                 currentState = FolderTopScrollState(userScrolledAwayFromTop),
@@ -344,6 +403,21 @@ fun MediaTiles(
 
     var previousFirstMediaId by remember(albumId) { mutableStateOf<Long?>(null) }
     var previousMediaIdsSet by remember(albumId) { mutableStateOf<Set<Long>?>(null) }
+    // New files asked for the top: done once the grid is still. A scroll call while it was
+    // moving (a fling, the finger on it) was refused without a word, and the new files already
+    // counted as seen, so the folder stayed where it was.
+    var pendingTopScroll by remember(albumId) { mutableStateOf(false) }
+    LaunchedEffect(gridState, albumId) {
+        snapshotFlow {
+            pendingTopScroll && !gridState.isScrollInProgress && !marqueeActive && draggingId == null && !isScrollerDragging
+        }.collect { ready ->
+            if (ready) {
+                pendingTopScroll = false
+                // Applied at the next layout, whatever item the keyed grid would hold in place.
+                gridState.requestScrollToItem(0, 0)
+            }
+        }
+    }
 
     LaunchedEffect(albumId, safeMedia, forceScrollToTopOnNewContent) {
         val currentFirstId = safeMedia.firstOrNull()?.id
@@ -351,7 +425,15 @@ fun MediaTiles(
         val prevSet = previousMediaIdsSet
         val prevFirstId = previousFirstMediaId
 
-        val hasNewFiles = prevSet != null && (currentIds.any { it !in prevSet } || (prevFirstId != null && currentFirstId != prevFirstId))
+        val hasNewFiles = if (prevSet == null) {
+            false
+        } else if (prevFirstId != null && currentFirstId != prevFirstId) {
+            true
+        } else if (currentIds.size > 256) {
+            withContext(Dispatchers.Default) { currentIds.any { it !in prevSet } }
+        } else {
+            currentIds.any { it !in prevSet }
+        }
         previousFirstMediaId = currentFirstId
         previousMediaIdsSet = currentIds
 
@@ -363,7 +445,7 @@ fun MediaTiles(
             )
             userScrolledAwayFromTop = nextState.userScrolledAwayFromTop
             if (action is FolderTopScrollAction.ScrollToTop) {
-                gridState.scrollToItem(0, 0)
+                pendingTopScroll = true
             }
         }
     }
@@ -371,10 +453,24 @@ fun MediaTiles(
     if (onScrollPosChanged != null && albumId != AlbumIds.NONE) {
         val scrollCallback by rememberUpdatedState(onScrollPosChanged)
         LaunchedEffect(gridState, albumId) {
-            snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+            // Save scroll position when scroll settles instead of locking 120 times/sec during fling.
+            snapshotFlow {
+                if (!gridState.isScrollInProgress) {
+                    gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+                } else {
+                    null
+                }
+            }
+                .filterNotNull()
+                .distinctUntilChanged()
                 .collect { (index, offset) ->
                     scrollCallback(index, offset)
                 }
+        }
+        DisposableEffect(gridState, albumId) {
+            onDispose {
+                scrollCallback(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
+            }
         }
     }
 
@@ -471,7 +567,7 @@ fun MediaTiles(
         // Paused while the fast-scroll thumb is held: a long hold on it is not a long press on the grid.
         suspended = isScrollerDragging,
         itemBoundsInWindow = itemBounds,
-        selectedIds = liveSelectedIds,
+        selectedIds = effectiveSelectedIds,
         orderedIds = orderedIds,
         linear = linearMarquee,
         onSelectIds = { ids ->
@@ -482,10 +578,12 @@ fun MediaTiles(
         onSelectingChange = { active ->
             if (active) {
                 liveSelectedIds = selectedIds
+                pendingMarqueeIds = null
                 marqueeActive = true
                 onTransientCountChange(selectedIds.size)
             } else {
                 marqueeActive = false
+                pendingMarqueeIds = liveSelectedIds
                 onTransientCountChange(null)
                 onMarqueeSelect(liveSelectedIds)
             }
@@ -513,19 +611,37 @@ fun MediaTiles(
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val pressed = event.changes.filter { it.pressed }
-                                    if (pressed.size >= 2) {
+                                    val changes = event.changes
+                                    var pressedCount = 0
+                                    var sumX = 0f
+                                    var sumY = 0f
+                                    var bottomPos = Offset.Zero
+                                    var maxY = Float.NEGATIVE_INFINITY
+                                    for (i in changes.indices) {
+                                        val c = changes[i]
+                                        if (c.pressed) {
+                                            pressedCount++
+                                            val p = c.position
+                                            sumX += p.x
+                                            sumY += p.y
+                                            if (p.y > maxY) {
+                                                maxY = p.y
+                                                bottomPos = p
+                                            }
+                                        }
+                                    }
+                                    if (pressedCount >= 2) {
                                         if (!twoFingerDragActive) {
                                             twoFingerDragActive = true
                                             tapScope.launch { gridState.stopScroll() }
                                         }
-                                        pressed.forEach { it.consume() }
+                                        for (i in changes.indices) {
+                                            val c = changes[i]
+                                            if (c.pressed) c.consume()
+                                        }
                                         if (!started) {
                                             // A still two-finger touch must not move files: wait for real movement.
-                                            val centroid = Offset(
-                                                pressed.map { it.position.x }.average().toFloat(),
-                                                pressed.map { it.position.y }.average().toFloat(),
-                                            )
+                                            val centroid = Offset(sumX / pressedCount, sumY / pressedCount)
                                             val origin = anchor
                                             if (origin == null) {
                                                 anchor = centroid
@@ -533,20 +649,19 @@ fun MediaTiles(
                                             }
                                             if ((centroid - origin).getDistance() <= viewConfiguration.touchSlop) continue
                                         }
-                                        val bottomFinger = pressed.maxByOrNull { it.position.y } ?: pressed.first()
-                                        val window = coords?.localToWindow(bottomFinger.position) ?: bottomFinger.position
+                                        val window = coords?.localToWindow(bottomPos) ?: bottomPos
                                         if (!started) {
                                             started = true
                                             start.value(window)
                                         } else {
                                             drag.value(window)
                                         }
-                                    } else if (!started && pressed.size == 1) {
+                                    } else if (!started && pressedCount == 1) {
                                         anchor = null
                                     } else if (started) {
                                         end.value()
                                         break
-                                    } else if (pressed.isEmpty()) {
+                                    } else if (pressedCount == 0) {
                                         break
                                     }
                                 }
@@ -737,10 +852,7 @@ fun MediaTiles(
                 val selectScale by dev.ander.alexet.ui.components.deferredAnimateFloatAsState(
                     targetValue = if (selected && !contentOrderMode) 0.92f else 1f,
                     restingValue = 1f,
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMediumLow,
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                    ),
+                    animationSpec = MediaTileSelectSpring,
                     label = "mediaTileSelectScale",
                 )
                 Column(
@@ -751,17 +863,14 @@ fun MediaTiles(
                                 marqueeActive || isDraggingItem || paneResizing -> Modifier
                                 LocalLightMode.current -> Modifier
                                 else -> Modifier.animateItem(
-                                    placementSpec = spring(
-                                        stiffness = 180f,
-                                        dampingRatio = 0.92f,
-                                    ),
+                                    placementSpec = MediaTilePlacementSpring,
                                     fadeInSpec = null,
                                     fadeOutSpec = null,
                                 )
                             }
                         )
                         // Only the coordinates: the bounds are worked out when a gesture needs them.
-                        .onGloballyPositioned { itemBounds[item.id] = it }
+                        .onPlaced { itemBounds[item.id] = it }
                         .graphicsLayer {
                             scaleX = selectScale
                             scaleY = selectScale
@@ -882,8 +991,8 @@ fun MediaTiles(
                         }
                         dev.ander.alexet.ui.components.DeferredAnimatedVisibility(
                             visible = selected && !contentOrderMode,
-                            enter = fadeIn(tween(150)),
-                            exit = fadeOut(tween(120)),
+                            enter = MediaTileSelectFadeIn,
+                            exit = MediaTileSelectFadeOut,
                             modifier = Modifier.matchParentSize(),
                         ) {
                             Box(
@@ -896,25 +1005,15 @@ fun MediaTiles(
                         }
                         dev.ander.alexet.ui.components.DeferredAnimatedVisibility(
                             visible = selected && !contentOrderMode,
-                            enter = scaleIn(
-                                animationSpec = spring(
-                                    stiffness = Spring.StiffnessMediumLow,
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                ),
-                                initialScale = 0.4f,
-                            ) + fadeIn(tween(150)),
-                            exit = scaleOut(
-                                animationSpec = tween(100),
-                                targetScale = 0.4f,
-                            ) + fadeOut(tween(100)),
+                            enter = MediaTileCheckEnter,
+                            exit = MediaTileCheckExit,
                             modifier = Modifier.align(Alignment.TopEnd),
                         ) {
                             Box(
                                 modifier = Modifier
                                     .padding(6.dp)
                                     .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
+                                    .background(MaterialTheme.colorScheme.primary, CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -1044,21 +1143,11 @@ private fun DownloadTileOverlay(
     download: ActiveDownload?,
     modifier: Modifier = Modifier,
 ) {
-    val expressiveSpring = spring<Float>(
-        stiffness = Spring.StiffnessMediumLow,
-        dampingRatio = Spring.DampingRatioMediumBouncy,
-    )
     // Most tiles never download: no Transition for them (a fling created one per tile).
     dev.ander.alexet.ui.components.DeferredAnimatedVisibility(
         visible = download != null,
-        enter = fadeIn(tween(180)) + scaleIn(
-            animationSpec = expressiveSpring,
-            initialScale = 0.92f,
-        ),
-        exit = fadeOut(tween(140)) + scaleOut(
-            animationSpec = tween(140),
-            targetScale = 0.92f,
-        ),
+        enter = DownloadOverlayEnter,
+        exit = DownloadOverlayExit,
         modifier = modifier,
     ) {
         val progress = download?.totalBytes?.takeIf { it > 0L }?.let { total ->

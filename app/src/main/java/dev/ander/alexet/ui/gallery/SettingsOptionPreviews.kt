@@ -81,6 +81,7 @@ internal enum class OptionPreviewKind {
     ROW_SCROLL,
     ALL_FILES,
     OTHER_FILE_FOLDERS,
+    HIDE_RAW,
     HIDE_FAVORITES,
     REMEMBER_SCROLL,
     NEW_CONTENT_TOP,
@@ -167,7 +168,11 @@ internal fun PreviewInfoCard(
                     Box(Modifier.size(previewWidth * k, previewHeight * k), contentAlignment = Alignment.Center) {
                         // Moving here even in light mode: the card is opened to see what the option does
                         // (the small pictures in the list stay still there).
-                        CompositionLocalProvider(LocalLightMode provides false, LocalPreviewScale provides k) {
+                        CompositionLocalProvider(
+                            LocalLightMode provides false,
+                            LocalPreviewScale provides k,
+                            LocalSettingsCover provides null,
+                        ) {
                             preview(Modifier.graphicsLayer { scaleX = k; scaleY = k })
                         }
                     }
@@ -203,6 +208,7 @@ private fun optionPreviewInfo(kind: OptionPreviewKind): Pair<Int, Int> = when (k
     OptionPreviewKind.ROW_SCROLL -> R.string.scroller_smooth_title to R.string.preview_info_row_scroll
     OptionPreviewKind.ALL_FILES -> R.string.show_all_files_title to R.string.preview_info_all_files
     OptionPreviewKind.OTHER_FILE_FOLDERS -> R.string.show_other_file_folders_title to R.string.preview_info_other_file_folders
+    OptionPreviewKind.HIDE_RAW -> R.string.hide_raw_files_title to R.string.preview_info_hide_raw
     OptionPreviewKind.HIDE_FAVORITES -> R.string.hide_favorites_folder to R.string.preview_info_hide_favorites
     OptionPreviewKind.REMEMBER_SCROLL -> R.string.remember_folder_scroll to R.string.preview_info_remember_scroll
     OptionPreviewKind.NEW_CONTENT_TOP -> R.string.new_content_scrolls_to_top to R.string.preview_info_new_content_top
@@ -225,21 +231,26 @@ private fun optionPreviewInfo(kind: OptionPreviewKind): Pair<Int, Int> = when (k
  * every row, so a picture scrolled out of sight would keep animating; its bounds in the window
  * (clipped by the list) are empty then. Starts true: a picture in sight moves from its first frame.
  */
-internal class PreviewOnScreen {
-    // Starts still: a category opening composed every picture of it, and each started (then
+internal class PreviewOnScreen(private val cover: SettingsCoverState?) {
+    // Starts false: every preview of a category sits in a Column, so starting true ran (and then
     // stopped) its animation before the first layout said which are in sight.
-    var value by mutableStateOf(false)
-        private set
+    private var visibleOnScreen by mutableStateOf(false)
+
+    /** True only while this preview is both visible on screen AND not covered by a settings sub-page. */
+    val value: Boolean get() = visibleOnScreen && cover?.covered != true
 
     /** Goes on the picture's own layout. */
     val modifier: Modifier = Modifier.onGloballyPositioned { coordinates ->
         val visible = coordinates.boundsInWindow().let { r -> r.width > 0f && r.height > 0f }
-        if (visible != value) value = visible
+        if (visible != visibleOnScreen) visibleOnScreen = visible
     }
 }
 
 @Composable
-internal fun rememberPreviewOnScreen(): PreviewOnScreen = remember { PreviewOnScreen() }
+internal fun rememberPreviewOnScreen(): PreviewOnScreen {
+    val cover = LocalSettingsCover.current
+    return remember(cover) { PreviewOnScreen(cover) }
+}
 
 /** About 30 frames a second for the small pictures: they look the same and redraw half as often (or a quarter at 120 Hz). */
 private const val PREVIEW_FRAME_MS = 33f
@@ -304,10 +315,10 @@ private fun OptionPreviewCanvas(
     }
     val drawTime = rememberPreviewDrawTime(time, cycleMs)
     val accent = MaterialTheme.colorScheme.primary
-    val textMeasurer = rememberTextMeasurer()
     val texts: List<Pair<String, TextUnit>> = when (kind) {
         OptionPreviewKind.DURATION_FORMAT -> listOf((if (fullDuration) "0:12:34" else "12:34") to 7.sp)
         OptionPreviewKind.ALL_FILES -> listOf("APK" to 5.5.sp)
+        OptionPreviewKind.HIDE_RAW -> listOf("RAW" to 5.sp)
         OptionPreviewKind.SELECTION_ORDER -> listOf("1" to 6.sp, "2" to 6.sp, "3" to 6.sp)
         OptionPreviewKind.RANDOM_NAMES -> listOf("IMG_2034.jpg" to 6.5.sp, "k3f9a2x.jpg" to 6.5.sp)
         else -> emptyList()
@@ -315,10 +326,15 @@ private fun OptionPreviewCanvas(
     // A few tiles of the scrolling grid are "videos": a jump by a whole row shows by them moving
     // (the plain tiles look the same after it). Drawn anew each time the picture is shown.
     val videoTiles = remember(kind) { (0 until 36).shuffled().take(5).toSet() }
-    val labels = remember(texts, textMeasurer) {
-        texts.map { (text, size) ->
-            textMeasurer.measure(text, TextStyle(color = PreviewWhite, fontSize = size, fontWeight = FontWeight.Bold))
+    val labels = if (texts.isNotEmpty()) {
+        val textMeasurer = rememberTextMeasurer()
+        remember(texts, textMeasurer) {
+            texts.map { (text, size) ->
+                textMeasurer.measure(text, TextStyle(color = PreviewWhite, fontSize = size, fontWeight = FontWeight.Bold))
+            }
         }
+    } else {
+        emptyList()
     }
     val shape = RoundedCornerShape(8.dp)
     Canvas(
@@ -342,6 +358,7 @@ private fun OptionPreviewCanvas(
             OptionPreviewKind.ROW_SCROLL -> drawRowScroll(t, accent, videoTiles)
             OptionPreviewKind.ALL_FILES -> drawAllFiles(t, accent, labels.firstOrNull())
             OptionPreviewKind.OTHER_FILE_FOLDERS -> drawOtherFolders(t, accent)
+            OptionPreviewKind.HIDE_RAW -> drawHideRaw(t, accent, labels.firstOrNull())
             OptionPreviewKind.HIDE_FAVORITES -> drawHideFavorites(t, accent)
             OptionPreviewKind.REMEMBER_SCROLL -> drawRememberScroll(t, accent)
             OptionPreviewKind.NEW_CONTENT_TOP -> drawNewContentTop(t, accent)
@@ -729,6 +746,25 @@ private fun DrawScope.drawOtherFolders(t: Float, accent: Color) {
         val r = grid[5].scaled(a)
         folder(r, PreviewWhite.copy(alpha = 0.3f * a))
         docGlyph(Offset(r.center.x, r.center.y + 1.5f * u * a), 3.4f * u * a, PreviewWhite.copy(alpha = a))
+    }
+}
+
+/** Duplicate RAW copies disappear from the grid and the photos close up. */
+private fun DrawScope.drawHideRaw(t: Float, accent: Color, raw: TextLayoutResult?) {
+    val slots = squareCells(4, 2, 11f * u, 2f * u)
+    val hide = ease(seg(t, 0.3f, 0.5f)) * (1f - ease(seg(t, 0.8f, 0.95f)))
+    // Interleaved pairs (JPG + RAW): photos at 0, 2, 4, 6, 7 slide into 0..4 as RAWs at 1, 3, 5 fade.
+    val photoFrom = intArrayOf(0, 2, 4, 6, 7)
+    for (idx in photoFrom.indices) {
+        photo(lerpRect(slots[photoFrom[idx]], slots[idx], hide), accent)
+    }
+    if (hide < 1f) {
+        val a = 1f - hide
+        for (rawSlot in intArrayOf(1, 3, 5)) {
+            val r = slots[rawSlot].scaled(a)
+            tile(r, PreviewWhite.copy(alpha = 0.25f * a), 2f * u)
+            drawLabel(raw, r.center, a)
+        }
     }
 }
 

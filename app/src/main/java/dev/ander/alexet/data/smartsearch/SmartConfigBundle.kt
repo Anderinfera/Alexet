@@ -24,23 +24,24 @@ object SmartConfigBundle {
 
     suspend fun write(out: OutputStream, configJson: String, smart: SmartSearch) {
         val files = smart.modelFiles() ?: throw IOException("No AI model installed")
-        val zip = ZipOutputStream(out.buffered(SmartPackWriter.BUFFER))
-        zip.putNextEntry(ZipEntry(CONFIG_ENTRY))
-        zip.write(configJson.toByteArray(Charsets.UTF_8))
-        zip.closeEntry()
-        // The model files don't compress (weights): stored as they are, quickly.
-        zip.setLevel(Deflater.NO_COMPRESSION)
-        for ((name, file) in files) {
-            zip.putNextEntry(ZipEntry(SmartSearch.MODEL_PREFIX + name))
-            file.inputStream().use { it.copyTo(zip, SmartPackWriter.BUFFER) }
+        ZipOutputStream(out.buffered(SmartPackWriter.BUFFER)).use { zip ->
+            zip.putNextEntry(ZipEntry(CONFIG_ENTRY))
+            zip.write(configJson.toByteArray(Charsets.UTF_8))
             zip.closeEntry()
+            // The model files don't compress (weights): stored as they are, quickly.
+            zip.setLevel(Deflater.NO_COMPRESSION)
+            for ((name, file) in files) {
+                zip.putNextEntry(ZipEntry(SmartSearch.MODEL_PREFIX + name))
+                file.inputStream().use { it.copyTo(zip, SmartPackWriter.BUFFER) }
+                zip.closeEntry()
+            }
+            zip.setLevel(Deflater.DEFAULT_COMPRESSION)
+            zip.putNextEntry(ZipEntry(SmartSearch.INDEX_ENTRY))
+            smart.writeIndex(zip)
+            zip.closeEntry()
+            zip.finish()
+            zip.flush()
         }
-        zip.setLevel(Deflater.DEFAULT_COMPRESSION)
-        zip.putNextEntry(ZipEntry(SmartSearch.INDEX_ENTRY))
-        smart.writeIndex(zip)
-        zip.closeEntry()
-        zip.finish()
-        zip.flush()
     }
 
     /**
@@ -52,7 +53,7 @@ object SmartConfigBundle {
         var config: String? = null
         var writer: SmartPackWriter? = null
         var index: File? = null
-        ZipInputStream(input).use { zip ->
+        ZipInputStream(input.buffered(SmartPackWriter.BUFFER)).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 val name = entry.name

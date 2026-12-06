@@ -64,6 +64,7 @@ enum class VideoEditorTab {
     STICKER,
 }
 
+@androidx.compose.runtime.Stable
 class VideoEditorStateHolder(
     initialMedia: List<GalleryMedia>,
     context: Context,

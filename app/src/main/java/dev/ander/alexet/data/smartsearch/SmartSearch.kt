@@ -1,6 +1,8 @@
 package dev.ander.alexet.data.smartsearch
 
 import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 import com.google.ai.edge.litert.Accelerator
 import dev.ander.alexet.data.GalleryMedia
 import dev.ander.alexet.data.GalleryRepository
@@ -8,6 +10,7 @@ import dev.ander.alexet.data.MediaRefs
 import dev.ander.alexet.data.SecureFolderManager
 import dev.ander.alexet.data.SettingsStore
 import dev.ander.alexet.integration.SmartIndexJobService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -15,7 +18,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,6 +82,10 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
     private val modelDir = File(root, "model")
     private val stagingDir = File(root, "staging")
     private val oldDir = File(root, "old")
+    private val gpuCacheDir = File(appContext.cacheDir, "litert_gpu")
+    private val powerManager by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    }
     private val store = SmartSearchStore(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val indexDispatcher = Executors.newSingleThreadExecutor { r ->
@@ -88,16 +98,24 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
 
-    /** Guards the encoders, [index] and the model directory. */
-    private val engineLock = Mutex()
+    /**
+     * Separate locks so background GPU indexing ([imageLock]) never blocks user text searches
+     * ([textLock]). When acquiring more than one lock, always acquire in order:
+     * [storeLock] -> [textLock] -> [imageLock].
+     */
+    private val storeLock = Mutex()
+    private val textLock = Mutex()
+    private val imageLock = Mutex()
     private var textEncoder: SmartTextEncoder? = null
     private var imageEncoder: SmartImageEncoder? = null
     /** Closes [imageEncoder] a while after the last pass (see [scheduleImageReleaseLocked]). */
     private var imageReleaseJob: Job? = null
     /** The last query's vector: the open query is searched again as photos get indexed. */
     private var queryCache: QueryVector? = null
-    private var index: SmartIndex? = null
+    @Volatile private var index: SmartIndex? = null
     private val indexedKeys = HashMap<Long, IndexedKey>()
+    /** Lowercase file name per indexed media id, used to carry over embeddings across ID changes (e.g. hide/unhide/move). */
+    private val indexedFileNames = HashMap<Long, String>()
     private var loadedModelId: String? = null
     @Volatile private var lastQueryAt = 0L
 
@@ -153,10 +171,17 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         setModel(ModelState.Installing)
         val manifest = runCatching { open().use { SmartPackWriter.readPack(it, newStaging()) } }
             .getOrElse { e ->
+                if (e is CancellationException) {
+                    stagingDir.deleteRecursively()
+                    setModel(previous)
+                    throw e
+                }
                 failInstall(previous, e)
                 return@withContext Result.failure(e)
             }
-        runCatching { installStaged(manifest, previous) }.map { manifest }
+        runCatching { installStaged(manifest, previous) }
+            .onFailure { if (it is CancellationException) throw it }
+            .map { manifest }
     }
 
     /** Checks the pack in [newStaging] on this phone and puts it in place of the current model. */
@@ -165,20 +190,30 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
             setModel(ModelState.Installing)
             val accelerator = selfTest(stagingDir, manifest)
             File(stagingDir, ACCELERATOR_FILE).writeText(accelerator.name)
-            engineLock.withLock {
-                closeEngines()
-                oldDir.deleteRecursively()
-                if (modelDir.exists() && !modelDir.renameTo(oldDir)) throw IOException("Cannot replace the model")
-                if (!stagingDir.renameTo(modelDir)) {
-                    oldDir.renameTo(modelDir)
-                    throw IOException("Cannot install the model")
+            storeLock.withLock {
+                textLock.withLock {
+                    imageLock.withLock {
+                        closeTextEncoderLocked()
+                        closeImageEncoderLocked()
+                        oldDir.deleteRecursively()
+                        if (modelDir.exists() && !modelDir.renameTo(oldDir)) throw IOException("Cannot replace the model")
+                        if (!stagingDir.renameTo(modelDir)) {
+                            oldDir.renameTo(modelDir)
+                            throw IOException("Cannot install the model")
+                        }
+                        oldDir.deleteRecursively()
+                        gpuCacheDir.deleteRecursively()
+                        loadedModelId = null
+                    }
                 }
-                oldDir.deleteRecursively()
-                loadedModelId = null
             }
             setModel(ModelState.Ready(manifest, accelerator))
             Log.d(TAG, "Model ${manifest.modelId} installed, images on $accelerator")
             replan.update { it + 1 }
+        } catch (e: CancellationException) {
+            stagingDir.deleteRecursively()
+            setModel(previous)
+            throw e
         } catch (e: Exception) {
             failInstall(previous, e)
             throw e
@@ -211,13 +246,20 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
     }
 
     suspend fun removeModel() = withContext(Dispatchers.IO) {
-        engineLock.withLock {
-            closeEngines()
-            modelDir.deleteRecursively()
-            store.clear()
-            index = null
-            indexedKeys.clear()
-            loadedModelId = null
+        storeLock.withLock {
+            textLock.withLock {
+                imageLock.withLock {
+                    closeTextEncoderLocked()
+                    closeImageEncoderLocked()
+                    modelDir.deleteRecursively()
+                    gpuCacheDir.deleteRecursively()
+                    store.clear()
+                    index = null
+                    indexedKeys.clear()
+                    indexedFileNames.clear()
+                    loadedModelId = null
+                }
+            }
         }
         setModel(ModelState.Missing)
         _status.update { it.copy(indexed = 0, total = 0, indexing = false) }
@@ -225,10 +267,11 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
     }
 
     suspend fun clearIndex() = withContext(Dispatchers.IO) {
-        engineLock.withLock {
+        storeLock.withLock {
             store.clear()
             index?.clear()
             indexedKeys.clear()
+            indexedFileNames.clear()
         }
         _status.update { it.copy(indexed = 0) }
         replan.update { it + 1 }
@@ -241,14 +284,16 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         "$notice\n\n$license"
     }.getOrNull()
 
-    private fun closeEngines() {
+    /** Under [textLock]. */
+    private fun closeTextEncoderLocked() {
+        releaseJob?.cancel()
+        releaseJob = null
         textEncoder?.close()
         textEncoder = null
-        closeImageEncoderLocked()
         queryCache = null
     }
 
-    /** Closes the image encoder at once and drops its pending release. Under [engineLock]. */
+    /** Closes the image encoder at once and drops its pending release. Under [imageLock]. */
     private fun closeImageEncoderLocked() {
         imageReleaseJob?.cancel()
         imageReleaseJob = null
@@ -259,13 +304,13 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
     /**
      * The image encoder stays open for a while after a pass: each new photo (a download, a
      * screenshot) starts a pass of its own, and opening the model costs more than encoding one
-     * photo. A new pass cancels the release. Under [engineLock].
+     * photo. A new pass cancels the release. Under [imageLock].
      */
     private fun scheduleImageReleaseLocked() {
         imageReleaseJob?.cancel()
         imageReleaseJob = if (imageEncoder == null) null else scope.launch {
             delay(IMAGE_IDLE_MS)
-            engineLock.withLock {
+            imageLock.withLock {
                 imageEncoder?.close()
                 imageEncoder = null
                 imageReleaseJob = null
@@ -273,13 +318,40 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         }
     }
 
-    /** Frees the encoders (hundreds of MB of native memory) unless one is working. */
+    /** Frees the encoders (hundreds of MB of native memory) off the main thread unless one is working. */
     fun trimMemory() {
-        if (!engineLock.tryLock()) return
-        try {
-            if (!_status.value.indexing) closeEngines()
-        } finally {
-            engineLock.unlock()
+        scope.launch(Dispatchers.IO) {
+            if (textLock.tryLock()) {
+                try {
+                    closeTextEncoderLocked()
+                } finally {
+                    textLock.unlock()
+                }
+            }
+            if (!_status.value.indexing && imageLock.tryLock()) {
+                try {
+                    if (!_status.value.indexing) closeImageEncoderLocked()
+                } finally {
+                    imageLock.unlock()
+                }
+            }
+        }
+    }
+
+    /** Pre-warms the text encoder and loads the index in the background when the user enters ✨ AI search. */
+    fun prewarmTextEncoder() {
+        val manifest = (_status.value.model as? ModelState.Ready)?.manifest ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                ensureIndexLoaded(manifest)
+                lastQueryAt = System.currentTimeMillis()
+                textLock.withLock {
+                    if (textEncoder == null) {
+                        textEncoder = SmartTextEncoder(modelDir, manifest)
+                    }
+                }
+                scheduleTextRelease()
+            }
         }
     }
 
@@ -321,7 +393,7 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         }.collectLatest { input ->
             if (!input.enabled || input.modelId == null) {
                 // Nothing will be indexed: the encoder kept open after the last pass goes now.
-                engineLock.withLock { closeImageEncoderLocked() }
+                imageLock.withLock { closeImageEncoderLocked() }
                 _status.update { it.copy(indexing = false) }
                 if (!input.enabled) SmartIndexJobService.cancel(appContext)
                 return@collectLatest
@@ -348,6 +420,8 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         val paused: Boolean,
     )
 
+    private data class CarryKey(val sizeBytes: Long, val dateModifiedMs: Long, val fileNameLower: String)
+
     private suspend fun reconcile(input: Inputs) {
         val manifest = (_status.value.model as? ModelState.Ready)?.manifest ?: return
         _status.update { it.copy(paused = input.paused) }
@@ -356,26 +430,78 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         // Photos of folders taken out of the selection are in toDelete: they leave the index.
         // Only the copy of the index's keys is made under the lock: the planning itself (31,000
         // photos) kept a search typed meanwhile waiting.
-        val keys = engineLock.withLock { HashMap(indexedKeys) }
+        val keys = storeLock.withLock { HashMap(indexedKeys) }
         val plan = SmartIndexPlanner.plan(input.media, keys, secureDirs, input.folders)
+        var toIndex = plan.toIndex
         // While the gallery is still being read its list is incomplete: nothing is deleted then.
         // And only from the list as it is now: right after a scan its end is seen at once, but the
         // list arrives 2 s later (debounced); an older, shorter one deleted photos to index again.
         if (!input.scanning && !repository.isScanning.value && input.media === repository.media.value &&
             input.media.isNotEmpty() && plan.toDelete.isNotEmpty()
         ) {
-            engineLock.withLock {
+            val carried = ArrayList<SmartSearchStore.Row>()
+            val remaining = ArrayList<GalleryMedia>(toIndex.size)
+            storeLock.withLock {
+                // Reuse existing embeddings when a photo changed MediaStore/synthetic ID
+                // (e.g. hiding/unhiding a folder via .nomedia or moving between folders) while
+                // keeping the exact same (sizeBytes, dateModifiedMs, fileName).
+                if (toIndex.isNotEmpty()) {
+                    val idx = index
+                    val byKey = HashMap<CarryKey, Long>(plan.toDelete.size * 2)
+                    val ambiguous = HashSet<CarryKey>()
+                    for (oldId in plan.toDelete) {
+                        val k = indexedKeys[oldId] ?: continue
+                        val name = indexedFileNames[oldId] ?: continue
+                        if (k.sizeBytes <= 0L || name.isEmpty()) continue
+                        val ck = CarryKey(k.sizeBytes, k.dateModifiedMs, name)
+                        if (ck in ambiguous) continue
+                        if (byKey.putIfAbsent(ck, oldId) != null) {
+                            byKey.remove(ck)
+                            ambiguous += ck
+                        }
+                    }
+                    if (byKey.isNotEmpty() && idx != null) {
+                        for (m in toIndex) {
+                            val name = m.displayName.lowercase()
+                            val ck = CarryKey(m.sizeBytes, m.dateModifiedMs, name)
+                            val oldId = byKey.remove(ck)
+                            val vec = oldId?.let { idx.get(it) }
+                            if (vec != null) {
+                                carried += SmartSearchStore.Row(m.id, MediaRefs.portablePath(m), m.sizeBytes, m.dateModifiedMs, vec)
+                            } else {
+                                remaining += m
+                            }
+                        }
+                    } else {
+                        remaining.addAll(toIndex)
+                    }
+                }
+                if (carried.isNotEmpty()) {
+                    store.upsert(carried, manifest.modelId)
+                    val idx = index
+                    for (row in carried) {
+                        indexedKeys[row.mediaId] = row.key
+                        row.portablePath?.substringAfterLast('/')?.lowercase()?.let { indexedFileNames[row.mediaId] = it }
+                        if (row.vector != null) idx?.put(row.mediaId, row.vector)
+                    }
+                }
                 store.delete(plan.toDelete)
                 for (id in plan.toDelete) {
                     indexedKeys.remove(id)
+                    indexedFileNames.remove(id)
                     index?.remove(id)
                 }
             }
+            if (carried.isNotEmpty()) {
+                toIndex = remaining
+                Log.d(TAG, "Carried over ${carried.size} embeddings across ID changes")
+            }
         }
         val total = plan.eligible
-        _status.update { it.copy(total = total, indexed = (total - plan.toIndex.size).coerceAtLeast(0)) }
+        _status.update { it.copy(total = total, indexed = (total - toIndex.size).coerceAtLeast(0)) }
         if (!input.scanning || input.media.isNotEmpty()) planned.value = true
-        if (plan.toIndex.isEmpty() || input.paused) {
+        if (toIndex.isEmpty() || input.paused) {
+            SmartIndexJobService.cancel(appContext)
             _status.update { it.copy(indexing = false) }
             return
         }
@@ -386,28 +512,42 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         }
         _status.update { it.copy(indexing = true) }
         try {
-            indexPhotos(plan.toIndex, manifest, total)
+            indexPhotos(toIndex, manifest, total)
+            if (_status.value.indexed >= total) SmartIndexJobService.cancel(appContext)
         } finally {
             _status.update { it.copy(indexing = false) }
         }
     }
 
-    private suspend fun ensureIndexLoaded(manifest: SmartManifest) = engineLock.withLock {
-        if (loadedModelId == manifest.modelId && index != null) return@withLock
-        val rows = store.loadAll(manifest.modelId)
-        val idx = SmartIndex(manifest.dim)
-        indexedKeys.clear()
-        for (row in rows) {
-            indexedKeys[row.mediaId] = row.key
-            row.vector?.takeIf { it.vec.size == manifest.dim }?.let { idx.put(row.mediaId, it) }
+    private suspend fun ensureIndexLoaded(manifest: SmartManifest) = withContext(Dispatchers.IO) {
+        if (loadedModelId == manifest.modelId && index != null) return@withContext
+        storeLock.withLock {
+            if (loadedModelId == manifest.modelId && index != null) return@withLock
+            var idx: SmartIndex? = null
+            var rowCount = 0
+            indexedKeys.clear()
+            indexedFileNames.clear()
+            store.loadAllStream(
+                modelId = manifest.modelId,
+                onCount = { count -> idx = SmartIndex(manifest.dim, initialCapacity = count.coerceAtLeast(256)) },
+            ) { mediaId, portablePath, sizeBytes, dateModifiedMs, scale, vec ->
+                rowCount++
+                val target = idx ?: SmartIndex(manifest.dim).also { idx = it }
+                indexedKeys[mediaId] = IndexedKey(sizeBytes, dateModifiedMs)
+                portablePath?.substringAfterLast('/')?.lowercase()?.let { indexedFileNames[mediaId] = it }
+                if (vec != null && vec.size == manifest.dim) {
+                    target.put(mediaId, QuantizedVector(vec, scale))
+                }
+            }
+            val finalIdx = idx ?: SmartIndex(manifest.dim)
+            index = finalIdx
+            loadedModelId = manifest.modelId
+            Log.d(TAG, "Index loaded: ${finalIdx.size} vectors, $rowCount rows")
         }
-        index = idx
-        loadedModelId = manifest.modelId
-        Log.d(TAG, "Index loaded: ${idx.size} vectors, ${rows.size} rows")
     }
 
     private suspend fun indexPhotos(items: List<GalleryMedia>, manifest: SmartManifest, total: Int) {
-        engineLock.withLock {
+        imageLock.withLock {
             imageReleaseJob?.cancel()
             imageReleaseJob = null
         }
@@ -415,7 +555,26 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
             indexBatches(items, manifest, total)
         } finally {
             // Also when the pass is stopped: the encoder does not stay open until the next one.
-            withContext(NonCancellable) { engineLock.withLock { scheduleImageReleaseLocked() } }
+            withContext(NonCancellable) { imageLock.withLock { scheduleImageReleaseLocked() } }
+        }
+    }
+
+    private suspend fun throttleForThermalAndBattery() {
+        val pm = powerManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            when {
+                pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> {
+                    delay(THERMAL_SEVERE_PAUSE_MS)
+                    return
+                }
+                pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> {
+                    delay(THERMAL_MODERATE_DELAY_MS)
+                    return
+                }
+            }
+        }
+        if (pm.isPowerSaveMode) {
+            delay(POWER_SAVE_DELAY_MS)
         }
     }
 
@@ -426,14 +585,31 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
             val rows = ArrayList<SmartSearchStore.Row>(batch.size)
             var saved = true
             try {
+                // 2-stage decode <-> GPU pipeline: decode the next photo on Dispatchers.IO while
+                // the GPU/image encoder runs on the current photo (at most 1 extra 200 KB IntArray).
                 withContext(indexDispatcher) {
-                    for (media in batch) {
-                        yield()
-                        val argb = SmartImageLoader.load(appContext, media, manifest.imageSize)
-                        val vector = argb?.let { pixels ->
-                            engineLock.withLock { imageEncoderLocked(manifest).encode(pixels) }
-                        }?.let(QuantizedVector::of)
-                        rows += SmartSearchStore.Row(media.id, MediaRefs.portablePath(media), media.sizeBytes, media.dateModifiedMs, vector)
+                    coroutineScope {
+                        var nextDecode = if (batch.isNotEmpty()) {
+                            async(Dispatchers.IO) { SmartImageLoader.load(appContext, batch[0], manifest.imageSize) }
+                        } else {
+                            null
+                        }
+                        for (i in batch.indices) {
+                            yield()
+                            val media = batch[i]
+                            val argb = nextDecode?.await()
+                            nextDecode = if (i + 1 < batch.size && isActive) {
+                                val nextMedia = batch[i + 1]
+                                async(Dispatchers.IO) { SmartImageLoader.load(appContext, nextMedia, manifest.imageSize) }
+                            } else {
+                                null
+                            }
+                            val vector = argb?.let { pixels ->
+                                imageLock.withLock { imageEncoderLocked(manifest).encode(pixels) }
+                            }?.let(QuantizedVector::of)
+                            rows += SmartSearchStore.Row(media.id, MediaRefs.portablePath(media), media.sizeBytes, media.dateModifiedMs, vector)
+                            throttleForThermalAndBattery()
+                        }
                     }
                 }
             } finally {
@@ -454,11 +630,12 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
     }
 
     /** Into the database and the index; false when the index is gone (the model was removed meanwhile). */
-    private suspend fun saveRows(rows: List<SmartSearchStore.Row>, manifest: SmartManifest): Boolean = engineLock.withLock {
+    private suspend fun saveRows(rows: List<SmartSearchStore.Row>, manifest: SmartManifest): Boolean = storeLock.withLock {
         store.upsert(rows, manifest.modelId)
         val idx = index ?: return@withLock false
         for (row in rows) {
             indexedKeys[row.mediaId] = row.key
+            row.portablePath?.substringAfterLast('/')?.lowercase()?.let { indexedFileNames[row.mediaId] = it }
             if (row.vector != null) idx.put(row.mediaId, row.vector) else idx.remove(row.mediaId)
         }
         true
@@ -467,7 +644,7 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
     private fun imageEncoderLocked(manifest: SmartManifest): SmartImageEncoder {
         imageEncoder?.let { return it }
         val accelerator = (_status.value.model as? ModelState.Ready)?.accelerator ?: Accelerator.CPU
-        val encoder = runCatching { SmartImageEncoder(modelDir, manifest, accelerator) }.getOrElse {
+        val encoder = runCatching { SmartImageEncoder(modelDir, manifest, accelerator, gpuCacheDir) }.getOrElse {
             if (accelerator == Accelerator.CPU) throw it
             Log.w(TAG, "Image encoder on $accelerator failed, using the CPU", it)
             SmartImageEncoder(modelDir, manifest, Accelerator.CPU)
@@ -485,24 +662,23 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         val manifest = (_status.value.model as? ModelState.Ready)?.manifest ?: return@withContext emptyList()
         ensureIndexLoaded(manifest)
         lastQueryAt = System.currentTimeMillis()
-        val (vector, idx) = engineLock.withLock {
+        val vector = textLock.withLock {
             // The same query again (searched again as photos get indexed): no encoder needed.
             val cached = queryCache?.takeIf { it.modelId == manifest.modelId && it.text == text }
-            val encoded = cached?.vector ?: run {
+            cached?.vector ?: run {
                 val encoder = textEncoder ?: SmartTextEncoder(modelDir, manifest).also { textEncoder = it }
                 encoder.encode(text).also { queryCache = QueryVector(manifest.modelId, text, it) }
             }
-            encoded to index
         }
         scheduleTextRelease()
-        idx?.search(vector, limit, minCosine(manifest)) ?: emptyList()
+        index?.search(vector, limit, minCosine(manifest)) ?: emptyList()
     }
 
     /** The indexed photos' embeddings (a copy), or null without a model or an index. */
     suspend fun embeddings(): dev.ander.alexet.data.DuplicateFinder.Embeddings? = withContext(Dispatchers.Default) {
         val manifest = (_status.value.model as? ModelState.Ready)?.manifest ?: return@withContext null
         ensureIndexLoaded(manifest)
-        engineLock.withLock { index }?.snapshot()
+        index?.snapshot()
     }
 
     /** [vector] is only read (by [SmartIndex.search]), never handed out. */
@@ -515,7 +691,7 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         releaseJob?.cancel()
         releaseJob = scope.launch {
             delay(TEXT_IDLE_MS)
-            engineLock.withLock {
+            textLock.withLock {
                 if (System.currentTimeMillis() - lastQueryAt >= TEXT_IDLE_MS) {
                     textEncoder?.close()
                     textEncoder = null
@@ -541,7 +717,7 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
      */
     suspend fun writeIndex(out: OutputStream) = withContext(Dispatchers.IO) {
         val manifest = (_status.value.model as? ModelState.Ready)?.manifest ?: throw IOException("No model")
-        val rows = engineLock.withLock { store.loadAll(manifest.modelId) }.filter { it.vector != null && it.portablePath != null }
+        val rows = storeLock.withLock { store.loadAll(manifest.modelId) }.filter { it.vector != null && it.portablePath != null }
         val data = DataOutputStream(out.buffered(SmartPackWriter.BUFFER))
         data.write(INDEX_MAGIC)
         data.writeInt(1)
@@ -586,7 +762,7 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
             if (local.sizeBytes != size || !SmartIndexPlanner.isEligible(local, secureDirs)) return@repeat
             rows += SmartSearchStore.Row(local.id, path, local.sizeBytes, local.dateModifiedMs, QuantizedVector(vec, scale))
         }
-        engineLock.withLock {
+        storeLock.withLock {
             store.upsert(rows, manifest.modelId)
             loadedModelId = null
         }
@@ -603,6 +779,9 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         private const val JOB_PLAN_TIMEOUT_MS = 120_000L
         private const val TEXT_IDLE_MS = 120_000L
         private const val IMAGE_IDLE_MS = 90_000L
+        private const val THERMAL_SEVERE_PAUSE_MS = 5_000L
+        private const val THERMAL_MODERATE_DELAY_MS = 150L
+        private const val POWER_SAVE_DELAY_MS = 150L
         private const val SEARCH_LIMIT = 300
         /** SigLIP match probability below which a photo is not shown at all. */
         private const val MIN_PROBABILITY = 0.001

@@ -35,6 +35,8 @@ class SettingsStore(context: Context) {
 
     private val _settings = MutableStateFlow(read())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+    @Volatile private var lastWritten: AppSettings? = null
+    @Volatile private var dirty = false
 
     init {
         AppLog.enabled = _settings.value.debugLogging
@@ -46,6 +48,7 @@ class SettingsStore(context: Context) {
         AppLog.enabled = after.debugLogging
         // Nothing changed: nothing to save (an earlier pending write still runs).
         if (after == before) return
+        dirty = true
         if (AppLog.enabled && before !== after) {
             val changes = AppLog.describeChanges(before, after)
             if (changes.isNotEmpty()) AppLog.event("Settings") { changes.joinToString("; ") }
@@ -56,7 +59,7 @@ class SettingsStore(context: Context) {
                 delay(120)
                 writeMutex.withLock {
                     try {
-                        write(_settings.value)
+                        write(_settings.value, sync = true)
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         dev.ander.alexet.data.AppLog.e("SettingsStore", "Failed to persist settings", e)
@@ -193,6 +196,7 @@ class SettingsStore(context: Context) {
             put("hiddenAlbumIds", JSONArray(value.hiddenAlbumIds.toList()))
             put("showAllFiles", value.showAllFiles)
             put("showOtherFileFolders", value.showOtherFileFolders)
+            put("hideRawFiles", value.hideRawFiles)
             put("allFilesFolderIds", JSONArray(value.allFilesFolderIds.toList()))
             put("showHidden", value.showHidden)
             put("albumOrder", JSONArray(value.albumOrder))
@@ -332,6 +336,7 @@ class SettingsStore(context: Context) {
                 hiddenAlbumIds = if (o.has("hiddenAlbumIds")) parseIds(o.optJSONArray("hiddenAlbumIds")) else current.hiddenAlbumIds,
                 showAllFiles = if (o.has("showAllFiles")) o.optBoolean("showAllFiles", current.showAllFiles) else current.showAllFiles,
                 showOtherFileFolders = if (o.has("showOtherFileFolders")) o.optBoolean("showOtherFileFolders", current.showOtherFileFolders) else current.showOtherFileFolders,
+                hideRawFiles = if (o.has("hideRawFiles")) o.optBoolean("hideRawFiles", current.hideRawFiles) else current.hideRawFiles,
                 allFilesFolderIds = if (o.has("allFilesFolderIds")) parseIds(o.optJSONArray("allFilesFolderIds")) else current.allFilesFolderIds,
                 showHidden = if (o.has("showHidden")) o.optBoolean("showHidden", current.showHidden) else current.showHidden,
                 albumOrder = if (o.has("albumOrder")) parseIdList(o.optJSONArray("albumOrder")) else current.albumOrder,
@@ -384,6 +389,8 @@ class SettingsStore(context: Context) {
                 // Device-local: a paused indexer stays as it is on this phone.
                 smartIndexPaused = current.smartIndexPaused,
                 foldableDetected = current.foldableDetected,
+                // The pictures are files of this phone.
+                background = current.background,
                 // Detected on this device, not part of the file.
                 debugLogging = current.debugLogging,
                 lastDetectedFoldedWidth = current.lastDetectedFoldedWidth,
@@ -457,6 +464,7 @@ class SettingsStore(context: Context) {
             hiddenAlbumIds = parseCsvIds(prefs.getString(KEY_HIDDEN_ALBUMS, "")),
             showAllFiles = prefs.getBoolean(KEY_SHOW_ALL_FILES, false),
             showOtherFileFolders = prefs.getBoolean(KEY_SHOW_OTHER_FILE_FOLDERS, false),
+            hideRawFiles = prefs.getBoolean(KEY_HIDE_RAW_FILES, false),
             allFilesFolderIds = parseCsvIds(prefs.getString(KEY_ALL_FILES_FOLDERS, "")),
             showHidden = prefs.getBoolean(KEY_SHOW_HIDDEN, false),
             albumOrder = parseCsvIdList(prefs.getString(KEY_ALBUM_ORDER, "")),
@@ -515,6 +523,9 @@ class SettingsStore(context: Context) {
             hiddenCover = prefs.getString(KEY_HIDDEN_COVER, null)
                 ?.let { raw -> runCatching { HiddenCoverConfig.parse(JSONObject(raw)) }.getOrNull() }
                 ?: HiddenCoverConfig(),
+            background = prefs.getString(KEY_BACKGROUND, null)
+                ?.let { raw -> runCatching { AppBackgroundConfig.parse(JSONObject(raw)) }.getOrNull() }
+                ?: AppBackgroundConfig(),
             aiEffects = prefs.getString(KEY_AI_EFFECTS, null)
                 ?.let { raw -> runCatching { AiEffectsConfig.parse(JSONObject(raw)) }.getOrNull() }
                 ?: AiEffectsConfig(),
@@ -526,111 +537,134 @@ class SettingsStore(context: Context) {
     }
 
     private fun write(value: AppSettings, sync: Boolean = false) {
-        prefs.edit(commit = sync) {
-            putInt(KEY_MODE, value.contentViewMode.ordinal)
-            putInt(KEY_PANEL_SPLIT, value.panelSplitPercent.coerceIn(10, 90))
-            putBoolean(KEY_MULTI_REMEMBER, value.multiFolderMemory == MultiFolderMemory.REMEMBER)
-            putInt(KEY_COLS, value.expandColumns)
-            putInt(KEY_ROWS, value.expandRows)
-            putInt(KEY_GRID_COLUMNS, value.gridColumns)
-            putInt(KEY_FILE_COLUMNS, value.fileColumns)
-            putInt(KEY_FOLDABLE_FILE_COLUMNS, value.foldableFileColumns)
-            putLong(KEY_LAST_FOLDER, value.lastOpenedFolderId)
-            putString(KEY_OPEN_FOLDERS, value.rememberedOpenFolders.joinToString(","))
-            putBoolean(KEY_SHOW_NAMES, value.showFileNames)
-            putString(KEY_VIDEO_DURATION_FORMAT, value.videoDurationFormat.name)
-            putString(KEY_FILE_SELECT, value.fileSelectMode.name)
-            putBoolean(KEY_SEARCH_FULL, value.searchFilesFullScreen)
-            putString(KEY_SORT_FIELD, value.sort.field.name)
-            putString(KEY_SORT_ORDER, value.sort.order.name)
-            putString(
-                KEY_FOLDER_SORTS,
-                JSONObject().apply {
-                    value.folderSorts.forEach { (id, spec) ->
-                        put(id.toString(), "${spec.field.name}:${spec.order.name}")
-                    }
-                }.toString(),
-            )
-            putString(KEY_HIDDEN_MEDIA, value.hiddenMediaIds.joinToString(","))
-            putString(KEY_HIDDEN_ALBUMS, value.hiddenAlbumIds.joinToString(","))
-            putBoolean(KEY_SHOW_ALL_FILES, value.showAllFiles)
-            putBoolean(KEY_SHOW_OTHER_FILE_FOLDERS, value.showOtherFileFolders)
-            putString(KEY_ALL_FILES_FOLDERS, value.allFilesFolderIds.joinToString(","))
-            putBoolean(KEY_SHOW_HIDDEN, value.showHidden)
-            putString(KEY_ALBUM_ORDER, value.albumOrder.joinToString(","))
-            putBoolean(KEY_VIDEO_DOUBLE_CLICK, value.videoDoubleClickToGallery)
-            putBoolean(KEY_VIDEOS_ONLY_IN_ALEXET, value.videosOnlyInAlexet)
-            putBoolean(KEY_PLAYER_LIKE_EXTERNAL, value.playerLikeExternal)
-            putString(KEY_NEWPIPE_FOLDER, value.newpipeFolderRelativePath)
-            putString(KEY_NOMEDIA_PATHS, JSONArray(value.nomediaFolderPaths).toString())
-            putString(KEY_FAVORITE_MEDIA, value.favoriteMediaIds.joinToString(","))
-            putBoolean(KEY_HIDE_FAVORITES, value.hideFavoritesFolder)
-            putString(KEY_BAR_SLOTS, value.barActionSlots.joinToString(",") { it?.name.orEmpty() })
-            putString(KEY_MENU_ORDER, value.menuActionOrder.joinToString(",") { it.name })
-            putString(KEY_HIDDEN_SELECTION_ACTIONS, value.hiddenSelectionActions.joinToString(",") { it.name })
-            putString(KEY_EXTRA_MENU_CARDS, value.extraMenuCards.joinToString(";") { card -> card.joinToString(",") { it.name } })
-            putBoolean(KEY_REMEMBER_FOLDER_SCROLL, value.rememberFolderScrollAcrossSessions)
-            putBoolean(KEY_NEW_CONTENT_SCROLLS_TO_TOP, value.newContentScrollsToTop)
-            putString(
-                KEY_SAVED_FOLDER_SCROLLS,
-                JSONObject().apply {
-                    value.savedFolderScrolls.forEach { (id, pos) ->
-                        put(id.toString(), "${pos.index}:${pos.offset}")
-                    }
-                }.toString(),
-            )
-            putBoolean(KEY_AUTOPLAY_GIFS, value.autoplayGifs)
-            putBoolean(KEY_SHOW_NAV_ARROWS, value.showNavArrows)
-            putString(KEY_ANONYMOUS_FOLDERS, value.anonymousFolderIds.joinToString(","))
-            putString(KEY_NUMBERED_FOLDERS, value.numberedFolderIds.joinToString(","))
-            putBoolean(KEY_RANDOMIZE_FILE_NAMES_IN_PRIVATE_FOLDERS, value.randomizeFileNamesInPrivateFolders)
-            putBoolean(KEY_STRIP_EXIF_IN_PRIVATE_FOLDERS, value.stripExifInPrivateFolders)
-            putBoolean(KEY_STRIP_EXIF_ON_SHARE, value.stripExifOnShare)
-            putBoolean(KEY_CHECK_UPDATES, value.checkUpdates)
-            putBoolean(KEY_OPERATIONS_FOLLOW_SELECTION_ORDER, value.operationsFollowSelectionOrder)
-            putBoolean(KEY_SCROLLER_ON_RIGHT, value.scrollerOnRight)
-            putBoolean(KEY_SCROLLER_ENABLED, value.scrollerEnabled)
-            putBoolean(KEY_SCROLLER_SMOOTH, value.scrollerSmooth)
-            putBoolean(KEY_HIGH_RES_THUMBNAILS, value.highResThumbnails)
-            putBoolean(KEY_LIGHT_MODE, value.lightMode)
-            putInt(KEY_FIRST_TIME_OPENED, value.firstTimeOpened)
-            putString(
-                KEY_FOLDER_CONTENT_ORDERS,
-                JSONObject().apply {
-                    value.folderContentOrders.forEach { (id, ids) ->
-                        put(id.toString(), JSONArray(ids))
-                    }
-                }.toString(),
-            )
-            putString(KEY_PLAYER_CONFIG, dev.ander.alexet.integration.AnderLineClient.configToJson(value.playerConfig).toString())
-            putInt(KEY_CUSTOM_WALLPAPER_FOLDED_W, value.customWallpaperFoldedWidth)
-            putInt(KEY_CUSTOM_WALLPAPER_FOLDED_H, value.customWallpaperFoldedHeight)
-            putInt(KEY_CUSTOM_WALLPAPER_UNFOLDED_W, value.customWallpaperUnfoldedWidth)
-            putInt(KEY_CUSTOM_WALLPAPER_UNFOLDED_H, value.customWallpaperUnfoldedHeight)
-            putBoolean(KEY_AUTO_FOLD_SPLIT_ENABLED, value.autoFoldSplitEnabled)
-            putBoolean(KEY_FOLD_SHOWS_FOLDERS, value.foldShowsFolders)
-            putFloat(KEY_FOLD_SPLIT_ANGLE_THRESHOLD, value.foldSplitAngleThreshold)
-            putBoolean(KEY_DYNAMIC_SPLIT, value.dynamicSplit)
-            putBoolean(KEY_SHOW_FOLDABLE_SETTINGS, value.showFoldableSettings)
-            putBoolean(KEY_FOLDABLE_DETECTED, value.foldableDetected)
-            putBoolean(KEY_DEBUG_LOGGING, value.debugLogging)
-            putBoolean(KEY_SMART_SEARCH, value.smartSearchEnabled)
-            putString(KEY_AI_EFFECTS, value.aiEffects.toJson().toString())
-            putString(KEY_HIDDEN_COVER, value.hiddenCover.toJson().toString())
-            putString(KEY_SMART_INDEX_SCOPE, value.smartIndexScope.name)
-            putString(KEY_SMART_INDEX_INCLUDED, value.smartIndexIncludedFolderIds.joinToString(","))
-            putString(KEY_SMART_INDEX_EXCLUDED, value.smartIndexExcludedFolderIds.joinToString(","))
-            putBoolean(KEY_SMART_INDEX_PAUSED, value.smartIndexPaused)
-            if (value.pendingMedia.isEmpty) {
-                remove(KEY_PENDING_MEDIA)
-            } else {
-                putString(KEY_PENDING_MEDIA, MediaRefs.toJson(value.pendingMedia).toString())
-            }
-            remove(KEY_DETECTED_WALLPAPER_FOLDED_W)
-            remove(KEY_DETECTED_WALLPAPER_FOLDED_H)
-            remove(KEY_DETECTED_WALLPAPER_UNFOLDED_W)
-            remove(KEY_DETECTED_WALLPAPER_UNFOLDED_H)
+        val prev = lastWritten
+        if (!dirty && (prev == null || prev == value)) return
+        if (prev != null && prev == value) {
+            dirty = false
+            return
         }
+        // Already running off Main under writeMutex: commit() avoids QueuedWork stalls on Main at onStop.
+        prefs.edit(commit = sync) {
+            if (prev == null || prev.contentViewMode != value.contentViewMode) putInt(KEY_MODE, value.contentViewMode.ordinal)
+            if (prev == null || prev.panelSplitPercent != value.panelSplitPercent) putInt(KEY_PANEL_SPLIT, value.panelSplitPercent.coerceIn(10, 90))
+            if (prev == null || prev.multiFolderMemory != value.multiFolderMemory) putBoolean(KEY_MULTI_REMEMBER, value.multiFolderMemory == MultiFolderMemory.REMEMBER)
+            if (prev == null || prev.expandColumns != value.expandColumns) putInt(KEY_COLS, value.expandColumns)
+            if (prev == null || prev.expandRows != value.expandRows) putInt(KEY_ROWS, value.expandRows)
+            if (prev == null || prev.gridColumns != value.gridColumns) putInt(KEY_GRID_COLUMNS, value.gridColumns)
+            if (prev == null || prev.fileColumns != value.fileColumns) putInt(KEY_FILE_COLUMNS, value.fileColumns)
+            if (prev == null || prev.foldableFileColumns != value.foldableFileColumns) putInt(KEY_FOLDABLE_FILE_COLUMNS, value.foldableFileColumns)
+            if (prev == null || prev.lastOpenedFolderId != value.lastOpenedFolderId) putLong(KEY_LAST_FOLDER, value.lastOpenedFolderId)
+            if (prev == null || prev.rememberedOpenFolders !== value.rememberedOpenFolders) putString(KEY_OPEN_FOLDERS, value.rememberedOpenFolders.joinToString(","))
+            if (prev == null || prev.showFileNames != value.showFileNames) putBoolean(KEY_SHOW_NAMES, value.showFileNames)
+            if (prev == null || prev.videoDurationFormat != value.videoDurationFormat) putString(KEY_VIDEO_DURATION_FORMAT, value.videoDurationFormat.name)
+            if (prev == null || prev.fileSelectMode != value.fileSelectMode) putString(KEY_FILE_SELECT, value.fileSelectMode.name)
+            if (prev == null || prev.searchFilesFullScreen != value.searchFilesFullScreen) putBoolean(KEY_SEARCH_FULL, value.searchFilesFullScreen)
+            if (prev == null || prev.sort != value.sort) {
+                putString(KEY_SORT_FIELD, value.sort.field.name)
+                putString(KEY_SORT_ORDER, value.sort.order.name)
+            }
+            if (prev == null || prev.folderSorts !== value.folderSorts) {
+                putString(
+                    KEY_FOLDER_SORTS,
+                    JSONObject().apply {
+                        value.folderSorts.forEach { (id, spec) ->
+                            put(id.toString(), "${spec.field.name}:${spec.order.name}")
+                        }
+                    }.toString(),
+                )
+            }
+            if (prev == null || prev.hiddenMediaIds !== value.hiddenMediaIds) putString(KEY_HIDDEN_MEDIA, value.hiddenMediaIds.joinToString(","))
+            if (prev == null || prev.hiddenAlbumIds !== value.hiddenAlbumIds) putString(KEY_HIDDEN_ALBUMS, value.hiddenAlbumIds.joinToString(","))
+            if (prev == null || prev.showAllFiles != value.showAllFiles) putBoolean(KEY_SHOW_ALL_FILES, value.showAllFiles)
+            if (prev == null || prev.showOtherFileFolders != value.showOtherFileFolders) putBoolean(KEY_SHOW_OTHER_FILE_FOLDERS, value.showOtherFileFolders)
+            if (prev == null || prev.hideRawFiles != value.hideRawFiles) putBoolean(KEY_HIDE_RAW_FILES, value.hideRawFiles)
+            if (prev == null || prev.allFilesFolderIds !== value.allFilesFolderIds) putString(KEY_ALL_FILES_FOLDERS, value.allFilesFolderIds.joinToString(","))
+            if (prev == null || prev.showHidden != value.showHidden) putBoolean(KEY_SHOW_HIDDEN, value.showHidden)
+            if (prev == null || prev.albumOrder !== value.albumOrder) putString(KEY_ALBUM_ORDER, value.albumOrder.joinToString(","))
+            if (prev == null || prev.videoDoubleClickToGallery != value.videoDoubleClickToGallery) putBoolean(KEY_VIDEO_DOUBLE_CLICK, value.videoDoubleClickToGallery)
+            if (prev == null || prev.videosOnlyInAlexet != value.videosOnlyInAlexet) putBoolean(KEY_VIDEOS_ONLY_IN_ALEXET, value.videosOnlyInAlexet)
+            if (prev == null || prev.playerLikeExternal != value.playerLikeExternal) putBoolean(KEY_PLAYER_LIKE_EXTERNAL, value.playerLikeExternal)
+            if (prev == null || prev.newpipeFolderRelativePath != value.newpipeFolderRelativePath) putString(KEY_NEWPIPE_FOLDER, value.newpipeFolderRelativePath)
+            if (prev == null || prev.nomediaFolderPaths !== value.nomediaFolderPaths) putString(KEY_NOMEDIA_PATHS, JSONArray(value.nomediaFolderPaths).toString())
+            if (prev == null || prev.favoriteMediaIds !== value.favoriteMediaIds) putString(KEY_FAVORITE_MEDIA, value.favoriteMediaIds.joinToString(","))
+            if (prev == null || prev.hideFavoritesFolder != value.hideFavoritesFolder) putBoolean(KEY_HIDE_FAVORITES, value.hideFavoritesFolder)
+            if (prev == null || prev.barActionSlots !== value.barActionSlots) putString(KEY_BAR_SLOTS, value.barActionSlots.joinToString(",") { it?.name.orEmpty() })
+            if (prev == null || prev.menuActionOrder !== value.menuActionOrder) putString(KEY_MENU_ORDER, value.menuActionOrder.joinToString(",") { it.name })
+            if (prev == null || prev.hiddenSelectionActions !== value.hiddenSelectionActions) putString(KEY_HIDDEN_SELECTION_ACTIONS, value.hiddenSelectionActions.joinToString(",") { it.name })
+            if (prev == null || prev.extraMenuCards !== value.extraMenuCards) putString(KEY_EXTRA_MENU_CARDS, value.extraMenuCards.joinToString(";") { card -> card.joinToString(",") { it.name } })
+            if (prev == null || prev.rememberFolderScrollAcrossSessions != value.rememberFolderScrollAcrossSessions) putBoolean(KEY_REMEMBER_FOLDER_SCROLL, value.rememberFolderScrollAcrossSessions)
+            if (prev == null || prev.newContentScrollsToTop != value.newContentScrollsToTop) putBoolean(KEY_NEW_CONTENT_SCROLLS_TO_TOP, value.newContentScrollsToTop)
+            if (prev == null || prev.savedFolderScrolls !== value.savedFolderScrolls) {
+                putString(
+                    KEY_SAVED_FOLDER_SCROLLS,
+                    JSONObject().apply {
+                        value.savedFolderScrolls.forEach { (id, pos) ->
+                            put(id.toString(), "${pos.index}:${pos.offset}")
+                        }
+                    }.toString(),
+                )
+            }
+            if (prev == null || prev.autoplayGifs != value.autoplayGifs) putBoolean(KEY_AUTOPLAY_GIFS, value.autoplayGifs)
+            if (prev == null || prev.showNavArrows != value.showNavArrows) putBoolean(KEY_SHOW_NAV_ARROWS, value.showNavArrows)
+            if (prev == null || prev.anonymousFolderIds !== value.anonymousFolderIds) putString(KEY_ANONYMOUS_FOLDERS, value.anonymousFolderIds.joinToString(","))
+            if (prev == null || prev.numberedFolderIds !== value.numberedFolderIds) putString(KEY_NUMBERED_FOLDERS, value.numberedFolderIds.joinToString(","))
+            if (prev == null || prev.randomizeFileNamesInPrivateFolders != value.randomizeFileNamesInPrivateFolders) putBoolean(KEY_RANDOMIZE_FILE_NAMES_IN_PRIVATE_FOLDERS, value.randomizeFileNamesInPrivateFolders)
+            if (prev == null || prev.stripExifInPrivateFolders != value.stripExifInPrivateFolders) putBoolean(KEY_STRIP_EXIF_IN_PRIVATE_FOLDERS, value.stripExifInPrivateFolders)
+            if (prev == null || prev.stripExifOnShare != value.stripExifOnShare) putBoolean(KEY_STRIP_EXIF_ON_SHARE, value.stripExifOnShare)
+            if (prev == null || prev.checkUpdates != value.checkUpdates) putBoolean(KEY_CHECK_UPDATES, value.checkUpdates)
+            if (prev == null || prev.operationsFollowSelectionOrder != value.operationsFollowSelectionOrder) putBoolean(KEY_OPERATIONS_FOLLOW_SELECTION_ORDER, value.operationsFollowSelectionOrder)
+            if (prev == null || prev.scrollerOnRight != value.scrollerOnRight) putBoolean(KEY_SCROLLER_ON_RIGHT, value.scrollerOnRight)
+            if (prev == null || prev.scrollerEnabled != value.scrollerEnabled) putBoolean(KEY_SCROLLER_ENABLED, value.scrollerEnabled)
+            if (prev == null || prev.scrollerSmooth != value.scrollerSmooth) putBoolean(KEY_SCROLLER_SMOOTH, value.scrollerSmooth)
+            if (prev == null || prev.highResThumbnails != value.highResThumbnails) putBoolean(KEY_HIGH_RES_THUMBNAILS, value.highResThumbnails)
+            if (prev == null || prev.lightMode != value.lightMode) putBoolean(KEY_LIGHT_MODE, value.lightMode)
+            if (prev == null || prev.firstTimeOpened != value.firstTimeOpened) putInt(KEY_FIRST_TIME_OPENED, value.firstTimeOpened)
+            if (prev == null || prev.folderContentOrders !== value.folderContentOrders) {
+                putString(
+                    KEY_FOLDER_CONTENT_ORDERS,
+                    JSONObject().apply {
+                        value.folderContentOrders.forEach { (id, ids) ->
+                            put(id.toString(), JSONArray(ids))
+                        }
+                    }.toString(),
+                )
+            }
+            if (prev == null || prev.playerConfig !== value.playerConfig) putString(KEY_PLAYER_CONFIG, dev.ander.alexet.integration.AnderLineClient.configToJson(value.playerConfig).toString())
+            if (prev == null || prev.customWallpaperFoldedWidth != value.customWallpaperFoldedWidth) putInt(KEY_CUSTOM_WALLPAPER_FOLDED_W, value.customWallpaperFoldedWidth)
+            if (prev == null || prev.customWallpaperFoldedHeight != value.customWallpaperFoldedHeight) putInt(KEY_CUSTOM_WALLPAPER_FOLDED_H, value.customWallpaperFoldedHeight)
+            if (prev == null || prev.customWallpaperUnfoldedWidth != value.customWallpaperUnfoldedWidth) putInt(KEY_CUSTOM_WALLPAPER_UNFOLDED_W, value.customWallpaperUnfoldedWidth)
+            if (prev == null || prev.customWallpaperUnfoldedHeight != value.customWallpaperUnfoldedHeight) putInt(KEY_CUSTOM_WALLPAPER_UNFOLDED_H, value.customWallpaperUnfoldedHeight)
+            if (prev == null || prev.autoFoldSplitEnabled != value.autoFoldSplitEnabled) putBoolean(KEY_AUTO_FOLD_SPLIT_ENABLED, value.autoFoldSplitEnabled)
+            if (prev == null || prev.foldShowsFolders != value.foldShowsFolders) putBoolean(KEY_FOLD_SHOWS_FOLDERS, value.foldShowsFolders)
+            if (prev == null || prev.foldSplitAngleThreshold != value.foldSplitAngleThreshold) putFloat(KEY_FOLD_SPLIT_ANGLE_THRESHOLD, value.foldSplitAngleThreshold)
+            if (prev == null || prev.dynamicSplit != value.dynamicSplit) putBoolean(KEY_DYNAMIC_SPLIT, value.dynamicSplit)
+            if (prev == null || prev.showFoldableSettings != value.showFoldableSettings) putBoolean(KEY_SHOW_FOLDABLE_SETTINGS, value.showFoldableSettings)
+            if (prev == null || prev.foldableDetected != value.foldableDetected) putBoolean(KEY_FOLDABLE_DETECTED, value.foldableDetected)
+            if (prev == null || prev.debugLogging != value.debugLogging) putBoolean(KEY_DEBUG_LOGGING, value.debugLogging)
+            if (prev == null || prev.smartSearchEnabled != value.smartSearchEnabled) putBoolean(KEY_SMART_SEARCH, value.smartSearchEnabled)
+            if (prev == null || prev.aiEffects !== value.aiEffects) putString(KEY_AI_EFFECTS, value.aiEffects.toJson().toString())
+            if (prev == null || prev.hiddenCover !== value.hiddenCover) putString(KEY_HIDDEN_COVER, value.hiddenCover.toJson().toString())
+            if (prev == null || prev.background !== value.background) putString(KEY_BACKGROUND, value.background.toJson().toString())
+            if (prev == null || prev.smartIndexScope != value.smartIndexScope) putString(KEY_SMART_INDEX_SCOPE, value.smartIndexScope.name)
+            if (prev == null || prev.smartIndexIncludedFolderIds !== value.smartIndexIncludedFolderIds) putString(KEY_SMART_INDEX_INCLUDED, value.smartIndexIncludedFolderIds.joinToString(","))
+            if (prev == null || prev.smartIndexExcludedFolderIds !== value.smartIndexExcludedFolderIds) putString(KEY_SMART_INDEX_EXCLUDED, value.smartIndexExcludedFolderIds.joinToString(","))
+            if (prev == null || prev.smartIndexPaused != value.smartIndexPaused) putBoolean(KEY_SMART_INDEX_PAUSED, value.smartIndexPaused)
+            if (prev == null || prev.pendingMedia !== value.pendingMedia) {
+                if (value.pendingMedia.isEmpty) {
+                    remove(KEY_PENDING_MEDIA)
+                } else {
+                    putString(KEY_PENDING_MEDIA, MediaRefs.toJson(value.pendingMedia).toString())
+                }
+            }
+            if (prev == null) {
+                remove(KEY_DETECTED_WALLPAPER_FOLDED_W)
+                remove(KEY_DETECTED_WALLPAPER_FOLDED_H)
+                remove(KEY_DETECTED_WALLPAPER_UNFOLDED_W)
+                remove(KEY_DETECTED_WALLPAPER_UNFOLDED_H)
+            }
+        }
+        lastWritten = value
+        dirty = false
     }
 
     fun setShowNavArrows(show: Boolean) = update { it.copy(showNavArrows = show) }
@@ -679,6 +713,7 @@ class SettingsStore(context: Context) {
         const val KEY_HIDDEN_ALBUMS = "hidden_album_ids"
         const val KEY_SHOW_ALL_FILES = "show_all_files"
         const val KEY_SHOW_OTHER_FILE_FOLDERS = "show_other_file_folders"
+        const val KEY_HIDE_RAW_FILES = "hide_raw_files"
         const val KEY_ALL_FILES_FOLDERS = "all_files_folder_ids"
         const val KEY_SHOW_HIDDEN = "show_hidden"
         const val KEY_ALBUM_ORDER = "album_order"
@@ -702,6 +737,7 @@ class SettingsStore(context: Context) {
         const val KEY_SMART_SEARCH = "smart_search_enabled"
         const val KEY_AI_EFFECTS = "ai_effects_json"
         const val KEY_HIDDEN_COVER = "hidden_cover_json"
+        const val KEY_BACKGROUND = "background_json"
         const val KEY_SMART_INDEX_SCOPE = "smart_index_scope"
         const val KEY_SMART_INDEX_INCLUDED = "smart_index_included_folders"
         const val KEY_SMART_INDEX_EXCLUDED = "smart_index_excluded_folders"
@@ -762,6 +798,7 @@ class SettingsStore(context: Context) {
     fun setShowFoldableSettings(show: Boolean) = update { it.copy(showFoldableSettings = show) }
     fun setShowAllFiles(show: Boolean) = update { it.copy(showAllFiles = show) }
     fun setShowOtherFileFolders(show: Boolean) = update { it.copy(showOtherFileFolders = show) }
+    fun setHideRawFiles(hide: Boolean) = update { it.copy(hideRawFiles = hide) }
 
     /** Switches "see all files" for one folder (kept until switched back). */
     fun toggleAllFilesFolder(albumId: Long) = update {
@@ -790,6 +827,11 @@ class SettingsStore(context: Context) {
         )
     }
 
+    /** Updates in-memory state (e.g. runtime-detected screen resolutions) without scheduling a disk write. */
+    private fun updateInMemory(transform: (AppSettings) -> AppSettings) {
+        _settings.updateAndGet(transform)
+    }
+
     fun setDetectedWallpaperResolutions(
         foldedW: Int? = null,
         foldedH: Int? = null,
@@ -804,7 +846,7 @@ class SettingsStore(context: Context) {
             dev.ander.alexet.ui.wallpaper.WallpaperResolutionMemory.detectedUnfoldedWidth = unfoldedW
             dev.ander.alexet.ui.wallpaper.WallpaperResolutionMemory.detectedUnfoldedHeight = unfoldedH
         }
-        update { current ->
+        updateInMemory { current ->
             var next = current
             if (foldedW != null && foldedH != null && foldedW > 0 && foldedH > 0) {
                 next = next.copy(lastDetectedFoldedWidth = foldedW, lastDetectedFoldedHeight = foldedH)

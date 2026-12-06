@@ -42,6 +42,7 @@ class NexusLine(val key: Int, val at: Float, val from: Float, val to: Float)
  * the tiles and the area's border. [tiles] in the area's coordinates; [scrollY]: how far the
  * content is scrolled (so trails move with it).
  */
+@androidx.compose.runtime.Immutable
 class NexusGrid(val tiles: List<Rect>, val scrollY: Float, val across: List<NexusLine>, val down: List<NexusLine>) {
     companion object {
         /**
@@ -82,7 +83,7 @@ fun AiNexus(
     active: Boolean,
     grid: () -> NexusGrid?,
     modifier: Modifier = Modifier,
-    trigger: Any? = null,
+    trigger: Int = 0,
     loop: Boolean = false,
 ) {
     val style = config.style(AiEffect.RESULTS_NEXUS)

@@ -62,6 +62,9 @@ data class GalleryMedia(
     val isOtherFile: Boolean = false,
 ) {
     val isVideo: Boolean = mimeType.startsWith("video/", ignoreCase = true) || NomediaScanner.isVideoName(displayName)
+    /** Camera RAW photo (DNG, CR2, NEF, ARW…), optionally hidden from folders and search. */
+    val isRawImage: Boolean
+        get() = !isVideo && NomediaScanner.isRawImage(displayName, mimeType)
     val capturedAtMs: Long
         get() {
             if (dateTakenMs > 0L) return dateTakenMs

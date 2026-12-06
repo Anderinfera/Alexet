@@ -10,6 +10,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -17,6 +18,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+
+/** Tracks whether a full-screen settings sub-page (wide overlay or phone Dialog) currently covers the settings list. */
+class SettingsCoverState {
+    var depth by mutableIntStateOf(0)
+    val covered: Boolean get() = depth > 0
+}
+
+val LocalSettingsCover = staticCompositionLocalOf<SettingsCoverState?> { null }
 
 /** The detail pane of the wide settings: a page opened from a card is shown over it. */
 class SettingsSubPageSlot {
@@ -38,6 +47,11 @@ fun SettingsSubPage(
     if (!open) return
     val latestContent = rememberUpdatedState(content)
     val latestClose = rememberUpdatedState(onClose)
+    val cover = LocalSettingsCover.current
+    DisposableEffect(cover) {
+        if (cover != null) cover.depth++
+        onDispose { if (cover != null) cover.depth = (cover.depth - 1).coerceAtLeast(0) }
+    }
     val slot = LocalSettingsSubPageSlot.current
     if (slot != null) {
         DisposableEffect(slot) {

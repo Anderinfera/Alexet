@@ -84,7 +84,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,6 +103,22 @@ import dev.ander.alexet.ui.components.LocalFolderThumbEpoch
 import dev.ander.alexet.ui.components.MediaThumbnail
 
 private val FolderGap = 1.dp
+private val FolderStampedSpring = spring<Float>(
+    stiffness = Spring.StiffnessMediumLow,
+    dampingRatio = Spring.DampingRatioMediumBouncy,
+)
+private val FolderPulseFadeSpec = tween<Float>(durationMillis = 600, easing = LinearEasing)
+private val FolderPulseSnapSpec = snap<Float>()
+private val FolderDownloadEnter = scaleIn(
+    animationSpec = FolderStampedSpring,
+    initialScale = 0.4f,
+) + fadeIn(animationSpec = tween(durationMillis = 150))
+private val FolderDownloadExit = scaleOut(
+    animationSpec = tween(durationMillis = 100),
+    targetScale = 0.4f,
+) + fadeOut(animationSpec = tween(durationMillis = 100))
+private val FolderStampedEnter = fadeIn(animationSpec = tween(durationMillis = 150))
+private val FolderStampedExit = fadeOut(animationSpec = tween(durationMillis = 120))
 
 /** The dark band under a folder's name; one for all tiles. */
 private val FolderNameBand = Brush.verticalGradient(
@@ -145,13 +162,15 @@ fun FolderGrid(
     /** Read by each tile (a delete's progress changes every batch): the grid itself does not recompose for it. */
     deletingFolders: () -> Map<Long, FolderDeleteProgress> = { emptyMap() },
     onCancelFolderDelete: (Long) -> Unit = {},
+    /** Under the tiles; clear when a background picture lies below the grid. */
+    containerColor: Color = Color.Black,
 ) {
     val safeAlbums = remember(albums) { albums.distinctBy { it.id } }
     if (safeAlbums.isEmpty() && isLoading) {
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(Color.Black),
+                .background(containerColor),
             contentAlignment = Alignment.Center,
         ) {
             if (LocalLightMode.current) {
@@ -183,7 +202,7 @@ fun FolderGrid(
     MarqueeBox(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(containerColor),
         enabled = selectionEnabled && !folderDragEnabled,
         itemBoundsInWindow = itemBounds,
         selectedIds = liveSelectedAlbumIds,
@@ -228,7 +247,9 @@ fun FolderGrid(
                         itemBounds.remove(album.id)
                     }
                 }
-                val deleting = deletingFolders()[album.id]
+                val deleting by remember(album.id, deletingFolders) {
+                    derivedStateOf { deletingFolders()[album.id] }
+                }
                 FolderTile(
                     album = album,
                     deleting = deleting,
@@ -295,11 +316,7 @@ private fun LazyGridItemScope.FolderTile(
     val pulseAlpha by deferredAnimateFloatAsState(
         targetValue = if (highlighted) 1f else 0f,
         restingValue = 0f,
-        animationSpec = if (highlighted) {
-            snap()
-        } else {
-            tween(durationMillis = 600, easing = LinearEasing)
-        },
+        animationSpec = if (highlighted) FolderPulseSnapSpec else FolderPulseFadeSpec,
         label = "tilePulse",
     )
     val hoverScale by deferredAnimateFloatAsState(
@@ -310,7 +327,7 @@ private fun LazyGridItemScope.FolderTile(
     val stampedScale by deferredAnimateFloatAsState(
         targetValue = if (stamped) 0.93f else 1f,
         restingValue = 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
+        animationSpec = FolderStampedSpring,
         label = "folderStampedScale",
     )
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -327,7 +344,7 @@ private fun LazyGridItemScope.FolderTile(
                 scaleX = currentScale
                 scaleY = currentScale
             }
-            .onGloballyPositioned { layout ->
+            .onPlaced { layout ->
                 coords = layout
                 // Only the coordinates: the bounds are worked out when a gesture needs them.
                 onBounds(layout)
@@ -596,17 +613,8 @@ fun FolderCover(
         // Most tiles never show these badges: nothing is set up until one first does.
         dev.ander.alexet.ui.components.DeferredAnimatedVisibility(
             visible = downloading,
-            enter = scaleIn(
-                animationSpec = spring(
-                    stiffness = Spring.StiffnessMediumLow,
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                ),
-                initialScale = 0.4f,
-            ) + fadeIn(animationSpec = tween(durationMillis = 150)),
-            exit = scaleOut(
-                animationSpec = tween(durationMillis = 100),
-                targetScale = 0.4f,
-            ) + fadeOut(animationSpec = tween(durationMillis = 100)),
+            enter = FolderDownloadEnter,
+            exit = FolderDownloadExit,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(8.dp),
@@ -636,8 +644,8 @@ fun FolderCover(
         }
         dev.ander.alexet.ui.components.DeferredAnimatedVisibility(
             visible = stamped,
-            enter = fadeIn(animationSpec = tween(durationMillis = 150)),
-            exit = fadeOut(animationSpec = tween(durationMillis = 120)),
+            enter = FolderStampedEnter,
+            exit = FolderStampedExit,
             modifier = Modifier.matchParentSize(),
         ) {
             Box(

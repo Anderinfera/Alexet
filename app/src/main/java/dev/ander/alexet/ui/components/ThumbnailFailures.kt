@@ -10,23 +10,36 @@ internal object ThumbnailFailures {
     const val TTL_MS = 10 * 60_000L
     private const val MAX_ENTRIES = 512
 
+    @Volatile
+    private var hasEntries = false
+
     private val failedAt = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > MAX_ENTRIES
     }
 
-    fun isFailed(key: String, now: Long = android.os.SystemClock.elapsedRealtime()): Boolean = synchronized(failedAt) {
-        val at = failedAt[key] ?: return false
-        if (now - at > TTL_MS) {
-            failedAt.remove(key)
-            false
-        } else {
-            true
+    fun isFailed(key: String, now: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
+        if (!hasEntries) return false
+        return synchronized(failedAt) {
+            val at = failedAt[key] ?: return false
+            if (now - at > TTL_MS) {
+                failedAt.remove(key)
+                hasEntries = failedAt.isNotEmpty()
+                false
+            } else {
+                true
+            }
         }
     }
 
     fun markFailed(key: String, now: Long = android.os.SystemClock.elapsedRealtime()) {
-        synchronized(failedAt) { failedAt[key] = now }
+        synchronized(failedAt) {
+            failedAt[key] = now
+            hasEntries = true
+        }
     }
 
-    internal fun clearForTests() = synchronized(failedAt) { failedAt.clear() }
+    internal fun clearForTests() = synchronized(failedAt) {
+        failedAt.clear()
+        hasEntries = false
+    }
 }

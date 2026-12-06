@@ -36,8 +36,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import dev.ander.alexet.ui.components.DialogCard
+import dev.ander.alexet.ui.components.DialogMessageCard
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +65,7 @@ import dev.ander.alexet.ui.components.MediaThumbnail
 import kotlinx.coroutines.flow.StateFlow
 
 /** The tools of Settings → App that live in the view model: duplicates and updates. */
+@androidx.compose.runtime.Stable
 class AppTools(
     val duplicates: StateFlow<GalleryViewModel.DuplicateScan>,
     val onFindDuplicates: () -> Unit,
@@ -96,7 +99,7 @@ internal fun DuplicatesSettingsRow() {
 @Composable
 internal fun UpdatesSettingsRows(settings: AppSettings) {
     val tools = LocalAppTools.current ?: return
-    val state by tools.updates.collectAsState()
+    val state by tools.updates.collectAsStateWithLifecycle()
     SettingsSwitchRow(
         title = stringResource(R.string.check_updates_title),
         modifier = Modifier.settingsSearchTarget(R.string.check_updates_title),
@@ -124,7 +127,7 @@ internal fun UpdatesSettingsRows(settings: AppSettings) {
 
 @Composable
 private fun DuplicatesPage(tools: AppTools, onBack: () -> Unit) {
-    val scan by tools.duplicates.collectAsState()
+    val scan by tools.duplicates.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         PageBar(stringResource(R.string.duplicates_title), onBack)
         when (val s = scan) {
@@ -359,36 +362,56 @@ internal fun UpdateCard(
         title = { Text(stringResource(R.string.update_card_title, release.version)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = stringResource(R.string.update_card_installed, BuildConfig.VERSION_NAME),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (release.notes.isNotBlank()) {
-                    Text(
-                        text = release.notes,
-                        style = MaterialTheme.typography.bodyMedium,
+                DialogCard {
+                    Column(
                         modifier = Modifier
-                            .heightIn(max = 320.dp)
-                            .verticalScroll(rememberScrollState()),
-                    )
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.update_card_installed, BuildConfig.VERSION_NAME),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (release.notes.isNotBlank()) {
+                            Text(
+                                text = release.notes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .heightIn(max = 300.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            )
+                        }
+                    }
                 }
                 if (downloading != null) {
-                    LinearProgressIndicator(
-                        progress = { downloading.progress },
-                        strokeCap = StrokeCap.Round,
-                        modifier = Modifier.fillMaxWidth().height(6.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.update_downloading, (downloading.progress * 100).toInt()),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    DialogCard(highlighted = true) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { downloading.progress },
+                                strokeCap = StrokeCap.Round,
+                                modifier = Modifier.fillMaxWidth().height(6.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.update_downloading, (downloading.progress * 100).toInt()),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 if (state is AppUpdates.State.Failed) {
-                    Text(
+                    DialogMessageCard(
                         text = stringResource(R.string.update_failed),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        isDestructive = true,
+                        textColor = MaterialTheme.colorScheme.error,
                     )
                     if (release.pageUrl.startsWith("https://")) {
                         TextButton(onClick = {

@@ -2,6 +2,10 @@ package dev.ander.alexet.ui.gallery
 
 import dev.ander.alexet.ui.components.AnimatedContent
 import dev.ander.alexet.ui.components.AnimatedVisibility
+import dev.ander.alexet.ui.components.DialogActionRow
+import dev.ander.alexet.ui.components.DialogCard
+import dev.ander.alexet.ui.components.DialogCardDivider
+import dev.ander.alexet.ui.components.DialogToggleCard
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,11 +31,22 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
@@ -51,6 +66,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.rounded.Close
@@ -96,6 +112,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -122,10 +139,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.ander.alexet.R
 import dev.ander.alexet.data.SearchMode
 import dev.ander.alexet.data.SelectionAction
@@ -219,6 +238,9 @@ fun AlexetTopBar(
     /** Folder settings → Numbering of the open folder's file names. */
     numberedFolder: Boolean = false,
     onToggleNumbering: (() -> Unit)? = null,
+    /** Reopens Folder settings after leaving Content Order via back. */
+    reopenFolderSettings: Boolean = false,
+    onFolderSettingsReopened: () -> Unit = {},
     /** In an open folder: its info (path, files, size, dates). */
     onFolderInfo: (() -> Unit)? = null,
 ) {
@@ -319,6 +341,8 @@ fun AlexetTopBar(
                 onToggleAllFilesInFolder = onToggleAllFilesInFolder,
                 numberedFolder = numberedFolder,
                 onToggleNumbering = onToggleNumbering,
+                reopenFolderSettings = reopenFolderSettings,
+                onFolderSettingsReopened = onFolderSettingsReopened,
                 onFolderInfo = onFolderInfo,
             )
         }
@@ -374,6 +398,8 @@ private fun NormalTopBar(
     onToggleAllFilesInFolder: (() -> Unit)? = null,
     numberedFolder: Boolean = false,
     onToggleNumbering: (() -> Unit)? = null,
+    reopenFolderSettings: Boolean = false,
+    onFolderSettingsReopened: () -> Unit = {},
 ) {
     val smart = searchMode == SearchMode.SMART
     val fieldStyle = aiEffects.style(dev.ander.alexet.data.AiEffect.SEARCH_FIELD)
@@ -403,9 +429,7 @@ private fun NormalTopBar(
         Modifier
     }
     Box(
-        Modifier
-            .onGloballyPositioned { barOrigin = it.positionInRoot() }
-            .then(haloModifier),
+        Modifier.onGloballyPositioned { barOrigin = it.positionInRoot() },
     ) {
     TopAppBar(
         title = {
@@ -583,6 +607,8 @@ private fun NormalTopBar(
                         onToggleAllFilesInFolder = onToggleAllFilesInFolder,
                         numbered = numberedFolder,
                         onToggleNumbering = onToggleNumbering,
+                        reopenFolderSettings = reopenFolderSettings,
+                        onFolderSettingsReopened = onFolderSettingsReopened,
                     )
                 }
                 if (!inTrash && ((!inFolder && !showUp) || wide)) {
@@ -618,7 +644,7 @@ private fun NormalTopBar(
                         }
                         if (onToggleSmartSearch != null) {
                             IconButton(onClick = if (smartFolderAllowed) onToggleSmartSearch else onSmartUnavailable) {
-                                SmartSearchIcon(active = smart, enabled = smartFolderAllowed, aiEffects = aiEffects, animate = searching)
+                                SmartSearchIcon(active = smart, enabled = smartFolderAllowed, aiEffects = aiEffects, animate = searching && glowOn)
                             }
                         }
                     }
@@ -630,6 +656,15 @@ private fun NormalTopBar(
         ),
         modifier = Modifier.padding(end = 4.dp),
     )
+    if (glowOn) {
+        // Sibling graphicsLayer overlay: 120 Hz halo redraws only this layer, never re-recording TopAppBar.
+        Box(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer()
+                .then(haloModifier),
+        )
+    }
     }
 }
 
@@ -868,192 +903,31 @@ private fun SelectionTopBar(
                 val cards = menuCards.map { card -> card.filter(isAvailable) }
                 val needsOverflow = cards.any { it.isNotEmpty() } || hasSelectedFolders
 
-                @Composable
-                fun ActionIcon(action: SelectionAction) {
-                    when (action) {
-                        SelectionAction.DELETE -> IconButton(onClick = onDelete) {
-                            Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.delete))
-                        }
-                        SelectionAction.SHARE -> IconButton(onClick = onShare) {
-                            Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.share))
-                        }
-                        SelectionAction.INFO -> IconButton(onClick = onInfo) {
-                            Icon(Icons.Rounded.Info, contentDescription = stringResource(R.string.details))
-                        }
-                        SelectionAction.MOVE -> IconButton(onClick = onMove) {
-                            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = stringResource(R.string.move_to))
-                        }
-                        SelectionAction.RENAME -> IconButton(onClick = onRename) {
-                            Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.rename))
-                        }
-                        SelectionAction.EDIT -> if (onEdit != null) {
-                            val isVideo = editLabelRes == R.string.edit_video
-                            IconButton(onClick = onEdit) {
-                                Icon(
-                                    if (isVideo) Icons.Rounded.MovieFilter else Icons.Rounded.AutoFixHigh,
-                                    contentDescription = stringResource(editLabelRes ?: R.string.edit_photo),
-                                )
-                            }
-                        }
-                        SelectionAction.QUICK_EDIT -> if (onQuickEdit != null) {
-                            IconButton(onClick = onQuickEdit) {
-                                Icon(Icons.Rounded.Bolt, contentDescription = stringResource(R.string.quick_edit))
-                            }
-                        }
-                        SelectionAction.COPY -> IconButton(onClick = onCopy) {
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(R.string.copy))
-                        }
-                        SelectionAction.SELECT_ALL -> IconButton(onClick = onSelectAll) {
-                            Icon(Icons.Outlined.SelectAll, contentDescription = stringResource(R.string.select_all))
-                        }
-                        SelectionAction.HIDE -> IconButton(onClick = if (canUnhide) onUnhide else onHide) {
-                            Icon(
-                                if (canUnhide) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                contentDescription = stringResource(if (canUnhide) R.string.unhide else R.string.hide),
-                            )
-                        }
-                        SelectionAction.FAVORITE -> IconButton(onClick = onToggleFavorite) {
-                            Icon(
-                                if (isAllFavorites) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                tint = if (isAllFavorites) androidx.compose.ui.graphics.Color(0xFFFFD700) else androidx.compose.material3.LocalContentColor.current,
-                                contentDescription = stringResource(if (isAllFavorites) R.string.remove_from_favorites else R.string.add_to_favorites),
-                            )
-                        }
-                        SelectionAction.SET_AS -> if (count == 1 && !hasSelectedFolders) {
-                            IconButton(onClick = onSetAs) {
-                                Icon(Icons.Rounded.Wallpaper, contentDescription = stringResource(R.string.set_as))
-                            }
-                        }
-                        SelectionAction.STRIP_EXIF -> if (!hasSelectedFolders) {
-                            IconButton(onClick = onStripExif) {
-                                Icon(Icons.Rounded.Security, contentDescription = stringResource(R.string.strip_exif))
-                            }
-                        }
-                        SelectionAction.CONTENT_ORDER -> if (!hasSelectedFolders) {
-                            IconButton(onClick = onContentOrder) {
-                                Icon(Icons.Rounded.FormatListNumbered, contentDescription = stringResource(R.string.content_order_action))
-                            }
-                        }
-                        SelectionAction.SET_PRIVATE -> if (hasSelectedFolders && onSetPrivate != null) {
-                            IconButton(onClick = onSetPrivate) {
-                                Icon(Icons.Rounded.Lock, contentDescription = stringResource(R.string.set_private))
-                            }
-                        }
-                    }
-                }
-
-                @Composable
-                fun ActionMenuItem(action: SelectionAction) {
-                    when (action) {
-                        SelectionAction.DELETE -> DropdownMenuItem(
-                            text = { Text(stringResource(R.string.delete)) },
-                            onClick = { menu = false; onDelete() },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
-                        )
-                        SelectionAction.SHARE -> DropdownMenuItem(
-                            text = { Text(stringResource(R.string.share)) },
-                            onClick = { menu = false; onShare() },
-                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                        )
-                        SelectionAction.INFO -> DropdownMenuItem(
-                            text = { Text(stringResource(R.string.details)) },
-                            onClick = { menu = false; onInfo() },
-                            leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                        )
-                        SelectionAction.MOVE -> DropdownMenuItem(
-                            text = { Text(stringResource(R.string.move_to)) },
-                            onClick = { menu = false; onMove() },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null) },
-                        )
-                        SelectionAction.RENAME -> DropdownMenuItem(
-                            text = { Text(stringResource(R.string.rename)) },
-                            onClick = { menu = false; onRename() },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                        )
-                        SelectionAction.EDIT -> if (onEdit != null) {
-                            val isVideo = editLabelRes == R.string.edit_video
-                            DropdownMenuItem(
-                                text = { Text(stringResource(editLabelRes ?: R.string.edit_photo)) },
-                                onClick = { menu = false; onEdit() },
-                                leadingIcon = {
-                                    Icon(
-                                        if (isVideo) Icons.Rounded.MovieFilter else Icons.Rounded.AutoFixHigh,
-                                        contentDescription = null,
-                                    )
-                                },
-                            )
-                        }
-                        SelectionAction.QUICK_EDIT -> if (onQuickEdit != null) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.quick_edit)) },
-                                onClick = { menu = false; onQuickEdit() },
-                                leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
-                            )
-                        }
-                        SelectionAction.COPY -> DropdownMenuItem(
-                            text = { Text(stringResource(R.string.copy)) },
-                            onClick = { menu = false; onCopy() },
-                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
-                        )
-                        SelectionAction.SELECT_ALL -> DropdownMenuItem(
-                            text = { Text(stringResource(R.string.select_all)) },
-                            onClick = { menu = false; onSelectAll() },
-                            leadingIcon = { Icon(Icons.Outlined.SelectAll, contentDescription = null) },
-                        )
-                        SelectionAction.HIDE -> DropdownMenuItem(
-                            text = { Text(stringResource(if (canUnhide) R.string.unhide else R.string.hide)) },
-                            onClick = { menu = false; if (canUnhide) onUnhide() else onHide() },
-                            leadingIcon = {
-                                Icon(
-                                    if (canUnhide) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                    contentDescription = null,
-                                )
-                            },
-                        )
-                        SelectionAction.FAVORITE -> DropdownMenuItem(
-                            text = { Text(stringResource(if (isAllFavorites) R.string.remove_from_favorites else R.string.add_to_favorites)) },
-                            onClick = { menu = false; onToggleFavorite() },
-                            leadingIcon = {
-                                Icon(
-                                    if (isAllFavorites) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                    tint = if (isAllFavorites) androidx.compose.ui.graphics.Color(0xFFFFD700) else androidx.compose.material3.LocalContentColor.current,
-                                    contentDescription = null,
-                                )
-                            },
-                        )
-                        SelectionAction.SET_AS -> if (count == 1 && !hasSelectedFolders) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.set_as)) },
-                                onClick = { menu = false; onSetAs() },
-                                leadingIcon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
-                            )
-                        }
-                        SelectionAction.STRIP_EXIF -> if (!hasSelectedFolders) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.strip_exif)) },
-                                onClick = { menu = false; onStripExif() },
-                                leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null) },
-                            )
-                        }
-                        SelectionAction.CONTENT_ORDER -> if (!hasSelectedFolders) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.content_order_action)) },
-                                onClick = { menu = false; onContentOrder() },
-                                leadingIcon = { Icon(Icons.Rounded.FormatListNumbered, contentDescription = null) },
-                            )
-                        }
-                        SelectionAction.SET_PRIVATE -> if (hasSelectedFolders && onSetPrivate != null) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.set_private)) },
-                                onClick = { menu = false; onSetPrivate() },
-                                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-                            )
-                        }
-                    }
-                }
-
                 barActions.forEach { action ->
-                    ActionIcon(action)
+                    SelectionBarActionIcon(
+                        action = action,
+                        count = count,
+                        hasSelectedFolders = hasSelectedFolders,
+                        canUnhide = canUnhide,
+                        isAllFavorites = isAllFavorites,
+                        editLabelRes = editLabelRes,
+                        onDelete = onDelete,
+                        onShare = onShare,
+                        onInfo = onInfo,
+                        onMove = onMove,
+                        onRename = onRename,
+                        onEdit = onEdit,
+                        onQuickEdit = onQuickEdit,
+                        onCopy = onCopy,
+                        onSelectAll = onSelectAll,
+                        onHide = onHide,
+                        onUnhide = onUnhide,
+                        onToggleFavorite = onToggleFavorite,
+                        onSetAs = onSetAs,
+                        onStripExif = onStripExif,
+                        onContentOrder = onContentOrder,
+                        onSetPrivate = onSetPrivate,
+                    )
                 }
 
                 if (needsOverflow) {
@@ -1065,7 +939,31 @@ private fun SelectionTopBar(
                             onCardChange = { menuCard = it },
                             card = { index ->
                                 cards.getOrNull(index)?.forEach { action ->
-                                    ActionMenuItem(action)
+                                    SelectionOverflowActionMenuItem(
+                                        action = action,
+                                        count = count,
+                                        hasSelectedFolders = hasSelectedFolders,
+                                        canUnhide = canUnhide,
+                                        isAllFavorites = isAllFavorites,
+                                        editLabelRes = editLabelRes,
+                                        onDismissMenu = { menu = false },
+                                        onDelete = onDelete,
+                                        onShare = onShare,
+                                        onInfo = onInfo,
+                                        onMove = onMove,
+                                        onRename = onRename,
+                                        onEdit = onEdit,
+                                        onQuickEdit = onQuickEdit,
+                                        onCopy = onCopy,
+                                        onSelectAll = onSelectAll,
+                                        onHide = onHide,
+                                        onUnhide = onUnhide,
+                                        onToggleFavorite = onToggleFavorite,
+                                        onSetAs = onSetAs,
+                                        onStripExif = onStripExif,
+                                        onContentOrder = onContentOrder,
+                                        onSetPrivate = onSetPrivate,
+                                    )
                                 }
                             },
                             footer = {
@@ -1119,10 +1017,19 @@ private fun FolderOverflow(
     onToggleAllFilesInFolder: (() -> Unit)? = null,
     numbered: Boolean = false,
     onToggleNumbering: (() -> Unit)? = null,
+    reopenFolderSettings: Boolean = false,
+    onFolderSettingsReopened: () -> Unit = {},
 ) {
     var menu by remember { mutableStateOf(false) }
     var showSortDialog by remember { mutableStateOf(false) }
     var showFolderSettings by remember { mutableStateOf(false) }
+
+    LaunchedEffect(reopenFolderSettings) {
+        if (reopenFolderSettings) {
+            showFolderSettings = true
+            onFolderSettingsReopened()
+        }
+    }
 
     if (showFolderSettings) {
         FolderSettingsDialog(
@@ -1137,7 +1044,11 @@ private fun FolderOverflow(
                 onContentOrder()
             },
             onToggleNumbering = onToggleNumbering,
-            onDismiss = { showFolderSettings = false },
+            onBack = {
+                showFolderSettings = false
+                menu = true
+            },
+            onClose = { showFolderSettings = false },
         )
     }
 
@@ -1146,9 +1057,16 @@ private fun FolderOverflow(
             sortSpec = sortSpec,
             folderSortOnly = folderSortOnly,
             hasContentOrder = hasContentOrder,
-            onApply = onApplySort,
+            onApply = { spec, only, force ->
+                showSortDialog = false
+                onApplySort(spec, only, force)
+            },
             onStripPriority = onStripPriority,
-            onDismiss = { showSortDialog = false },
+            onDismiss = {
+                showSortDialog = false
+                showFolderSettings = true
+            },
+            onActionCompleted = { showSortDialog = false },
         )
     }
 
@@ -1312,7 +1230,41 @@ private fun SwipeMenuCards(
             )
             layout(width, shown.height) { shown.place(0, 0) }
         }
+        if (cardCount > 1) MenuCardDots(count = cardCount, current = cardIndex, light = light)
         footer()
+    }
+}
+
+/** How many cards the menu has and which one is shown: a dot each, the shown one long and colored. */
+@Composable
+private fun MenuCardDots(count: Int, current: Int, light: Boolean) {
+    val position = stringResource(R.string.menu_card_position, current + 1, count)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 6.dp)
+            .semantics { contentDescription = position },
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(count) { i ->
+            val selected = i == current
+            val dotWidth by animateDpAsState(
+                targetValue = if (selected) 16.dp else 6.dp,
+                animationSpec = if (light) snap() else tween(220, easing = FastOutSlowInEasing),
+                label = "menuCardDot",
+            )
+            Box(
+                Modifier
+                    .width(dotWidth)
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                    ),
+            )
+        }
     }
 }
 
@@ -1503,62 +1455,303 @@ private fun FolderSettingsDialog(
     onSort: () -> Unit,
     onContentOrder: () -> Unit,
     onToggleNumbering: (() -> Unit)?,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
 ) {
+    val canToggle = onToggleNumbering != null && !numberingBlocked
+    var draftNumbered by remember(numbered) { mutableStateOf(numbered) }
+    val hasPendingChange = canToggle && draftNumbered != numbered
     androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onBack,
         icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
         title = { Text(stringResource(R.string.folder_settings)) },
         text = {
-            Column {
-                androidx.compose.material3.ListItem(
-                    headlineContent = { Text(stringResource(R.string.sort_action)) },
-                    leadingContent = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
-                    colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onSort),
-                )
-                androidx.compose.material3.ListItem(
-                    headlineContent = { Text(stringResource(R.string.content_order_action)) },
-                    supportingContent = if (numbered) {
-                        { Text(stringResource(R.string.folder_order_renames)) }
-                    } else null,
-                    leadingContent = { Icon(Icons.Rounded.FormatListNumbered, contentDescription = null) },
-                    colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onContentOrder),
-                )
-                val canToggle = onToggleNumbering != null && !numberingBlocked
-                androidx.compose.material3.ListItem(
-                    headlineContent = { Text(stringResource(R.string.folder_numbering)) },
-                    supportingContent = {
-                        Text(
-                            stringResource(
-                                if (numberingBlocked) R.string.content_order_anonymous_hint else R.string.folder_numbering_body,
-                            ),
-                        )
-                    },
-                    leadingContent = { Icon(Icons.Rounded.Tag, contentDescription = null) },
-                    trailingContent = {
-                        Switch(
-                            checked = numbered,
-                            onCheckedChange = { onToggleNumbering?.invoke() },
-                            enabled = canToggle,
-                        )
-                    },
-                    colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = canToggle) { onToggleNumbering?.invoke() },
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DialogCard {
+                    DialogActionRow(
+                        icon = Icons.Rounded.SwapVert,
+                        title = stringResource(R.string.sort_action),
+                        onClick = onSort,
+                    )
+                    DialogCardDivider()
+                    DialogActionRow(
+                        icon = Icons.Rounded.FormatListNumbered,
+                        title = stringResource(R.string.content_order_action),
+                        subtitle = if (numbered) stringResource(R.string.folder_order_renames) else null,
+                        onClick = onContentOrder,
+                    )
+                }
+
+                DialogToggleCard(
+                    icon = Icons.Rounded.Tag,
+                    title = stringResource(R.string.folder_numbering),
+                    description = stringResource(
+                        if (numberingBlocked) R.string.content_order_anonymous_hint else R.string.folder_numbering_body,
+                    ),
+                    checked = draftNumbered,
+                    enabled = canToggle,
+                    onCheckedChange = { draftNumbered = it },
                 )
             }
         },
+        dismissButton = if (hasPendingChange) {
+            {
+                androidx.compose.material3.TextButton(onClick = onClose) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        } else null,
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.done))
+            if (hasPendingChange) {
+                Button(
+                    onClick = {
+                        onToggleNumbering?.invoke()
+                        onClose()
+                    },
+                ) {
+                    Text(stringResource(R.string.save))
+                }
+            } else {
+                androidx.compose.material3.TextButton(onClick = onClose) {
+                    Text(stringResource(R.string.done))
+                }
             }
         },
     )
+}
+
+@Composable
+private fun SelectionBarActionIcon(
+    action: SelectionAction,
+    count: Int,
+    hasSelectedFolders: Boolean,
+    canUnhide: Boolean,
+    isAllFavorites: Boolean,
+    editLabelRes: Int?,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
+    onInfo: () -> Unit,
+    onMove: () -> Unit,
+    onRename: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onQuickEdit: (() -> Unit)?,
+    onCopy: () -> Unit,
+    onSelectAll: () -> Unit,
+    onHide: () -> Unit,
+    onUnhide: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onSetAs: () -> Unit,
+    onStripExif: () -> Unit,
+    onContentOrder: () -> Unit,
+    onSetPrivate: (() -> Unit)?,
+) {
+    when (action) {
+        SelectionAction.DELETE -> IconButton(onClick = onDelete) {
+            Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.delete))
+        }
+        SelectionAction.SHARE -> IconButton(onClick = onShare) {
+            Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.share))
+        }
+        SelectionAction.INFO -> IconButton(onClick = onInfo) {
+            Icon(Icons.Rounded.Info, contentDescription = stringResource(R.string.details))
+        }
+        SelectionAction.MOVE -> IconButton(onClick = onMove) {
+            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = stringResource(R.string.move_to))
+        }
+        SelectionAction.RENAME -> IconButton(onClick = onRename) {
+            Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.rename))
+        }
+        SelectionAction.EDIT -> if (onEdit != null) {
+            val isVideo = editLabelRes == R.string.edit_video
+            IconButton(onClick = onEdit) {
+                Icon(
+                    if (isVideo) Icons.Rounded.MovieFilter else Icons.Rounded.AutoFixHigh,
+                    contentDescription = stringResource(editLabelRes ?: R.string.edit_photo),
+                )
+            }
+        }
+        SelectionAction.QUICK_EDIT -> if (onQuickEdit != null) {
+            IconButton(onClick = onQuickEdit) {
+                Icon(Icons.Rounded.Bolt, contentDescription = stringResource(R.string.quick_edit))
+            }
+        }
+        SelectionAction.COPY -> IconButton(onClick = onCopy) {
+            Icon(Icons.Outlined.ContentCopy, contentDescription = stringResource(R.string.copy))
+        }
+        SelectionAction.SELECT_ALL -> IconButton(onClick = onSelectAll) {
+            Icon(Icons.Outlined.SelectAll, contentDescription = stringResource(R.string.select_all))
+        }
+        SelectionAction.HIDE -> IconButton(onClick = if (canUnhide) onUnhide else onHide) {
+            Icon(
+                if (canUnhide) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                contentDescription = stringResource(if (canUnhide) R.string.unhide else R.string.hide),
+            )
+        }
+        SelectionAction.FAVORITE -> IconButton(onClick = onToggleFavorite) {
+            Icon(
+                if (isAllFavorites) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                tint = if (isAllFavorites) androidx.compose.ui.graphics.Color(0xFFFFD700) else androidx.compose.material3.LocalContentColor.current,
+                contentDescription = stringResource(if (isAllFavorites) R.string.remove_from_favorites else R.string.add_to_favorites),
+            )
+        }
+        SelectionAction.SET_AS -> if (count == 1 && !hasSelectedFolders) {
+            IconButton(onClick = onSetAs) {
+                Icon(Icons.Rounded.Wallpaper, contentDescription = stringResource(R.string.set_as))
+            }
+        }
+        SelectionAction.STRIP_EXIF -> if (!hasSelectedFolders) {
+            IconButton(onClick = onStripExif) {
+                Icon(Icons.Rounded.Security, contentDescription = stringResource(R.string.strip_exif))
+            }
+        }
+        SelectionAction.CONTENT_ORDER -> if (!hasSelectedFolders) {
+            IconButton(onClick = onContentOrder) {
+                Icon(Icons.Rounded.FormatListNumbered, contentDescription = stringResource(R.string.content_order_action))
+            }
+        }
+        SelectionAction.SET_PRIVATE -> if (hasSelectedFolders && onSetPrivate != null) {
+            IconButton(onClick = onSetPrivate) {
+                Icon(Icons.Rounded.Lock, contentDescription = stringResource(R.string.set_private))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionOverflowActionMenuItem(
+    action: SelectionAction,
+    count: Int,
+    hasSelectedFolders: Boolean,
+    canUnhide: Boolean,
+    isAllFavorites: Boolean,
+    editLabelRes: Int?,
+    onDismissMenu: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
+    onInfo: () -> Unit,
+    onMove: () -> Unit,
+    onRename: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onQuickEdit: (() -> Unit)?,
+    onCopy: () -> Unit,
+    onSelectAll: () -> Unit,
+    onHide: () -> Unit,
+    onUnhide: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onSetAs: () -> Unit,
+    onStripExif: () -> Unit,
+    onContentOrder: () -> Unit,
+    onSetPrivate: (() -> Unit)?,
+) {
+    when (action) {
+        SelectionAction.DELETE -> DropdownMenuItem(
+            text = { Text(stringResource(R.string.delete)) },
+            onClick = { onDismissMenu(); onDelete() },
+            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) },
+        )
+        SelectionAction.SHARE -> DropdownMenuItem(
+            text = { Text(stringResource(R.string.share)) },
+            onClick = { onDismissMenu(); onShare() },
+            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+        )
+        SelectionAction.INFO -> DropdownMenuItem(
+            text = { Text(stringResource(R.string.details)) },
+            onClick = { onDismissMenu(); onInfo() },
+            leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+        )
+        SelectionAction.MOVE -> DropdownMenuItem(
+            text = { Text(stringResource(R.string.move_to)) },
+            onClick = { onDismissMenu(); onMove() },
+            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null) },
+        )
+        SelectionAction.RENAME -> DropdownMenuItem(
+            text = { Text(stringResource(R.string.rename)) },
+            onClick = { onDismissMenu(); onRename() },
+            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+        )
+        SelectionAction.EDIT -> if (onEdit != null) {
+            val isVideo = editLabelRes == R.string.edit_video
+            DropdownMenuItem(
+                text = { Text(stringResource(editLabelRes ?: R.string.edit_photo)) },
+                onClick = { onDismissMenu(); onEdit() },
+                leadingIcon = {
+                    Icon(
+                        if (isVideo) Icons.Rounded.MovieFilter else Icons.Rounded.AutoFixHigh,
+                        contentDescription = null,
+                    )
+                },
+            )
+        }
+        SelectionAction.QUICK_EDIT -> if (onQuickEdit != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.quick_edit)) },
+                onClick = { onDismissMenu(); onQuickEdit() },
+                leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
+            )
+        }
+        SelectionAction.COPY -> DropdownMenuItem(
+            text = { Text(stringResource(R.string.copy)) },
+            onClick = { onDismissMenu(); onCopy() },
+            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+        )
+        SelectionAction.SELECT_ALL -> DropdownMenuItem(
+            text = { Text(stringResource(R.string.select_all)) },
+            onClick = { onDismissMenu(); onSelectAll() },
+            leadingIcon = { Icon(Icons.Outlined.SelectAll, contentDescription = null) },
+        )
+        SelectionAction.HIDE -> DropdownMenuItem(
+            text = { Text(stringResource(if (canUnhide) R.string.unhide else R.string.hide)) },
+            onClick = { onDismissMenu(); if (canUnhide) onUnhide() else onHide() },
+            leadingIcon = {
+                Icon(
+                    if (canUnhide) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                    contentDescription = null,
+                )
+            },
+        )
+        SelectionAction.FAVORITE -> DropdownMenuItem(
+            text = { Text(stringResource(if (isAllFavorites) R.string.remove_from_favorites else R.string.add_to_favorites)) },
+            onClick = { onDismissMenu(); onToggleFavorite() },
+            leadingIcon = {
+                Icon(
+                    if (isAllFavorites) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                    tint = if (isAllFavorites) androidx.compose.ui.graphics.Color(0xFFFFD700) else androidx.compose.material3.LocalContentColor.current,
+                    contentDescription = null,
+                )
+            },
+        )
+        SelectionAction.SET_AS -> if (count == 1 && !hasSelectedFolders) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.set_as)) },
+                onClick = { onDismissMenu(); onSetAs() },
+                leadingIcon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
+            )
+        }
+        SelectionAction.STRIP_EXIF -> if (!hasSelectedFolders) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.strip_exif)) },
+                onClick = { onDismissMenu(); onStripExif() },
+                leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null) },
+            )
+        }
+        SelectionAction.CONTENT_ORDER -> if (!hasSelectedFolders) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.content_order_action)) },
+                onClick = { onDismissMenu(); onContentOrder() },
+                leadingIcon = { Icon(Icons.Rounded.FormatListNumbered, contentDescription = null) },
+            )
+        }
+        SelectionAction.SET_PRIVATE -> if (hasSelectedFolders && onSetPrivate != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.set_private)) },
+                onClick = { onDismissMenu(); onSetPrivate() },
+                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+            )
+        }
+    }
 }

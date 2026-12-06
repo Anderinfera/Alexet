@@ -24,7 +24,7 @@ class TransferNotifier(context: Context) {
     private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         dev.ander.alexet.data.AppLog.e("TransferNotifier", "Uncaught coroutine exception", throwable)
     }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + coroutineExceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + coroutineExceptionHandler)
     private var dismissJob: Job? = null
     /** After [close] (the screen's ViewModel is gone) a copy still finishing posts nothing. */
     @Volatile private var closed = false
@@ -83,7 +83,7 @@ class TransferNotifier(context: Context) {
         val text = "$current / $total ($percent%)"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_alexet)
             .setContentTitle(title)
             .setContentText(text)
             .setProgress(total, current, false)
@@ -110,7 +110,7 @@ class TransferNotifier(context: Context) {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_alexet)
             .setContentTitle(title)
             .setContentText(text)
             .setProgress(0, 0, false)
@@ -136,7 +136,7 @@ class TransferNotifier(context: Context) {
             if (isMove) R.string.move_failed else R.string.copy_failed,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_alexet)
             .setContentTitle(title)
             .setProgress(0, 0, false)
             .setOngoing(false)
@@ -165,6 +165,7 @@ class TransferNotifier(context: Context) {
     fun close() {
         closed = true
         cancel()
+        scope.coroutineContext[Job]?.cancel()
     }
 
     @android.annotation.SuppressLint("MissingPermission")

@@ -116,7 +116,7 @@ object ExifUtils {
         val dir = file.absoluteFile.parentFile ?: return false
         val temp = File(dir, ".${file.nameWithoutExtension}.alexet-exif.${file.extension}")
         return try {
-            file.copyTo(temp, overwrite = true)
+            file.copyTo(temp, overwrite = true, bufferSize = 128 * 1024)
             RenameJournal.addDiscard(temp)
             val exif = ExifInterface(temp.absolutePath)
             val dateTaken = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)

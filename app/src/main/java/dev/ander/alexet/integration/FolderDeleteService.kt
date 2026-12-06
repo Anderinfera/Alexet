@@ -83,7 +83,7 @@ class FolderDeleteService : Service() {
                         jobs.values.map { it.name to it.running }
                     if (shown == lastShown) return@collect
                     lastShown = shown
-                    val notification = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val notification = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         FolderDeleteNotifications.progress(this@FolderDeleteService, jobs)
                     }
                     FolderDeleteNotifications.notify(this@FolderDeleteService, FolderDeleteNotifications.PROGRESS_ID, notification)

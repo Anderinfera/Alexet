@@ -76,7 +76,7 @@ class EncryptedMediaFetcher(
                 }
                 return ImageFetchResult(
                     image = bmp.asImage(),
-                    isSampled = true,
+                    isSampled = false,
                     dataSource = DataSource.DISK,
                 )
             }
@@ -97,7 +97,7 @@ class EncryptedMediaFetcher(
                 }
                 return ImageFetchResult(
                     image = bmp.asImage(),
-                    isSampled = true,
+                    isSampled = false,
                     dataSource = DataSource.DISK,
                 )
             }
@@ -124,7 +124,7 @@ class EncryptedMediaFetcher(
 
             ImageFetchResult(
                 image = bitmap.asImage(),
-                isSampled = sample > 1,
+                isSampled = false,
                 dataSource = DataSource.DISK,
             )
         } finally {

@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
@@ -293,7 +294,9 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     )
     private var downloaderJob: Job? = null
     private val downloaderObserved = HashSet<android.net.Uri>()
-    private val downloaderObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+    private val observerThread = android.os.HandlerThread("alexet-observers").apply { start() }
+    private val observerHandler = Handler(observerThread.looper)
+    private val downloaderObserver = object : ContentObserver(observerHandler) {
         override fun onChange(selfChange: Boolean) {
             downloaderSignals.tryEmit(Unit)
         }
@@ -435,11 +438,17 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         scheduleOtherFilesRefresh()
     }
 
+    private var stopWatchGraceJob: kotlinx.coroutines.Job? = null
+
     fun startForegroundWatch() {
         val needsCoalescedRefresh: Boolean
+        val hadWarmObservers: Boolean
         synchronized(watchLock) {
+            stopWatchGraceJob?.cancel()
+            stopWatchGraceJob = null
             if (watching) return
             watching = true
+            hadWarmObservers = dirObservers.isNotEmpty()
             needsCoalescedRefresh = mediaDirtyWhileBackgrounded
             mediaDirtyWhileBackgrounded = false
         }
@@ -449,10 +458,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             // of files and blocked the return transition from other apps (NextPlayer) for seconds.
             watchSetupJob?.cancel()
             watchSetupJob = ioScope.launch(choresDispatcher) {
-                startDirObservers()
+                if (!hadWarmObservers) {
+                    startDirObservers()
+                }
                 applyNewpipeFolder(settings.settings.value.newpipeFolderRelativePath)
-                watchDownloader()
-                pollDownloader()
+                if (newpipeWatchPath != null) {
+                    watchDownloader()
+                    pollDownloader()
+                }
             }
             if (downloaderJob?.isActive != true) {
                 downloaderJob = ioScope.launch {
@@ -490,10 +503,19 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             downloaderJob = null
             watchPendingPaths.clear()
             watchHadDelete = false
+            // Keep inotify FileObservers alive for a 10 s grace window so quick Alt-Tabs don't
+            // tear down and recreate up to 32 observers (64 inotify syscalls) every time.
+            stopWatchGraceJob?.cancel()
+            stopWatchGraceJob = ioScope.launch(choresDispatcher) {
+                delay(10_000L)
+                val stillStopped = synchronized(watchLock) { !watching }
+                if (stillStopped) {
+                    stopDirObservers()
+                    unwatchDownloader()
+                }
+            }
         }
-        stopDirObservers()
         unregisterWatchReceiver()
-        unwatchDownloader()
     }
 
     /**
@@ -531,10 +553,10 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
 
     /** Only downloads into the NewPipe folder are followed. Runs off the main thread: see [DownloaderProgressClient.read]. */
     private fun pollDownloader() {
+        val folder = newpipeWatchPath ?: return
         val rows = dev.ander.alexet.integration.DownloaderProgressClient.read(appContext).orEmpty()
         @Suppress("DEPRECATION")
         val root = Environment.getExternalStorageDirectory()?.absolutePath ?: return
-        val folder = newpipeWatchPath
         downloadTracker.onDownloaderMissions(
             rows.mapNotNull { row ->
                 downloaderMissionPath(root, folder, row.relativePath)?.let { path ->
@@ -628,7 +650,12 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             }
         }
         evicted.forEach { existing -> runCatching { existing.stopWatching() } }
-        created?.let { observer -> runCatching { observer.startWatching() } }
+        created?.let { observer ->
+            runCatching { observer.startWatching() }
+            // Stop immediately if stopForegroundWatch() or eviction raced while starting.
+            val orphaned = synchronized(watchLock) { !watching || dirObservers[key] !== observer }
+            if (orphaned) runCatching { observer.stopWatching() }
+        }
     }
 
     /**
@@ -840,9 +867,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         }
     }
 
+    /** Per-path last stat time for FileObserver.MODIFY so 4 KB write bursts don't cause 250k FUSE stats/GB. */
+    private val modifyStatTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     private fun handleFsEvent(dir: File, event: Int, path: String?) {
         if (!watching) return
-        if (otherFileDirs.isNotEmpty()) scheduleOtherFilesRefresh()
+        if (otherFileDirs.isNotEmpty() && otherFileDirs.values.any { it.dir.path == dir.path }) {
+            scheduleOtherFilesRefresh()
+        }
         val ev = event and FileObserver.ALL_EVENTS
         val target = if (path.isNullOrEmpty()) dir else File(dir, path)
         when (ev) {
@@ -863,9 +895,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 }
             }
             FileObserver.MODIFY -> {
-                // Comes for every write: the name checks first, then one stat for type and size.
+                // Comes for every write chunk: check name and 1 s per-path throttle before touching FUSE stat().
                 val p = target.absolutePath
                 if (DownloadMediaFilter.isMediaDownload(p) && !isOwnWrite(p)) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val last = modifyStatTimes[p]
+                    if (last != null && now - last < DownloadTracker.MODIFY_THROTTLE_MS) return
+                    if (modifyStatTimes.size > 512) modifyStatTimes.clear()
+                    modifyStatTimes[p] = now
                     val attrs = DirSnapshotCache.attributesOf(target)
                     if (attrs == null || !attrs.isDirectory) {
                         downloadTracker.onModified(p, attrs?.takeIf { it.isRegularFile }?.size())
@@ -873,12 +910,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 }
             }
             FileObserver.CLOSE_WRITE -> {
+                modifyStatTimes.remove(target.absolutePath)
                 if (!target.isDirectory) {
                     if (!isOwnWrite(target.absolutePath)) downloadTracker.onCloseOrMovedTo(target.absolutePath)
                     enqueueWatchPath(target.absolutePath, isDelete = false)
                 }
             }
             FileObserver.MOVED_FROM, FileObserver.DELETE -> {
+                modifyStatTimes.remove(target.absolutePath)
                 dropWatchingDir(target.absolutePath)
                 downloadTracker.onDeleted(target.absolutePath)
                 enqueueWatchPath(target.absolutePath, isDelete = true)
@@ -977,7 +1016,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
 
     private suspend fun runDownloadTrackerLoop() {
         seedRecentInProgressWrites()
-        pollDownloadManager()
         syncPendingDownloads()
         pollGrowingFiles()
         var idleSeconds = 0
@@ -985,7 +1023,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         while (watching) {
             if (downloadTracker.active.value.isNotEmpty()) {
                 // Something downloads: its files are looked at every quarter second (a finished
-                // one is ready that much sooner); folders and the manager still once a second.
+                // one is ready that much sooner); folders still once a second.
                 delay(DownloadTracker.ACTIVE_TICK_MS)
                 if (!watching) return
                 idleSeconds = 0
@@ -993,7 +1031,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 if (++busyTicks < BUSY_TICKS_PER_POLL) continue
                 busyTicks = 0
                 pollGrowingFiles()
-                pollDownloadManager()
                 // Its process may die without a word: a download followed is asked about anyway.
                 if (downloadTracker.followsDownloader) pollDownloader()
                 continue
@@ -1007,7 +1044,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             busyTicks = 0
             downloadTracker.tick()
             pollGrowingFiles()
-            pollDownloadManager()
         }
     }
 
@@ -1027,16 +1063,26 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     }
 
     private fun seedRecentInDir(dir: File, nowWall: Long, depth: Int, maxDepth: Int) {
-        if (!dir.isDirectory) return
-        val children = dir.listFiles() ?: return
-        for (child in children) {
-            if (child.isDirectory) {
-                if (depth < maxDepth && !child.name.startsWith(".")) {
-                    seedRecentInDir(child, nowWall, depth + 1, maxDepth)
+        val dirDateNs = DirSnapshotCache.folderDate(dir) ?: return
+        // Skip unchanged subdirectories older than the seed window: avoids stat-ing thousands of old files on resume.
+        if (depth > 0 && nowWall - dirDateNs / 1_000_000L > DownloadTracker.RECENT_WRITE_SEED_MS) return
+        val names = dir.list() ?: return
+        for (name in names) {
+            if (name.startsWith(".")) continue
+            val isMediaName = DownloadMediaFilter.isMediaDownload(name)
+            // Only stat entries that could either be a media download or a subdirectory (no file extension).
+            if (!isMediaName && (depth >= maxDepth || name.indexOf('.') >= 0)) continue
+            val entry = DirSnapshotCache.entryOf(dir, name) ?: continue
+            if (entry.isDirectory) {
+                if (depth < maxDepth) {
+                    seedRecentInDir(File(dir, name), nowWall, depth + 1, maxDepth)
                 }
-            } else if (nowWall - child.lastModified() in 0..DownloadTracker.RECENT_WRITE_SEED_MS && !isOwnWrite(child.absolutePath)) {
-                // Settle quickly instead of the 30 s idle wait: a finished file opens right away.
-                downloadTracker.onSeeded(child.absolutePath)
+            } else if (isMediaName && nowWall - entry.modifiedMs in 0..DownloadTracker.RECENT_WRITE_SEED_MS) {
+                val absPath = File(dir, name).absolutePath
+                if (!isOwnWrite(absPath)) {
+                    // Settle quickly instead of the 30 s idle wait: a finished file opens right away.
+                    downloadTracker.onSeeded(absPath)
+                }
             }
         }
     }
@@ -1199,7 +1245,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 appContext.registerReceiver(receiver, filter)
             }
         }
-        runCatching { register(IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)) }
         runCatching {
             register(
                 IntentFilter(Intent.ACTION_MEDIA_SCANNER_FINISHED).apply {
@@ -1300,7 +1345,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         val epoch = mutationEpoch.get()
         val published = runCatching {
             syncFromMediaStore(full = false, publish = { epoch == mutationEpoch.get() })
-        }.getOrDefault(false)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
         if (!published) requestRefresh()
         _currentMedia.value
     }
@@ -1325,37 +1370,67 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     }
 
     private fun computeAlbums(media: List<GalleryMedia>): List<Album> {
-        return media
-            .filterNot {
-                it.bucketId == AlbumIds.TRASH ||
-                hasTrashMarker(it.relativePath) ||
-                it.absolutePath?.let(::hasTrashMarker) == true ||
-                it.bucketName.equals(".alexet_trash", ignoreCase = true)
+        class AlbumAcc(val id: Long) {
+            var count = 0
+            var newest: GalleryMedia? = null
+            var newestPhoto: GalleryMedia? = null
+            var relPath: String = ""
+            var isHidden = false
+            var latestAddedMs = Long.MIN_VALUE
+            var legacyIds: HashSet<Long>? = null
+        }
+        val byBucket = HashMap<Long, AlbumAcc>(64)
+        for (item in media) {
+            if (item.bucketId == AlbumIds.TRASH ||
+                hasTrashMarker(item.relativePath) ||
+                item.absolutePath?.let(::hasTrashMarker) == true ||
+                item.bucketName.equals(".alexet_trash", ignoreCase = true)
+            ) continue
+            val acc = byBucket.getOrPut(item.bucketId) { AlbumAcc(item.bucketId) }
+            acc.count++
+            val prevNewest = acc.newest
+            if (prevNewest == null || item.capturedAtMs > prevNewest.capturedAtMs) {
+                acc.newest = item
             }
-            .groupBy { it.bucketId }
-            .map { (id, items) ->
-                val newest = items.maxByOrNull { it.capturedAtMs }
-                val cover = items.filter { !it.isVideo }.maxByOrNull { it.capturedAtMs }
-                    ?: newest
-                val relPath = items.firstNotNullOfOrNull { item -> item.relativePath.trim().trim('/').takeIf { it.isNotEmpty() } }
-                    ?: newest?.relativePath.orEmpty().trim().trim('/')
-                val albumName = newest?.bucketName?.ifBlank {
-                    relPath.substringAfterLast('/').ifBlank { "Album" }
-                } ?: "Album"
-                val legacyIds = items.mapNotNull { it.rawBucketId.takeIf { raw -> raw != 0L } }.toSet()
+            if (!item.isVideo) {
+                val prevPhoto = acc.newestPhoto
+                if (prevPhoto == null || item.capturedAtMs > prevPhoto.capturedAtMs) {
+                    acc.newestPhoto = item
+                }
+            }
+            if (acc.relPath.isEmpty() && item.relativePath.isNotEmpty()) {
+                val trimmed = item.relativePath.trim().trim('/')
+                if (trimmed.isNotEmpty()) acc.relPath = trimmed
+            }
+            if (item.isHidden) acc.isHidden = true
+            if (item.dateAddedMs > acc.latestAddedMs) acc.latestAddedMs = item.dateAddedMs
+            if (item.rawBucketId != 0L) {
+                (acc.legacyIds ?: HashSet<Long>(4).also { acc.legacyIds = it }).add(item.rawBucketId)
+            }
+        }
+        val out = ArrayList<Album>(byBucket.size)
+        for (acc in byBucket.values) {
+            val newest = acc.newest
+            val cover = acc.newestPhoto ?: newest
+            val relPath = acc.relPath.ifEmpty { newest?.relativePath.orEmpty().trim().trim('/') }
+            val albumName = newest?.bucketName?.ifBlank {
+                relPath.substringAfterLast('/').ifBlank { "Album" }
+            } ?: "Album"
+            out.add(
                 Album(
-                    id = id,
+                    id = acc.id,
                     name = albumName,
                     cover = cover,
-                    itemCount = items.size,
+                    itemCount = acc.count,
                     relativePath = if (relPath.isNotEmpty()) "$relPath/" else "",
-                    isHidden = items.any { it.isHidden },
-                    latestAddedMs = items.maxOf { it.dateAddedMs },
-                    legacyBucketIds = legacyIds,
-                )
-            }
-            .distinctBy { it.id }
-            .sortedByDescending { it.cover?.capturedAtMs ?: 0L }
+                    isHidden = acc.isHidden,
+                    latestAddedMs = if (acc.latestAddedMs == Long.MIN_VALUE) 0L else acc.latestAddedMs,
+                    legacyBucketIds = acc.legacyIds ?: emptySet(),
+                ),
+            )
+        }
+        out.sortByDescending { it.cover?.capturedAtMs ?: 0L }
+        return out
     }
 
     fun itemsIn(albumId: Long, media: List<GalleryMedia>): List<GalleryMedia> {
@@ -1452,12 +1527,20 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         }
         ioScope.launch {
             if (scanPaths.isNotEmpty()) {
-                MediaScannerConnection.scanFile(
-                    appContext,
-                    scanPaths.distinct().toTypedArray(),
-                    null,
-                    null,
-                )
+                val distinct = scanPaths.distinct()
+                val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    scansStillNeeded(distinct.map { it to null })
+                } else {
+                    distinct
+                }
+                if (needed.isNotEmpty()) {
+                    MediaScannerConnection.scanFile(
+                        appContext,
+                        needed.toTypedArray(),
+                        null,
+                        null,
+                    )
+                }
             }
             syncAfterOperation()
         }
@@ -1474,6 +1557,20 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     /** Scans [paths] and asks for one refresh when the last of them is scanned (not one per file). */
     private fun scanThenRefresh(paths: Array<String>) {
         if (paths.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            ioScope.launch {
+                val needed = scansStillNeeded(paths.map { it to null })
+                if (needed.isEmpty()) {
+                    requestRefresh()
+                    return@launch
+                }
+                val remaining = java.util.concurrent.atomic.AtomicInteger(needed.size)
+                MediaScannerConnection.scanFile(appContext, needed.toTypedArray(), null) { _, _ ->
+                    if (remaining.decrementAndGet() == 0) requestRefresh()
+                }
+            }
+            return
+        }
         val remaining = java.util.concurrent.atomic.AtomicInteger(paths.size)
         MediaScannerConnection.scanFile(appContext, paths, null) { _, _ ->
             if (remaining.decrementAndGet() == 0) requestRefresh()
@@ -1689,14 +1786,29 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
      */
     suspend fun applySelectionOrderModifiedDates(targetsInOrder: List<File>): List<GalleryMedia> = withContext(Dispatchers.IO) {
         if (targetsInOrder.isEmpty()) return@withContext emptyList()
-        val nowMs = System.currentTimeMillis()
+        // Whole seconds, as MediaStore keeps the date: the date shown now is the one the next sync
+        // reads (a thumbnail's key holds it, and each change of it made the thumbnail again).
+        val nowMs = System.currentTimeMillis() / 1_000L * 1_000L
         val needWrite = ArrayList<GalleryMedia>()
         val stampedByPath = HashMap<String, Long>(targetsInOrder.size)
         val stamps = ArrayList<Pair<File, Long>>(targetsInOrder.size)
         targetsInOrder.forEachIndexed { index, file ->
+            stampedByPath[file.absolutePath.lowercase()] = nowMs - index * 1_000L
+        }
+        // The ready thumbnails go to the new dates first: the picture is the same.
+        val carried = HashMap<Long, dev.ander.alexet.ui.components.ThumbnailCache.Move>()
+        fun noteCarry(item: GalleryMedia) {
+            val stamp = stampedByPath[item.absolutePath?.lowercase() ?: return] ?: return
+            if (item.id !in carried) {
+                carried[item.id] = dev.ander.alexet.ui.components.ThumbnailCache.Move(item.id, item.dateModifiedMs, item.id, stamp)
+            }
+        }
+        _currentMedia.value.forEach(::noteCarry)
+        _folderMedia.value.values.forEach { list -> list.forEach(::noteCarry) }
+        dev.ander.alexet.ui.components.ThumbnailCache.carry(appContext, carried.values)
+        targetsInOrder.forEachIndexed { index, file ->
             val stampMs = nowMs - index * 1_000L
             runCatching { file.setLastModified(stampMs) }
-            stampedByPath[file.absolutePath.lowercase()] = stampMs
             stamps += file to stampMs
         }
         // The rows of all files found with a few queries, and their dates written in batches: one
@@ -1930,14 +2042,15 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         // delete (one call per file, deleting nothing) and the scan of the gone path were wasted.
         // Rows left anyway go in one call per volume at the end.
         val byPath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-        val leftRows = HashMap<String, MutableList<Pair<Long, String>>>()
+        val leftRows = HashMap<Uri, MutableList<Pair<Long, String>>>()
         items.forEach { item ->
             if (downloadTracker.isActive(item.absolutePath)) return@forEach
             val path = item.absolutePath ?: fileForMedia(item)?.absolutePath
             val ok = if (path != null) {
                 val file = File(path)
-                val existed = file.exists()
-                val isFileDeleted = !existed || runCatching { file.delete() }.getOrDefault(false)
+                val deletedFile = runCatching { file.delete() }.getOrDefault(false)
+                val existed = deletedFile || file.exists()
+                val isFileDeleted = deletedFile || !existed
                 // Only a hidden-folder file changes the hidden-folder scan.
                 if (isFileDeleted && (item.isHidden || item.uri.scheme == "file")) {
                     deletedNomedia = true
@@ -1945,7 +2058,12 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 val volume = item.uri.takeIf { it.authority == MediaStore.AUTHORITY }?.pathSegments?.firstOrNull()
                 val rowId = runCatching { android.content.ContentUris.parseId(item.uri) }.getOrDefault(-1L)
                 if (byPath && existed && isFileDeleted && volume != null && rowId > 0L) {
-                    leftRows.getOrPut(volume) { ArrayList() } += rowId to path
+                    val collection = if (item.isVideo) {
+                        MediaStore.Video.Media.getContentUri(volume)
+                    } else {
+                        MediaStore.Images.Media.getContentUri(volume)
+                    }
+                    leftRows.getOrPut(collection) { ArrayList() } += rowId to path
                     true
                 } else {
                 var isProviderDeleted = false
@@ -1993,11 +2111,11 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 pendingDeletesVersion.incrementAndGet()
             }
         }
-        for ((volume, rows) in leftRows) {
+        for ((collection, rows) in leftRows) {
             for (chunk in rows.chunked(DELETE_ROWS_CHUNK)) {
                 val removed = runCatching {
                     resolver.delete(
-                        MediaStore.Files.getContentUri(volume),
+                        collection,
                         "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { it.first.toString() }})",
                         null,
                     )
@@ -2044,6 +2162,21 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             markOwnWrite(target)
             if (source.renameTo(target)) {
                 finishOwnWrite(target)
+                // A hidden folder's file takes its id from its path: its thumbnails go with it
+                // (from where the file was, a temporary name included, to where it is now).
+                if (item.isHidden && item.uri.scheme == "file" && !item.isEncrypted) {
+                    dev.ander.alexet.ui.components.ThumbnailCache.carry(
+                        appContext,
+                        listOf(
+                            dev.ander.alexet.ui.components.ThumbnailCache.Move(
+                                fromId = NomediaScanner.syntheticId(source.absolutePath),
+                                fromModifiedMs = item.dateModifiedMs,
+                                toId = NomediaScanner.syntheticId(target.absolutePath),
+                                toModifiedMs = item.dateModifiedMs,
+                            ),
+                        ),
+                    )
+                }
                 patchRenamed(item.id, safeName, target.absolutePath)
                 if (notifyScan) {
                     scanThenRefresh(arrayOf(source.absolutePath, target.absolutePath))
@@ -2413,9 +2546,17 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
     ): Pair<Int, List<GalleryMedia>> = renameBatch(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
         if (itemsInOrder.isEmpty()) return@renameBatch 0 to emptyList()
+        val parentCanonicalCache = HashMap<String, String>()
+        fun canonicalOf(file: File): String? {
+            val parent = file.parentFile ?: return runCatching { file.canonicalPath }.getOrNull()
+            val dirCanon = parentCanonicalCache.getOrPut(parent.path) {
+                runCatching { parent.canonicalPath }.getOrDefault(parent.absolutePath)
+            }
+            return "$dirCanon/${file.name}"
+        }
         val currentCanonicalPaths = itemsInOrder.mapNotNull {
             val p = it.absolutePath ?: fileForMedia(it)?.absolutePath
-            p?.let { path -> runCatching { File(path).canonicalPath }.getOrNull() }
+            p?.let { path -> canonicalOf(File(path)) }
         }.toSet()
         val hasCollision = itemsInOrder.indices.any { index ->
             val item = itemsInOrder[index]
@@ -2425,7 +2566,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             val n = index + startAt
             val finalName = if (ext.isNotEmpty()) "$n.$ext" else "$n"
             val target = File(parent, finalName)
-            target.exists() && runCatching { target.canonicalPath }.getOrNull() !in currentCanonicalPaths
+            target.exists() && canonicalOf(target) !in currentCanonicalPaths
         }
         if (hasCollision) {
             return@renameBatch 0 to itemsInOrder
@@ -2519,10 +2660,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         if (itemsInOrder.isEmpty()) return@renameBatch 0 to emptyList()
 
         val padDigits = maxOf(3, itemsInOrder.size.toString().length)
-        val currentCanonicalPaths = itemsInOrder.mapNotNull {
-            val p = it.absolutePath ?: fileForMedia(it)?.absolutePath
-            p?.let { path -> runCatching { File(path).canonicalPath }.getOrNull() }
-        }.toSet()
 
         data class ItemTarget(
             val item: GalleryMedia,
@@ -2589,9 +2726,17 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         // Between Phase 1 and 2: resolve collisions per file independently
         // Files in batch are currently under tempName, so original paths are free unless occupied by external files.
         val finalNames = ArrayList<String>(itemTargets.size)
-        val claimedCanonicalPaths = mutableSetOf<String>()
+        val claimedCanonicalPaths = HashSet<String>(itemTargets.size * 2)
+        val dirCanonicalCache = HashMap<String, String>()
+        val existingByDir = HashMap<String, Set<String>>()
 
         for (target in itemTargets) {
+            val dirCanon = dirCanonicalCache.getOrPut(target.dir.path) {
+                runCatching { target.dir.canonicalPath }.getOrDefault(target.dir.absolutePath)
+            }
+            val existingNames = existingByDir.getOrPut(target.dir.path) {
+                target.dir.list()?.mapTo(HashSet()) { it.lowercase() } ?: emptySet()
+            }
             var k = 0
             var candidateName: String
             while (true) {
@@ -2601,11 +2746,8 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 } else {
                     "${target.baseName}$suffix"
                 }
-                val candidateFile = File(target.dir, candidateName)
-                val canonical = runCatching { candidateFile.canonicalPath }.getOrNull()
-                    ?: candidateFile.absolutePath
-
-                val existsOnDisk = candidateFile.exists()
+                val canonical = "$dirCanon/${candidateName.lowercase()}"
+                val existsOnDisk = candidateName.lowercase() in existingNames
                 val claimedByBatch = canonical in claimedCanonicalPaths
 
                 if (!existsOnDisk && !claimedByBatch) {
@@ -2781,7 +2923,11 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         StartupRecovery.notePartial(appContext, temp)
         try {
             srcFile.inputStream().use { inp ->
-                temp.outputStream().use { out -> inp.copyTo(out, COPY_BUFFER_BYTES) }
+                temp.outputStream().use { out ->
+                    inp.copyTo(out, COPY_BUFFER_BYTES)
+                    out.flush()
+                    runCatching { out.fd.sync() }
+                }
             }
             if (temp.length() != srcFile.length() || !temp.renameTo(target)) {
                 temp.delete()
@@ -2819,6 +2965,10 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     }
                     // A plain file (listed from disk) has no MediaStore row of its own here.
                     if (item.uri.scheme == "file") return target to srcFile
+                    // On Android 11+ FUSE moves the MediaStore row in-place on renameTo. Calling
+                    // resolver.update/delete afterward is redundant and risks deleting the moved
+                    // file if update fails; scansStillNeeded() verifies all moved targets at the end.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return target to srcFile
                     // Keep MediaStore in sync so F1 does not resurrect a stale row.
                     val values = ContentValues().apply {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -3153,7 +3303,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     saved.filterKeys { it !in current && (eligible == null || eligible(it)) } + current
                 }
             }
-            _otherFiles.debounce(OTHER_FILES_SAVE_MS).collect { OtherFilesCache.save(appContext, it) }
+            _otherFiles.drop(1).debounce(OTHER_FILES_SAVE_MS).collect { OtherFilesCache.save(appContext, it) }
         }
     }
 
@@ -3285,7 +3435,9 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             )
             val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} != ${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE} AND " +
                 "${MediaStore.Files.FileColumns.MEDIA_TYPE} != ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO} AND " +
-                "${MediaStore.Files.FileColumns.MIME_TYPE} IS NOT NULL"
+                "${MediaStore.Files.FileColumns.MIME_TYPE} IS NOT NULL AND " +
+                "${MediaStore.Files.FileColumns.DATA} NOT LIKE '%/Android/%' AND " +
+                "${MediaStore.MediaColumns.DISPLAY_NAME} NOT LIKE '.%'"
             resolver.query(MediaStore.Files.getContentUri("external"), projection, selection, null, null)?.use { rows ->
                 while (rows.moveToNext()) {
                     @Suppress("DEPRECATION")
@@ -3424,18 +3576,11 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             return currentItems.filter { !matchesPendingDelete(it) }
         }
         val fromFresh = if (album != null) {
-            val positions = java.util.TreeSet<Int>()
-            index.byBucket[albumId]?.let(positions::addAll)
-            album.legacyBucketIds.forEach { legacy -> index.byRawBucket[legacy]?.let(positions::addAll) }
-            val rel = FolderRowIndex.normalizeRel(album.relativePath)
-            if (rel.isNotEmpty()) index.byRelPath[rel]?.let(positions::addAll)
-            // TreeSet keeps the library order, as the old filter did.
-            positions.map { i ->
-                val item = index.rows[i]
+            index.rowsOf(albumId, album).map { item ->
                 if (item.bucketId != albumId) item.copy(bucketId = albumId) else item
-            }.distinctBy { it.id }
+            }
         } else {
-            index.byBucket[albumId]?.map { index.rows[it] }?.distinctBy { it.id }.orEmpty()
+            index.rowsOf(albumId, null)
         }
         val preferred = preferStableFolderRows(currentItems, fromFresh)
         val pendingTargetingThis = if (pendingMoves.isEmpty()) {
@@ -3495,12 +3640,16 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         }
         val reconciled = reconcileStore(merged, allowMaskExpiry = false)
         val startedAt = android.os.SystemClock.elapsedRealtime()
-        val unchanged = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<GalleryMedia, Boolean>(base.size * 2))
-        unchanged.addAll(base)
+        if (upserts.isEmpty()) {
+            return Marked(reconciled, cached)
+        }
+        val upsertIds = HashSet<Long>(upserts.size * 2).also { set ->
+            for (u in upserts) set.add(u.id)
+        }
         val index = HiddenFolderMarker.Index(cached.hiddenRelativePaths)
         var marked = 0
         val rows = reconciled.map { item ->
-            if (item in unchanged) item else HiddenFolderMarker.markRow(item, index).also { marked++ }
+            if (item.id !in upsertIds) item else HiddenFolderMarker.markRow(item, index).also { marked++ }
         }
         AppLog.event("Sync") {
             "hidden-folder marks: $marked new row(s) of ${rows.size} in ${android.os.SystemClock.elapsedRealtime() - startedAt} ms"
@@ -4828,13 +4977,15 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     }
                     val path = child.absolutePath
                     val existing = known.remove(path.lowercase())
-                    val length = child.length()
+                    val attrs = DirSnapshotCache.attributesOf(child)
+                    val length = attrs?.size() ?: child.length()
+                    val modifiedMs = attrs?.lastModifiedTime()?.toMillis() ?: child.lastModified()
                     val changed = existing == null || length != existing.sizeBytes ||
-                        kotlin.math.abs(child.lastModified() - existing.dateModifiedMs) > 2_000L
+                        kotlin.math.abs(modifiedMs - existing.dateModifiedMs) > 2_000L
                     if (!changed || recentlyPublishedWaiting(path)) continue
                     val decision = WaitingFileRule.decide(
                         length = length,
-                        ageMs = nowWall - child.lastModified(),
+                        ageMs = nowWall - modifiedMs,
                         complete = if (existing == null) FileCompleteness.check(path) else null,
                         liveDownload = downloadTracker.isActive(path) || isOwnWrite(path),
                     )
@@ -5413,7 +5564,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
 
             merge(
                 callbackFlow {
-                    val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                    val observer = object : ContentObserver(observerHandler) {
                         override fun onChange(selfChange: Boolean) {
                             onChange(selfChange, null as Uri?)
                         }
@@ -5865,9 +6016,15 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         nomediaCache = null
         // Every file of the new tree is scanned below (a tree rescan here sent them all twice).
 
-        val newFiles = target.walkTopDown().filter { it.isFile }.map { it.absolutePath }.toList()
-        val oldFiles = dir.walkTopDown().filter { it.isFile }.map { it.absolutePath }.toList()
-        val allScan = (newFiles + oldFiles + listOf(newPath, oldPath)).distinct().toTypedArray()
+        val allScan = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Android 11+ FUSE updates child paths automatically on directory rename; scanning
+            // the two directory paths avoids flooding MediaProvider with thousands of child scans.
+            arrayOf(newPath, oldPath)
+        } else {
+            val newFiles = target.walkTopDown().filter { it.isFile }.map { it.absolutePath }.toList()
+            val oldFiles = dir.walkTopDown().filter { it.isFile }.map { it.absolutePath }.toList()
+            (newFiles + oldFiles + listOf(newPath, oldPath)).distinct().toTypedArray()
+        }
         if (allScan.isNotEmpty()) {
             val remaining = java.util.concurrent.atomic.AtomicInteger(allScan.size)
             MediaScannerConnection.scanFile(appContext, allScan, null) { _, _ ->

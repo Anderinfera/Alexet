@@ -133,13 +133,19 @@ object Mp4MetaRepair {
      */
     fun setDataSource(retriever: MediaMetadataRetriever, context: Context, path: String?, uri: Uri?) {
         val file = path?.let(::File)?.takeIf { it.exists() }
+        // Fast path: check cache before opening a file descriptor when we have a regular file.
+        val fileKey = file?.let { "${it.absolutePath}|${it.length()}|${it.lastModified()}" }
+        val cachedPatches = fileKey?.let { cache.get(it) }
+        if (cachedPatches != null && cachedPatches.isEmpty()) {
+            retriever.setDataSource(file.absolutePath)
+            return
+        }
         val source = runCatching { open(context, file, uri) }.getOrNull()
         if (source != null) {
             // The time of the last change is in the key too: a file overwritten in place with the
             // same size must not get the patches found for its old content.
-            val key = file?.let { "${it.absolutePath}|${it.length()}|${it.lastModified()}" }
-                ?: "$uri|${source.size}|${source.modified}"
-            val patches = cache.get(key) ?: runCatching { findBrokenMeta(source.size, source) }
+            val key = fileKey ?: "$uri|${source.size}|${source.modified}"
+            val patches = cachedPatches ?: cache.get(key) ?: runCatching { findBrokenMeta(source.size, source) }
                 .getOrDefault(NO_PATCHES)
                 .also { cache.put(key, it) }
             if (patches.isNotEmpty()) {
@@ -241,22 +247,38 @@ object Mp4MetaRepair {
     private fun open(context: Context, file: File?, uri: Uri?): ChannelSource? {
         if (file != null) {
             val raf = RandomAccessFile(file, "r")
-            return ChannelSource(raf.channel, raf, raf.length())
+            return try {
+                ChannelSource(raf.channel, raf, raf.length())
+            } catch (e: Throwable) {
+                runCatching { raf.close() }
+                throw e
+            }
         }
         val pfd = uri?.let { context.contentResolver.openFileDescriptor(it, "r") } ?: return null
-        val stream = FileInputStream(pfd.fileDescriptor)
-        val channel = stream.channel
+        val stream = try {
+            FileInputStream(pfd.fileDescriptor)
+        } catch (e: Throwable) {
+            runCatching { pfd.close() }
+            throw e
+        }
         val closer = Closeable {
             runCatching { stream.close() }
             runCatching { pfd.close() }
         }
-        val size = runCatching { channel.size() }.getOrDefault(pfd.statSize)
-        if (size <= 0L) {
+        return try {
+            val channel = stream.channel
+            val size = runCatching { channel.size() }.getOrDefault(pfd.statSize)
+            if (size <= 0L) {
+                closer.close()
+                null
+            } else {
+                val modified = runCatching { android.system.Os.fstat(pfd.fileDescriptor).st_mtime }.getOrDefault(0L)
+                ChannelSource(channel, closer, size, modified)
+            }
+        } catch (e: Throwable) {
             closer.close()
-            return null
+            throw e
         }
-        val modified = runCatching { android.system.Os.fstat(pfd.fileDescriptor).st_mtime }.getOrDefault(0L)
-        return ChannelSource(channel, closer, size, modified)
     }
 
     private class ChannelSource(

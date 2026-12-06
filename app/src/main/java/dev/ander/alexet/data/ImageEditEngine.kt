@@ -3,15 +3,16 @@ package dev.ander.alexet.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.ComposeShader
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -59,6 +60,7 @@ data class BlurConfig(
     val falloff: Float = 0.25f, // 0..1: how quickly sharp turns into full blur (0 = near hard edge)
 )
 
+@androidx.compose.runtime.Immutable
 data class StickerOverlay(
     val id: String = java.util.UUID.randomUUID().toString(),
     val uri: Uri,
@@ -70,6 +72,7 @@ data class StickerOverlay(
     val flipV: Boolean = false,
 )
 
+@androidx.compose.runtime.Immutable
 data class TextOverlay(
     val id: String = java.util.UUID.randomUUID().toString(),
     val text: String,
@@ -88,6 +91,7 @@ data class TextOverlay(
     val flipV: Boolean = false,
 )
 
+@androidx.compose.runtime.Immutable
 data class BrushStroke(
     val id: String = java.util.UUID.randomUUID().toString(),
     val points: List<NormPoint> = emptyList(),
@@ -97,6 +101,7 @@ data class BrushStroke(
     val hardness: Float = 1.0f,
 )
 
+@androidx.compose.runtime.Immutable
 data class ImageEditState(
     val rotation: Int = 0, // 0, 90, 180, 270 or arbitrary
     val flipH: Boolean = false,
@@ -320,206 +325,184 @@ object ImageEditEngine {
 
         val wm = w - 1
         val hm = h - 1
-        val wh = w * h
         val div = radius + radius + 1
-
-        val r = IntArray(wh)
-        val g = IntArray(wh)
-        val b = IntArray(wh)
-        var rsum: Int
-        var gsum: Int
-        var bsum: Int
-        var x: Int
-        var y: Int
-        var i: Int
-        var p: Int
-        var yp: Int
-        var yi: Int
-        var yw: Int
-        val vmin = IntArray(maxOf(w, h))
-
+        val r1 = radius + 1
         var divsum = (div + 1) shr 1
         divsum *= divsum
-        val dv = IntArray(256 * divsum)
-        for (idx in 0 until 256 * divsum) {
-            dv[idx] = idx / divsum
-        }
 
-        yw = 0
-        yi = 0
+        // In-place horizontal & vertical passes using 1-row / 1-column scratch buffers and flat
+        // stack arrays: eliminates 3 full-size IntArrays (~44 MB) and the 676 KB dv LUT while
+        // producing bit-identical RGB output.
+        val vmin = IntArray(maxOf(w, h))
+        val stackR = IntArray(div)
+        val stackG = IntArray(div)
+        val stackB = IntArray(div)
+        val rowBuf = IntArray(w)
+        val colBuf = IntArray(h)
 
-        val stack = Array(div) { IntArray(3) }
-        var stackpointer: Int
-        var stackstart: Int
-        var sir: IntArray
-        var rbs: Int
-        val r1 = radius + 1
-        var routsum: Int
-        var goutsum: Int
-        var boutsum: Int
-        var rinsum: Int
-        var ginsum: Int
-        var binsum: Int
+        for (xIdx in 0 until w) vmin[xIdx] = minOf(xIdx + radius + 1, wm)
 
+        var yw = 0
         for (yIdx in 0 until h) {
-            rinsum = 0
-            ginsum = 0
-            binsum = 0
-            routsum = 0
-            goutsum = 0
-            boutsum = 0
-            rsum = 0
-            gsum = 0
-            bsum = 0
+            var rinsum = 0
+            var ginsum = 0
+            var binsum = 0
+            var routsum = 0
+            var goutsum = 0
+            var boutsum = 0
+            var rsum = 0
+            var gsum = 0
+            var bsum = 0
             for (iIdx in -radius..radius) {
-                p = pix[yi + minOf(wm, maxOf(iIdx, 0))]
-                sir = stack[iIdx + radius]
-                sir[0] = (p and 0xff0000) shr 16
-                sir[1] = (p and 0x00ff00) shr 8
-                sir[2] = p and 0x0000ff
-                rbs = r1 - kotlin.math.abs(iIdx)
-                rsum += sir[0] * rbs
-                gsum += sir[1] * rbs
-                bsum += sir[2] * rbs
+                val p = pix[yw + minOf(wm, maxOf(iIdx, 0))]
+                val sIdx = iIdx + radius
+                val pr = (p shr 16) and 0xff
+                val pg = (p shr 8) and 0xff
+                val pb = p and 0xff
+                stackR[sIdx] = pr
+                stackG[sIdx] = pg
+                stackB[sIdx] = pb
+                val rbs = r1 - abs(iIdx)
+                rsum += pr * rbs
+                gsum += pg * rbs
+                bsum += pb * rbs
                 if (iIdx > 0) {
-                    rinsum += sir[0]
-                    ginsum += sir[1]
-                    binsum += sir[2]
+                    rinsum += pr
+                    ginsum += pg
+                    binsum += pb
                 } else {
-                    routsum += sir[0]
-                    goutsum += sir[1]
-                    boutsum += sir[2]
+                    routsum += pr
+                    goutsum += pg
+                    boutsum += pb
                 }
             }
-            stackpointer = radius
-
+            var stackpointer = radius
             for (xIdx in 0 until w) {
-                r[yi] = dv[rsum]
-                g[yi] = dv[gsum]
-                b[yi] = dv[bsum]
+                rowBuf[xIdx] = ((rsum / divsum) shl 16) or ((gsum / divsum) shl 8) or (bsum / divsum)
 
                 rsum -= routsum
                 gsum -= goutsum
                 bsum -= boutsum
 
-                stackstart = stackpointer - radius + div
-                sir = stack[stackstart % div]
+                val outIdx = (stackpointer - radius + div) % div
+                routsum -= stackR[outIdx]
+                goutsum -= stackG[outIdx]
+                boutsum -= stackB[outIdx]
 
-                routsum -= sir[0]
-                goutsum -= sir[1]
-                boutsum -= sir[2]
+                val p = pix[yw + vmin[xIdx]]
+                val pr = (p shr 16) and 0xff
+                val pg = (p shr 8) and 0xff
+                val pb = p and 0xff
+                stackR[outIdx] = pr
+                stackG[outIdx] = pg
+                stackB[outIdx] = pb
 
-                if (yIdx == 0) {
-                    vmin[xIdx] = minOf(xIdx + radius + 1, wm)
-                }
-                p = pix[yw + vmin[xIdx]]
-
-                sir[0] = (p and 0xff0000) shr 16
-                sir[1] = (p and 0x00ff00) shr 8
-                sir[2] = p and 0x0000ff
-
-                rinsum += sir[0]
-                ginsum += sir[1]
-                binsum += sir[2]
-
+                rinsum += pr
+                ginsum += pg
+                binsum += pb
                 rsum += rinsum
                 gsum += ginsum
                 bsum += binsum
 
-                stackpointer = (stackpointer + 1) % div
-                sir = stack[stackpointer % div]
-
-                routsum += sir[0]
-                goutsum += sir[1]
-                boutsum += sir[2]
-
-                rinsum -= sir[0]
-                ginsum -= sir[1]
-                binsum -= sir[2]
-
-                yi++
+                stackpointer++
+                if (stackpointer == div) stackpointer = 0
+                val sr = stackR[stackpointer]
+                val sg = stackG[stackpointer]
+                val sb = stackB[stackpointer]
+                routsum += sr
+                goutsum += sg
+                boutsum += sb
+                rinsum -= sr
+                ginsum -= sg
+                binsum -= sb
+            }
+            for (xIdx in 0 until w) {
+                pix[yw + xIdx] = (pix[yw + xIdx] and 0xff000000.toInt()) or rowBuf[xIdx]
             }
             yw += w
         }
 
+        for (yIdx in 0 until h) vmin[yIdx] = minOf(yIdx + r1, hm) * w
+
         for (xIdx in 0 until w) {
-            rinsum = 0
-            ginsum = 0
-            binsum = 0
-            routsum = 0
-            goutsum = 0
-            boutsum = 0
-            rsum = 0
-            gsum = 0
-            bsum = 0
-            yp = -radius * w
+            var rinsum = 0
+            var ginsum = 0
+            var binsum = 0
+            var routsum = 0
+            var goutsum = 0
+            var boutsum = 0
+            var rsum = 0
+            var gsum = 0
+            var bsum = 0
+            var yp = -radius * w
             for (iIdx in -radius..radius) {
-                yi = maxOf(0, yp) + xIdx
-                sir = stack[iIdx + radius]
-                sir[0] = r[yi]
-                sir[1] = g[yi]
-                sir[2] = b[yi]
-                rbs = r1 - kotlin.math.abs(iIdx)
-                rsum += r[yi] * rbs
-                gsum += g[yi] * rbs
-                bsum += b[yi] * rbs
+                val yi = maxOf(0, yp) + xIdx
+                val p = pix[yi]
+                val pr = (p shr 16) and 0xff
+                val pg = (p shr 8) and 0xff
+                val pb = p and 0xff
+                val sIdx = iIdx + radius
+                stackR[sIdx] = pr
+                stackG[sIdx] = pg
+                stackB[sIdx] = pb
+                val rbs = r1 - abs(iIdx)
+                rsum += pr * rbs
+                gsum += pg * rbs
+                bsum += pb * rbs
                 if (iIdx > 0) {
-                    rinsum += sir[0]
-                    ginsum += sir[1]
-                    binsum += sir[2]
+                    rinsum += pr
+                    ginsum += pg
+                    binsum += pb
                 } else {
-                    routsum += sir[0]
-                    goutsum += sir[1]
-                    boutsum += sir[2]
+                    routsum += pr
+                    goutsum += pg
+                    boutsum += pb
                 }
-                if (iIdx < hm) {
-                    yp += w
-                }
+                if (iIdx < hm) yp += w
             }
-            yi = xIdx
-            stackpointer = radius
+            var stackpointer = radius
             for (yIdx in 0 until h) {
-                pix[yi] = (0xff000000.toInt() and pix[yi]) or (dv[rsum] shl 16) or (dv[gsum] shl 8) or dv[bsum]
+                colBuf[yIdx] = ((rsum / divsum) shl 16) or ((gsum / divsum) shl 8) or (bsum / divsum)
 
                 rsum -= routsum
                 gsum -= goutsum
                 bsum -= boutsum
 
-                stackstart = stackpointer - radius + div
-                sir = stack[stackstart % div]
+                val outIdx = (stackpointer - radius + div) % div
+                routsum -= stackR[outIdx]
+                goutsum -= stackG[outIdx]
+                boutsum -= stackB[outIdx]
 
-                routsum -= sir[0]
-                goutsum -= sir[1]
-                boutsum -= sir[2]
+                val p = pix[xIdx + vmin[yIdx]]
+                val pr = (p shr 16) and 0xff
+                val pg = (p shr 8) and 0xff
+                val pb = p and 0xff
+                stackR[outIdx] = pr
+                stackG[outIdx] = pg
+                stackB[outIdx] = pb
 
-                if (xIdx == 0) {
-                    vmin[yIdx] = minOf(yIdx + r1, hm) * w
-                }
-                p = xIdx + vmin[yIdx]
-
-                sir[0] = r[p]
-                sir[1] = g[p]
-                sir[2] = b[p]
-
-                rinsum += sir[0]
-                ginsum += sir[1]
-                binsum += sir[2]
-
+                rinsum += pr
+                ginsum += pg
+                binsum += pb
                 rsum += rinsum
                 gsum += ginsum
                 bsum += binsum
 
-                stackpointer = (stackpointer + 1) % div
-                sir = stack[stackpointer]
-
-                routsum += sir[0]
-                goutsum += sir[1]
-                boutsum += sir[2]
-
-                rinsum -= sir[0]
-                ginsum -= sir[1]
-                binsum -= sir[2]
-
+                stackpointer++
+                if (stackpointer == div) stackpointer = 0
+                val sr = stackR[stackpointer]
+                val sg = stackG[stackpointer]
+                val sb = stackB[stackpointer]
+                routsum += sr
+                goutsum += sg
+                boutsum += sb
+                rinsum -= sr
+                ginsum -= sg
+                binsum -= sb
+            }
+            var yi = xIdx
+            for (yIdx in 0 until h) {
+                pix[yi] = (pix[yi] and 0xff000000.toInt()) or colBuf[yIdx]
                 yi += w
             }
         }
@@ -703,8 +686,12 @@ object ImageEditEngine {
         return colors to stops
     }
 
-    /** Blur by [radiusPx]; large radii run on a downscaled copy so the stack blur stays small. */
-    private fun blurForRadius(source: Bitmap, radiusPx: Float): Bitmap {
+    /**
+     * Produces the blurred bitmap at reduced resolution when [radiusPx] > 25, without upscaling
+     * back to full size. Used directly with [BitmapShader] + scale matrix in [applyBlur] to avoid
+     * allocating a 67 MB upscaled copy.
+     */
+    private fun blurForRadiusCompact(source: Bitmap, radiusPx: Float): Bitmap {
         val factor = kotlin.math.ceil(radiusPx / 25f).toInt().coerceAtLeast(1)
         if (factor == 1) return fastStackBlur(source, radiusPx.roundToInt().coerceAtLeast(1))
         val small = Bitmap.createScaledBitmap(
@@ -721,13 +708,20 @@ object ImageEditEngine {
             throw oom
         }
         if (blurredSmall != small) small.recycle()
+        return blurredSmall
+    }
+
+    /** Blur by [radiusPx]; large radii run on a downscaled copy so the stack blur stays small. */
+    private fun blurForRadius(source: Bitmap, radiusPx: Float): Bitmap {
+        val compact = blurForRadiusCompact(source, radiusPx)
+        if (compact.width == source.width && compact.height == source.height) return compact
         val upscaled = try {
-            Bitmap.createScaledBitmap(blurredSmall, source.width, source.height, true)
+            Bitmap.createScaledBitmap(compact, source.width, source.height, true)
         } catch (oom: OutOfMemoryError) {
-            if (blurredSmall !== source) blurredSmall.recycle()
+            if (compact !== source) compact.recycle()
             throw oom
         }
-        if (upscaled != blurredSmall) blurredSmall.recycle()
+        if (upscaled != compact && compact !== source) compact.recycle()
         return upscaled
     }
 
@@ -776,10 +770,11 @@ object ImageEditEngine {
         if (source.isRecycled) return source
         if (config.type == BlurType.NONE || config.radius <= 0.5f) return source
         val ownsBlurred = precomputedBlurred == null
-        val blurredAll = precomputedBlurred ?: blurForRadius(source, blurRadiusPx(config.radius, source.width, source.height))
-        if (blurredAll.isRecycled) return source
+        val radiusPx = blurRadiusPx(config.radius, source.width, source.height)
 
         if (config.type == BlurType.GAUSSIAN) {
+            val blurredAll = precomputedBlurred ?: blurForRadius(source, radiusPx)
+            if (blurredAll.isRecycled) return source
             // Own intermediate can be returned as-is; a shared (cached) one must be copied.
             if (ownsBlurred && blurredAll !== source) return blurredAll
             return try {
@@ -791,11 +786,19 @@ object ImageEditEngine {
             }
         }
 
+        // For RADIAL/MIRROR/LINEAR, keep the compact blurred bitmap and composite it directly
+        // with ComposeShader (BitmapShader + gradient mask): avoids both the 67 MB upscaled blur
+        // bitmap AND the 67 MB Canvas.saveLayer offscreen buffer.
+        val blurBitmap = precomputedBlurred ?: blurForRadiusCompact(source, radiusPx)
+        if (blurBitmap.isRecycled) return source
+
         val result = try {
             source.copy(Bitmap.Config.ARGB_8888, true)
         } catch (_: Exception) {
+            if (ownsBlurred && blurBitmap !== source && !blurBitmap.isRecycled) blurBitmap.recycle()
             return source
         } catch (_: OutOfMemoryError) {
+            if (ownsBlurred && blurBitmap !== source && !blurBitmap.isRecycled) blurBitmap.recycle()
             return source
         }
         val canvas = Canvas(result)
@@ -805,7 +808,15 @@ object ImageEditEngine {
         val cx = config.focusCenter.x.coerceIn(0f, 1f) * w
         val cy = config.focusCenter.y.coerceIn(0f, 1f) * h
 
-        when (config.type) {
+        val blurShader = BitmapShader(blurBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        if (blurBitmap.width != source.width || blurBitmap.height != source.height) {
+            val scaleMatrix = Matrix().apply {
+                setScale(w / blurBitmap.width.toFloat(), h / blurBitmap.height.toFloat())
+            }
+            blurShader.setLocalMatrix(scaleMatrix)
+        }
+
+        val maskShader: Shader? = when (config.type) {
             BlurType.RADIAL -> {
                 // Sharp inside the focus circle, then [transition] px of smooth ramp to full blur.
                 val focusRadius = blurFocusPx(config, source.width, source.height)
@@ -813,16 +824,7 @@ object ImageEditEngine {
                 val blurEnd = focusRadius + transition
                 val rInner = (focusRadius / blurEnd).coerceIn(0f, 0.999f)
                 val (colors, stops) = rampStops(rInner, 1f, rising = true)
-                val shader = RadialGradient(cx, cy, blurEnd, colors, stops, Shader.TileMode.CLAMP)
-
-                val layerId = canvas.saveLayer(0f, 0f, w, h, null)
-                canvas.drawBitmap(blurredAll, 0f, 0f, null)
-                val blendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.shader = shader
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-                }
-                canvas.drawRect(0f, 0f, w, h, blendPaint)
-                canvas.restoreToCount(layerId)
+                RadialGradient(cx, cy, blurEnd, colors, stops, Shader.TileMode.CLAMP)
             }
             BlurType.MIRROR -> {
                 // Sharp band of +-bandHalf around the line, ramps outward on both sides.
@@ -835,25 +837,16 @@ object ImageEditEngine {
                 val pBotInner = 1f - pTopInner
                 val (fallColors, fallStops) = rampStops(0f, pTopInner, rising = false)
                 val (riseColors, riseStops) = rampStops(pBotInner, 1f, rising = true)
-                val mirrorShader = LinearGradient(
+                LinearGradient(
                     cx, topOuter, cx, botOuter,
                     fallColors + riseColors,
                     fallStops + riseStops,
                     Shader.TileMode.CLAMP,
-                )
-
-                val layerId = canvas.saveLayer(0f, 0f, w, h, null)
-                canvas.drawBitmap(blurredAll, 0f, 0f, null)
-                canvas.save()
-                canvas.rotate(config.focusAngle, cx, cy)
-                val blendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.shader = mirrorShader
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                ).apply {
+                    if (config.focusAngle != 0f) {
+                        setLocalMatrix(Matrix().apply { setRotate(config.focusAngle, cx, cy) })
+                    }
                 }
-                val maxDim = maxOf(w, h) * 3f
-                canvas.drawRect(cx - maxDim, cy - maxDim, cx + maxDim, cy + maxDim, blendPaint)
-                canvas.restore()
-                canvas.restoreToCount(layerId)
             }
             BlurType.LINEAR -> {
                 // Sharp below the line and for [offset] px above it, then ramps up to full blur.
@@ -862,25 +855,23 @@ object ImageEditEngine {
                 val yFull = cy - offset - transition
                 val yStart = cy - offset
                 val (colors, stops) = rampStops(0f, 1f, rising = false)
-                val linearShader = LinearGradient(cx, yFull, cx, yStart, colors, stops, Shader.TileMode.CLAMP)
-
-                val layerId = canvas.saveLayer(0f, 0f, w, h, null)
-                canvas.drawBitmap(blurredAll, 0f, 0f, null)
-                canvas.save()
-                canvas.rotate(config.focusAngle, cx, cy)
-                val blendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.shader = linearShader
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                LinearGradient(cx, yFull, cx, yStart, colors, stops, Shader.TileMode.CLAMP).apply {
+                    if (config.focusAngle != 0f) {
+                        setLocalMatrix(Matrix().apply { setRotate(config.focusAngle, cx, cy) })
+                    }
                 }
-                val maxDim = maxOf(w, h) * 3f
-                canvas.drawRect(cx - maxDim, cy - maxDim, cx + maxDim, cy + maxDim, blendPaint)
-                canvas.restore()
-                canvas.restoreToCount(layerId)
             }
-            BlurType.NONE, BlurType.GAUSSIAN -> Unit
+            BlurType.NONE, BlurType.GAUSSIAN -> null
         }
-        if (ownsBlurred && blurredAll !== source && blurredAll !== result && !blurredAll.isRecycled) {
-            blurredAll.recycle()
+
+        if (maskShader != null) {
+            val compositePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                shader = ComposeShader(blurShader, maskShader, PorterDuff.Mode.DST_IN)
+            }
+            canvas.drawRect(0f, 0f, w, h, compositePaint)
+        }
+        if (ownsBlurred && blurBitmap !== source && blurBitmap !== result && !blurBitmap.isRecycled) {
+            blurBitmap.recycle()
         }
         return result
     }
@@ -1263,10 +1254,7 @@ object ImageEditEngine {
             // false and leaves a partial file: the caller would then overwrite the original with it.
             val written = FileOutputStream(destinationFile).use { out ->
                 finalBitmap.compress(format, if (webpLossless) 100 else quality.coerceIn(1, 100), out).also { ok ->
-                    if (ok) {
-                        out.flush()
-                        runCatching { out.fd.sync() }
-                    }
+                    if (ok) out.flush()
                 }
             }
             val check = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -1534,6 +1522,12 @@ object ImageEditEngine {
             }
 
             // 6. Final Canvas Layers: Stickers, Texts, Brush Strokes
+            val hasCanvasLayers = editState.stickers.isNotEmpty() ||
+                editState.texts.isNotEmpty() ||
+                editState.brushStrokes.isNotEmpty()
+            if (!hasCanvasLayers) {
+                return current
+            }
             val destW = current.width
             val destH = current.height
             // Draw straight onto the result when it is already a mutable ARGB bitmap: a copy would
@@ -1765,6 +1759,7 @@ object ImageEditEngine {
         val options = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
+            inMutable = true
         }
         return if (sourceFile != null && sourceFile.exists()) {
             BitmapFactory.decodeFile(sourceFile.absolutePath, options)

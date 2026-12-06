@@ -181,7 +181,7 @@
                 android:resource="@xml/file_provider_paths" />
         </provider>
 
-        <!-- WorkManager comes with LiteRT (Play asset delivery) and is not used: no start-up init. -->
+        <!-- Remove unused WorkManager startup initializer (keep ProcessLifecycleInitializer for EmojiCompatInitializer). -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

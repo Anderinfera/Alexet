@@ -52,6 +52,7 @@ class AiCorners(val topLeft: Float, val topRight: Float, val bottomRight: Float,
  * bands. Older versions use Compose gradients with a faint noise texture laid over the glow
  * (only where it shows) to the same end.
  */
+@androidx.compose.runtime.Stable
 class AiGlowRenderer {
     /** Null before Android 13, or when the shader does not compile on this phone (the gradients take over). */
     private var shader: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

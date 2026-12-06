@@ -5,6 +5,10 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Size
 import dev.ander.alexet.ui.components.AnimatedVisibility
+import dev.ander.alexet.ui.components.DialogCard
+import dev.ander.alexet.ui.components.DialogCardDivider
+import dev.ander.alexet.ui.components.DialogRadioRow
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -1187,30 +1191,43 @@ private fun RotationAngleDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = { Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null) },
         title = { Text(stringResource(R.string.rotate_right)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "${angle.roundToInt()}°",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
-                Slider(
-                    value = angle,
-                    onValueChange = { angle = it },
-                    // Quarter turns only: a free angle cannot be reproduced by the export.
-                    valueRange = 0f..270f,
-                    steps = 2,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+            DialogCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    listOf(0, 90, 180, 270).forEach { preset ->
-                        FilledTonalButton(onClick = { angle = preset.toFloat() }) {
-                            Text("$preset°")
+                    Text(
+                        text = "${angle.roundToInt()}°",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+                    Slider(
+                        value = angle,
+                        onValueChange = { angle = it },
+                        // Quarter turns only: a free angle cannot be reproduced by the export.
+                        valueRange = 0f..270f,
+                        steps = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(0, 90, 180, 270).forEach { preset ->
+                            FilledTonalButton(
+                                onClick = { angle = preset.toFloat() },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+                            ) {
+                                Text("$preset°", maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -1240,44 +1257,58 @@ private fun ExactAspectDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.AspectRatio, contentDescription = null) },
         title = { Text(stringResource(R.string.aspect_exact)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = !isPixelMode, onClick = {
-                        isPixelMode = false
-                        valX = "16"
-                        valY = "9"
-                    })
-                    Text(stringResource(R.string.ratio_mode))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = isPixelMode, onClick = {
-                        isPixelMode = true
-                        valX = "1920"
-                        valY = "1080"
-                    })
-                    Text(stringResource(R.string.pixel_mode))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DialogCard {
+                    DialogRadioRow(
+                        selected = !isPixelMode,
+                        title = stringResource(R.string.ratio_mode),
+                        onClick = {
+                            isPixelMode = false
+                            valX = "16"
+                            valY = "9"
+                        },
+                    )
+                    DialogCardDivider()
+                    DialogRadioRow(
+                        selected = isPixelMode,
+                        title = stringResource(R.string.pixel_mode),
+                        onClick = {
+                            isPixelMode = true
+                            valX = "1920"
+                            valY = "1080"
+                        },
+                    )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = valX,
-                        onValueChange = { valX = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("X") },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(if (isPixelMode) "×" else ":", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    OutlinedTextField(
-                        value = valY,
-                        onValueChange = { valY = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Y") },
-                        modifier = Modifier.weight(1f),
-                    )
+                DialogCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = valX,
+                            onValueChange = { valX = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("X") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(if (isPixelMode) "×" else ":", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        OutlinedTextField(
+                            value = valY,
+                            onValueChange = { valY = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Y") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         },

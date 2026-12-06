@@ -38,26 +38,71 @@ class SmartSearchStore(context: Context) {
         helper.setWriteAheadLoggingEnabled(true)
     }
 
+    @Volatile private var cleanedModelId: String? = null
+
+    private fun pruneOtherModels(db: SQLiteDatabase, modelId: String) {
+        if (cleanedModelId == modelId) return
+        val hasForeign = db.rawQuery("SELECT 1 FROM embedding WHERE model_id != ? LIMIT 1", arrayOf(modelId)).use { it.moveToFirst() }
+        if (hasForeign) {
+            db.delete("embedding", "model_id != ?", arrayOf(modelId))
+        }
+        cleanedModelId = modelId
+    }
+
     /** Rows made by [modelId]; rows of another model are deleted (their vectors don't compare). */
     fun loadAll(modelId: String): List<Row> {
         val out = ArrayList<Row>()
+        loadAllStream(modelId) { mediaId, portablePath, sizeBytes, dateModifiedMs, scale, vec ->
+            out += Row(
+                mediaId = mediaId,
+                portablePath = portablePath,
+                sizeBytes = sizeBytes,
+                dateModifiedMs = dateModifiedMs,
+                vector = if (vec != null && vec.isNotEmpty()) QuantizedVector(vec, scale) else null,
+            )
+        }
+        return out
+    }
+
+    /**
+     * Streams rows directly from SQLite without holding a transient List<Row> (~25+ MB),
+     * using keyset pagination (PK range seek) so the 2 MB CursorWindow never refills quadratically.
+     */
+    fun loadAllStream(
+        modelId: String,
+        onCount: ((Int) -> Unit)? = null,
+        onRow: (mediaId: Long, portablePath: String?, sizeBytes: Long, dateModifiedMs: Long, scale: Float, vec: ByteArray?) -> Unit,
+    ) {
         runCatching {
             val db = helper.writableDatabase
-            db.delete("embedding", "model_id != ?", arrayOf(modelId))
-            db.query("embedding", COLUMNS, null, null, null, null, null).use { c ->
-                while (c.moveToNext()) {
-                    val vec = c.getBlob(5)
-                    out += Row(
-                        mediaId = c.getLong(0),
-                        portablePath = c.getString(1),
-                        sizeBytes = c.getLong(2),
-                        dateModifiedMs = c.getLong(3),
-                        vector = if (vec != null && vec.isNotEmpty()) QuantizedVector(vec, c.getFloat(4)) else null,
-                    )
+            pruneOtherModels(db, modelId)
+            if (onCount != null) {
+                val count = db.compileStatement("SELECT COUNT(*) FROM embedding").use { it.simpleQueryForLong().toInt() }
+                onCount(count)
+            }
+            var lastId = Long.MIN_VALUE
+            var first = true
+            while (true) {
+                var fetched = 0
+                val selection = if (first) null else "media_id > ?"
+                val args = if (first) null else arrayOf(lastId.toString())
+                first = false
+                db.query("embedding", COLUMNS, selection, args, null, null, "media_id ASC", "2000").use { c ->
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                        (c as? android.database.AbstractWindowedCursor)?.window =
+                            android.database.CursorWindow("smart_search", 8L shl 20)
+                    }
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        lastId = id
+                        fetched++
+                        val vec = c.getBlob(5)
+                        onRow(id, c.getString(1), c.getLong(2), c.getLong(3), c.getFloat(4), vec)
+                    }
                 }
+                if (fetched < 2000) break
             }
         }.onFailure { Log.e(TAG, "Loading the smart search index failed", it) }
-        return out
     }
 
     fun upsert(rows: List<Row>, modelId: String) {

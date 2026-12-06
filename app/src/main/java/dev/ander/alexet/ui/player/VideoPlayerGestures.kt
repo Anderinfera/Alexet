@@ -88,6 +88,7 @@ fun VideoPlayerGestureDetector(
                     val downTime = System.currentTimeMillis()
                     val isLongPress = AtomicBoolean(false)
                     var verticalKind: VerticalGestureType? = null
+                    var gestureVolume = -1
                     var consumedAsSwipe = false
                     var consumedAsSeek = false
                     var moved = false
@@ -129,7 +130,12 @@ fun VideoPlayerGestureDetector(
                                 }
                                 val amount = swipeSeekAmount(change.position.x - seekXAtSlop, seekStartMs, playerState.durationMs)
                                 seekTarget = seekStartMs + amount
-                                playerState.swipeSeek = SwipeSeekFeedback(amountMs = amount, targetMs = seekTarget)
+                                val roundedAmount = (amount / 1_000L) * 1_000L
+                                val roundedTarget = (seekTarget / 1_000L) * 1_000L
+                                val curFeedback = playerState.swipeSeek
+                                if (curFeedback == null || curFeedback.amountMs != roundedAmount || curFeedback.targetMs != roundedTarget) {
+                                    playerState.swipeSeek = SwipeSeekFeedback(amountMs = roundedAmount, targetMs = roundedTarget)
+                                }
                                 val now = System.currentTimeMillis()
                                 if (now - lastPreviewAt >= SWIPE_SEEK_PREVIEW_MS) {
                                     lastPreviewAt = now
@@ -179,7 +185,7 @@ fun VideoPlayerGestureDetector(
                                 val dy = change.positionChange().y
                                 val fraction = (-dy / size.height.toFloat()).coerceIn(-0.15f, 0.15f)
                                 verticalHideJob[0]?.cancel()
-                                applyVerticalGesture(context, playerState, verticalKind, fraction, volumeAccum)
+                                gestureVolume = applyVerticalGesture(context, playerState, verticalKind, fraction, volumeAccum, gestureVolume)
                                 change.consume()
                             }
                         }
@@ -285,26 +291,33 @@ private fun applyVerticalGesture(
     type: VerticalGestureType,
     deltaFraction: Float,
     volumeAccum: FloatArray,
-) {
+    cachedVolume: Int,
+): Int {
     when (type) {
         VerticalGestureType.VOLUME -> {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return cachedVolume
             // Fixed for the stream: asked once (every finger move made these system calls).
             val max = streamMaxVolume.takeIf { it > 0 }
                 ?: am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1).also { streamMaxVolume = it }
-            val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val current = if (cachedVolume >= 0) cachedVolume else am.getStreamVolume(AudioManager.STREAM_MUSIC)
             val (remaining, next) = accumulateVolumeDelta(volumeAccum[0], deltaFraction, current, max)
             volumeAccum[0] = remaining
             if (next != current) {
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
             }
-            playerState.activeVerticalGesture = VerticalGestureFeedback(
-                type = VerticalGestureType.VOLUME,
-                percentage = ((next / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100),
-            )
+            val pct = ((next / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+            if (playerState.activeVerticalGesture?.type != VerticalGestureType.VOLUME ||
+                playerState.activeVerticalGesture?.percentage != pct
+            ) {
+                playerState.activeVerticalGesture = VerticalGestureFeedback(
+                    type = VerticalGestureType.VOLUME,
+                    percentage = pct,
+                )
+            }
+            return next
         }
         VerticalGestureType.BRIGHTNESS -> {
-            val activity = context.findActivity() ?: return
+            val activity = context.findActivity() ?: return cachedVolume
             val window = activity.window
             val lp = window.attributes
             playerState.windowBrightnessOverridden = true
@@ -313,16 +326,22 @@ private fun applyVerticalGesture(
             val current = playerState.gestureBrightness.takeIf { it in 0f..1f } ?: shown
             val next = (current + deltaFraction).coerceIn(0.01f, 1f)
             playerState.gestureBrightness = next
-            if ((next * 100f).roundToInt() != (shown * 100f).roundToInt()) {
+            val nextPct = (next * 100f).roundToInt().coerceIn(0, 100)
+            if (nextPct != (shown * 100f).roundToInt()) {
                 lp.screenBrightness = next
                 window.attributes = lp
             }
-            playerState.activeVerticalGesture = VerticalGestureFeedback(
-                type = VerticalGestureType.BRIGHTNESS,
-                percentage = (next * 100f).roundToInt().coerceIn(0, 100),
-            )
+            if (playerState.activeVerticalGesture?.type != VerticalGestureType.BRIGHTNESS ||
+                playerState.activeVerticalGesture?.percentage != nextPct
+            ) {
+                playerState.activeVerticalGesture = VerticalGestureFeedback(
+                    type = VerticalGestureType.BRIGHTNESS,
+                    percentage = nextPct,
+                )
+            }
         }
     }
+    return cachedVolume
 }
 
 @Volatile private var streamMaxVolume = 0

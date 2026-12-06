@@ -8,7 +8,7 @@ import dev.ander.alexet.data.smartsearch.SmartSearch
 
 /** The AI search card of the settings: its state and actions. */
 @Immutable
-class SmartSearchSettingsUi(
+data class SmartSearchSettingsUi(
     val status: SmartSearch.Status,
     val onEnable: (Boolean) -> Unit,
     val onImportModel: () -> Unit,

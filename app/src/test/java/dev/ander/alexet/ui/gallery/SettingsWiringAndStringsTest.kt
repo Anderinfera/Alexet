@@ -45,6 +45,7 @@ class SettingsWiringAndStringsTest {
             "onFoldSplitAngleThreshold" to "onFoldSplitAngleThreshold = viewModel::setFoldSplitAngleThreshold",
             "onStripExifOnShare" to "onStripExifOnShare = viewModel::setStripExifOnShare",
             "onMultiFolderMemory" to "onMultiFolderMemory = viewModel::setMultiFolderMemory",
+            "onHideRawFiles" to "onHideRawFiles = viewModel::setHideRawFiles",
         )
 
         val missingWirings = mutableListOf<String>()
@@ -111,6 +112,9 @@ class SettingsWiringAndStringsTest {
             "pane_split_title",
             "pane_split_forty",
             "pane_split_fifty",
+            "hide_raw_files_title",
+            "hide_raw_files_body",
+            "preview_info_hide_raw",
         )
 
         for (key in requiredM4Keys) {
@@ -126,6 +130,17 @@ class SettingsWiringAndStringsTest {
             assertTrue("Polish value for $key is blank", plVal.isNotBlank())
             assertTrue("English value for $key is blank", enVal.isNotBlank())
         }
+    }
+
+    @Test
+    fun testRawImageDetection() {
+        assertTrue(dev.ander.alexet.data.NomediaScanner.isRawImage("PXL_20261130_091843875.RAW-02.ORIGINAL.dng", "image/x-adobe-dng"))
+        assertTrue(dev.ander.alexet.data.NomediaScanner.isRawImage("IMG_0001.CR2", ""))
+        assertTrue(dev.ander.alexet.data.NomediaScanner.isRawImage("DSC_0001.NEF", ""))
+        assertTrue(dev.ander.alexet.data.NomediaScanner.isRawImage("photo.arw", ""))
+        assertFalse(dev.ander.alexet.data.NomediaScanner.isRawImage("PXL_20261130_091843875.RAW-01.COVER.jpg", "image/jpeg"))
+        assertFalse(dev.ander.alexet.data.NomediaScanner.isRawImage("photo.png", "image/png"))
+        assertFalse(dev.ander.alexet.data.NomediaScanner.isRawImage("clip.mp4", "video/mp4"))
     }
 
     // =========================================================================

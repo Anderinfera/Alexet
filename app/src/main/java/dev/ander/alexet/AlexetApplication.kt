@@ -20,8 +20,11 @@ import dev.ander.alexet.ui.components.MediaStoreThumbnailFetcher
 import okio.Path.Companion.toOkioPath
 
 class AlexetApplication : Application(), SingletonImageLoader.Factory {
+    @Volatile private var imageLoaderCreated = false
+
     companion object {
         private const val TAG = "AlexetApplication"
+        private const val COIL_MAX_MEMORY_BYTES = 96L * 1024L * 1024L
         lateinit var instance: AlexetApplication
             private set
     }
@@ -47,7 +50,9 @@ class AlexetApplication : Application(), SingletonImageLoader.Factory {
         Thread({ runCatching { dev.ander.alexet.data.AppGraph.settings(this) } }, "SettingsWarmup").start()
         // Decoded private images must not outlive a lock in the image memory cache.
         SecureFolderManager.onLocked = {
-            runCatching { coil3.SingletonImageLoader.get(this).memoryCache?.clear() }
+            if (imageLoaderCreated) {
+                runCatching { coil3.SingletonImageLoader.get(this).memoryCache?.clear() }
+            }
         }
         // Debug log: keep the last minutes on disk when the app crashes (read on the next "Create log").
         val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -58,10 +63,15 @@ class AlexetApplication : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
+        imageLoaderCreated = true
+        val targetBytes = minOf(
+            COIL_MAX_MEMORY_BYTES,
+            (Runtime.getRuntime().maxMemory() * 0.18).toLong().coerceAtLeast(16L * 1024L * 1024L),
+        )
         return ImageLoader.Builder(context)
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.18)
+                    .maxSizeBytes(targetBytes)
                     .build()
             }
             .diskCache {
@@ -100,30 +110,60 @@ class AlexetApplication : Application(), SingletonImageLoader.Factory {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { ImageEditEngine.clearCaches() }
+                .onFailure { e -> Log.w(TAG, "Failed to clear ImageEditEngine caches on trim", e) }
+            runCatching { dev.ander.alexet.ui.gallery.BackgroundBitmaps.trimHidden() }
+        }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            if (imageLoaderCreated) {
+                runCatching {
+                    SingletonImageLoader.get(this).memoryCache?.let { cache ->
+                        if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) cache.clear()
+                        else cache.trimToSize(cache.maxSize / 2)
+                    }
+                }.onFailure { e ->
+                    Log.w(TAG, "Failed to trim Coil memory cache", e)
+                }
+            }
             runCatching {
-                SingletonImageLoader.get(this).memoryCache?.let { cache ->
-                    if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) cache.clear()
-                    else cache.trimToSize(cache.maxSize / 2)
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+                    dev.ander.alexet.data.FolderCoverCache.clear()
+                } else {
+                    dev.ander.alexet.data.FolderCoverCache.trimToHalf()
                 }
             }.onFailure { e ->
-                Log.w(TAG, "Failed to trim Coil memory cache", e)
+                Log.w(TAG, "Failed to trim FolderCoverCache", e)
             }
-            runCatching {
-                ImageEditEngine.clearCaches()
-            }.onFailure { e ->
-                Log.w(TAG, "Failed to clear ImageEditEngine caches on trim", e)
-            }
+            runCatching { dev.ander.alexet.ui.gallery.BackgroundBitmaps.clear() }
+            runCatching { dev.ander.alexet.ui.gallery.UiStateMemo.clear() }
+            runCatching { dev.ander.alexet.ui.gallery.FolderSortCache.clear() }
             dev.ander.alexet.data.AppGraph.smartSearchIfCreated()?.trimMemory()
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            if (imageLoaderCreated) {
+                runCatching {
+                    SingletonImageLoader.get(this).memoryCache?.let { it.trimToSize(it.maxSize / 2) }
+                }
+            }
+            runCatching { ImageEditEngine.clearCaches() }
+            runCatching { dev.ander.alexet.data.FolderCoverCache.trimToHalf() }
+            runCatching { dev.ander.alexet.ui.gallery.BackgroundBitmaps.trimHidden() }
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                runCatching { dev.ander.alexet.ui.gallery.UiStateMemo.clear() }
+                runCatching { dev.ander.alexet.ui.gallery.FolderSortCache.clear() }
+                dev.ander.alexet.data.AppGraph.smartSearchIfCreated()?.trimMemory()
+            }
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
-        runCatching {
-            SingletonImageLoader.get(this).memoryCache?.clear()
-        }.onFailure { e ->
-            Log.w(TAG, "Failed to clear Coil memory cache on low memory", e)
+        if (imageLoaderCreated) {
+            runCatching {
+                SingletonImageLoader.get(this).memoryCache?.clear()
+            }.onFailure { e ->
+                Log.w(TAG, "Failed to clear Coil memory cache on low memory", e)
+            }
         }
         runCatching {
             ImageEditEngine.clearCaches()
@@ -140,6 +180,9 @@ class AlexetApplication : Application(), SingletonImageLoader.Factory {
         }.onFailure { e ->
             Log.w(TAG, "Failed to clear FolderCoverCache on low memory", e)
         }
+        runCatching { dev.ander.alexet.ui.gallery.BackgroundBitmaps.clear() }
+        runCatching { dev.ander.alexet.ui.gallery.UiStateMemo.clear() }
+        runCatching { dev.ander.alexet.ui.gallery.FolderSortCache.clear() }
         // Decrypted private files (up to 128 MB); they are decrypted again when opened.
         runCatching {
             dev.ander.alexet.data.SecureRamCache.clear()

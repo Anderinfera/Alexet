@@ -25,10 +25,13 @@ class TokenTable(dir: File, private val manifest: SmartManifest) : Closeable {
         out
     }
 
+    private val rowBuf = ByteArray(manifest.dim)
+
     /** Rows of [ids] into [out] ([ids].size x dim floats). */
+    @Synchronized
     fun fill(ids: IntArray, out: FloatArray) {
         val dim = manifest.dim
-        val row = ByteArray(dim)
+        val row = rowBuf
         val view = table.duplicate()
         for ((p, id) in ids.withIndex()) {
             require(id in 0 until manifest.vocabSize) { "Token id $id out of range" }
@@ -48,11 +51,37 @@ class TokenTable(dir: File, private val manifest: SmartManifest) : Closeable {
 /** Text -> normalized embedding. Runs on the CPU: one query at a time, the GPU would not pay off. */
 class SmartTextEncoder(dir: File, private val manifest: SmartManifest) : Closeable {
     val tokenizer: GemmaTokenizer = GemmaTokenizer.load(ByteBuffer.wrap(File(dir, SmartManifest.VOCAB).readBytes()))
-    private val table = TokenTable(dir, manifest)
-    private val model = CompiledModel.create(File(dir, SmartManifest.TEXT_ENCODER).absolutePath, CompiledModel.Options(Accelerator.CPU))
-    private val inputs: List<TensorBuffer> = model.createInputBuffers()
-    private val outputs: List<TensorBuffer> = model.createOutputBuffers()
+    private val table: TokenTable
+    private val model: CompiledModel
+    private val inputs: List<TensorBuffer>
+    private val outputs: List<TensorBuffer>
     private val embeds = FloatArray(manifest.seqLen * manifest.dim)
+
+    init {
+        var t: TokenTable? = null
+        var m: CompiledModel? = null
+        var ins: List<TensorBuffer> = emptyList()
+        var outs: List<TensorBuffer> = emptyList()
+        try {
+            t = TokenTable(dir, manifest)
+            val cpuOpts = CompiledModel.Options(Accelerator.CPU).apply {
+                cpuOptions = CompiledModel.CpuOptions(numThreads = 4)
+            }
+            m = CompiledModel.create(File(dir, SmartManifest.TEXT_ENCODER).absolutePath, cpuOpts)
+            ins = m.createInputBuffers()
+            outs = m.createOutputBuffers()
+        } catch (e: Throwable) {
+            outs.forEach { runCatching { it.close() } }
+            ins.forEach { runCatching { it.close() } }
+            runCatching { m?.close() }
+            runCatching { t?.close() }
+            throw e
+        }
+        table = t
+        model = m
+        inputs = ins
+        outputs = outs
+    }
 
     fun tokens(text: String): IntArray =
         tokenizer.encodePadded(text, manifest.seqLen, manifest.padId, manifest.eosId, manifest.lowercase)
@@ -76,11 +105,53 @@ class SmartTextEncoder(dir: File, private val manifest: SmartManifest) : Closeab
 }
 
 /** Square RGB image -> normalized embedding. */
-class SmartImageEncoder(dir: File, private val manifest: SmartManifest, val accelerator: Accelerator) : Closeable {
-    private val model = CompiledModel.create(File(dir, SmartManifest.IMAGE_ENCODER).absolutePath, CompiledModel.Options(accelerator))
-    private val inputs: List<TensorBuffer> = model.createInputBuffers()
-    private val outputs: List<TensorBuffer> = model.createOutputBuffers()
+class SmartImageEncoder(
+    dir: File,
+    private val manifest: SmartManifest,
+    val accelerator: Accelerator,
+    gpuCacheDir: File? = null,
+) : Closeable {
+    private val model: CompiledModel
+    private val inputs: List<TensorBuffer>
+    private val outputs: List<TensorBuffer>
     private val pixels = FloatArray(3 * manifest.imageSize * manifest.imageSize)
+
+    init {
+        var m: CompiledModel? = null
+        var ins: List<TensorBuffer> = emptyList()
+        var outs: List<TensorBuffer> = emptyList()
+        try {
+            val opts = CompiledModel.Options(accelerator).apply {
+                when (accelerator) {
+                    Accelerator.GPU -> {
+                        val cachePath = gpuCacheDir?.apply { mkdirs() }?.absolutePath
+                        gpuOptions = CompiledModel.GpuOptions(
+                            serializationDir = cachePath,
+                            modelCacheKey = manifest.modelId,
+                            serializeProgramCache = cachePath != null,
+                            serializeExternalTensors = cachePath != null,
+                            priority = CompiledModel.GpuOptions.Priority.LOW,
+                        )
+                    }
+                    Accelerator.CPU -> {
+                        cpuOptions = CompiledModel.CpuOptions(numThreads = 4)
+                    }
+                    else -> Unit
+                }
+            }
+            m = CompiledModel.create(File(dir, SmartManifest.IMAGE_ENCODER).absolutePath, opts)
+            ins = m.createInputBuffers()
+            outs = m.createOutputBuffers()
+        } catch (e: Throwable) {
+            outs.forEach { runCatching { it.close() } }
+            ins.forEach { runCatching { it.close() } }
+            runCatching { m?.close() }
+            throw e
+        }
+        model = m
+        inputs = ins
+        outputs = outs
+    }
 
     /** [argb]: imageSize x imageSize pixels, row by row. */
     @Synchronized
@@ -98,14 +169,18 @@ class SmartImageEncoder(dir: File, private val manifest: SmartManifest, val acce
     }
 
     companion object {
+        private val NORM_LUT = FloatArray(256) { it / 127.5f - 1f }
+
         /** ARGB -> NCHW RGB in [-1, 1]: (x / 255 - 0.5) / 0.5, as SigLIP's image processor. */
         fun toPixels(argb: IntArray, size: Int, out: FloatArray) {
             val plane = size * size
+            val plane2 = plane * 2
+            val lut = NORM_LUT
             for (i in 0 until plane) {
                 val p = argb[i]
-                out[i] = ((p shr 16) and 0xFF) / 127.5f - 1f
-                out[plane + i] = ((p shr 8) and 0xFF) / 127.5f - 1f
-                out[2 * plane + i] = (p and 0xFF) / 127.5f - 1f
+                out[i] = lut[(p shr 16) and 0xFF]
+                out[plane + i] = lut[(p shr 8) and 0xFF]
+                out[plane2 + i] = lut[p and 0xFF]
             }
         }
     }

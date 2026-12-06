@@ -12,7 +12,7 @@ import dev.ander.alexet.data.SortSpec
  * (strings, numbers, enums).
  */
 internal object UiStateMemo {
-    private class Entry(val inputs: Array<out Any?>, val value: Any?)
+    private class Entry(val inputs: Array<Any?>, val value: Any?)
 
     private const val MAX_ENTRIES = 128
 
@@ -28,14 +28,30 @@ internal object UiStateMemo {
             if (hit != null && sameInputs(hit.inputs, inputs)) return hit.value as T
         }
         val value = compute()
-        synchronized(entries) { entries[key] = Entry(inputs, value) }
+        val stored = Array<Any?>(inputs.size) { i ->
+            val v = inputs[i]
+            // Hold collections/maps weakly so superseded 31k-row library lists can be GC'd promptly.
+            if (v is Collection<*> || v is Map<*, *>) java.lang.ref.WeakReference(v) else v
+        }
+        synchronized(entries) { entries[key] = Entry(stored, value) }
         return value
     }
 
-    private fun sameInputs(old: Array<out Any?>, new: Array<out Any?>): Boolean {
+    @Suppress("UNCHECKED_CAST")
+    fun <T> peek(key: Any, vararg inputs: Any?): T? = synchronized(entries) {
+        val hit = entries[key]
+        if (hit != null && sameInputs(hit.inputs, inputs)) hit.value as T else null
+    }
+
+    fun clear() {
+        synchronized(entries) { entries.clear() }
+    }
+
+    private fun sameInputs(old: Array<Any?>, new: Array<out Any?>): Boolean {
         if (old.size != new.size) return false
         for (i in old.indices) {
-            val a = old[i]
+            val raw = old[i]
+            val a = if (raw is java.lang.ref.WeakReference<*>) raw.get() ?: return false else raw
             val b = new[i]
             if (a === b) continue
             // Deep equality on big collections would cost as much as recomputing.
@@ -86,5 +102,9 @@ internal object FolderSortCache {
         val result = compute()
         synchronized(entries) { entries[albumId] = Entry(rows, contentOrder, spec, seed, result) }
         return result
+    }
+
+    fun clear() {
+        synchronized(entries) { entries.clear() }
     }
 }

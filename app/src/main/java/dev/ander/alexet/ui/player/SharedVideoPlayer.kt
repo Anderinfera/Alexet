@@ -17,17 +17,21 @@ import androidx.media3.exoplayer.ExoPlayer
  * (composition runs before the old page is forgotten), so each holder has a token and only the
  * current holder's hand-back or clean-up touches the player.
  */
+@androidx.compose.runtime.Stable
 class SharedVideoPlayer(private val appContext: Context) {
     private var player: ExoPlayer? = null
     private var owner: Any? = null
     private var defaultTracks: TrackSelectionParameters? = null
 
     /** The player for [token]'s video; whatever the previous holder left is cleared first. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun acquire(token: Any, build: (Context) -> ExoPlayer): ExoPlayer {
         val current = player ?: build(appContext).also {
             player = it
             defaultTracks = it.trackSelectionParameters
         }
+        // Keep codecs alive across video-to-video swipes while the viewer is open.
+        runCatching { current.setForegroundMode(true) }
         if (owner != null && owner !== token) clear(current)
         owner = token
         return current
@@ -43,12 +47,25 @@ class SharedVideoPlayer(private val appContext: Context) {
         player?.let { clear(it) }
     }
 
+    /** Called when the viewer starts closing so decoder teardown overlaps the exit fade. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun stopForClose() {
+        val p = player ?: return
+        dev.ander.alexet.integration.BackgroundPlayback.stop(appContext, p)
+        runCatching { p.setForegroundMode(false) }
+        p.playWhenReady = false
+        p.stop()
+        runCatching { p.clearMediaItems() }
+    }
+
     /** The viewer closed: the player goes. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun release() {
         val p = player ?: return
         player = null
         owner = null
         dev.ander.alexet.integration.BackgroundPlayback.stop(appContext, p)
+        runCatching { p.setForegroundMode(false) }
         runCatching { p.clearMediaItems() }
         p.release()
     }

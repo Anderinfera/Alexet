@@ -4,6 +4,12 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import dev.ander.alexet.ui.components.LocalLightMode
 import dev.ander.alexet.ui.components.AnimatedVisibility
+import dev.ander.alexet.ui.components.DialogActionRow
+import dev.ander.alexet.ui.components.DialogCard
+import dev.ander.alexet.ui.components.DialogCardDivider
+import dev.ander.alexet.ui.components.DialogCheckRow
+import dev.ander.alexet.ui.components.DialogIconBadge
+import dev.ander.alexet.ui.components.DialogRadioRow
 import androidx.compose.animation.core.Spring
 import dev.ander.alexet.ui.components.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -42,7 +48,20 @@ import androidx.compose.material3.IconButton
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalIconButton
@@ -131,6 +150,13 @@ fun DeleteConfirmDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = if (inTrash) Icons.Rounded.DeleteForever else Icons.Rounded.DeleteOutline,
+                contentDescription = null,
+                tint = if (inTrash) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+            )
+        },
         title = {
             Text(
                 text = titleText,
@@ -139,48 +165,27 @@ fun DeleteConfirmDialog(
         },
         text = if (!inTrash) {
             {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(top = 4.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { dontAskSession = !dontAskSession },
-                    ) {
-                        Checkbox(
-                            checked = dontAskSession,
-                            onCheckedChange = { dontAskSession = it },
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.dont_ask_again_session),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { skipTrash = !skipTrash },
-                    ) {
-                        Checkbox(
-                            checked = skipTrash,
-                            onCheckedChange = { skipTrash = it },
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.skip_trash_delete_direct),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                DialogCard {
+                    DialogCheckRow(
+                        checked = dontAskSession,
+                        title = stringResource(R.string.dont_ask_again_session),
+                        onCheckedChange = { dontAskSession = it },
+                    )
+                    DialogCardDivider()
+                    DialogCheckRow(
+                        checked = skipTrash,
+                        title = stringResource(R.string.skip_trash_delete_direct),
+                        onCheckedChange = { skipTrash = it },
+                    )
                 }
             }
         } else null,
         confirmButton = {
             TextButton(onClick = { onConfirm(dontAskSession, skipTrash) }) {
-                Text(stringResource(R.string.action_yes))
+                Text(
+                    text = stringResource(R.string.action_yes),
+                    color = if (inTrash || skipTrash) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
             }
         },
         dismissButton = {
@@ -333,140 +338,43 @@ fun RenameDialog(
                         Spacer(Modifier.height(16.dp))
                     }
 
-                    // Radio 3: Replace name (Zamień nazwę)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { simpleMode = 2 }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        RadioButton(
+                    DialogCard {
+                        DialogRadioRow(
                             selected = simpleMode == 2,
+                            title = stringResource(R.string.rename_replace),
+                            subtitle = stringResource(R.string.rename_replace_hint),
                             onClick = { simpleMode = 2 },
                         )
-                        Column {
-                            Text(
-                                text = stringResource(R.string.rename_replace),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.rename_replace_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    // Radio 1: Add after name (Append)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { simpleMode = 0 }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        RadioButton(
+                        DialogCardDivider()
+                        DialogRadioRow(
                             selected = simpleMode == 0,
+                            title = stringResource(R.string.rename_append),
+                            subtitle = stringResource(R.string.rename_append_hint),
                             onClick = { simpleMode = 0 },
                         )
-                        Column {
-                            Text(
-                                text = stringResource(R.string.rename_append),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.rename_append_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    // Radio 2: Add before name (Prepend)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { simpleMode = 1 }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        RadioButton(
+                        DialogCardDivider()
+                        DialogRadioRow(
                             selected = simpleMode == 1,
+                            title = stringResource(R.string.rename_prepend),
+                            subtitle = stringResource(R.string.rename_prepend_hint),
                             onClick = { simpleMode = 1 },
                         )
-                        Column {
-                            Text(
-                                text = stringResource(R.string.rename_prepend),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.rename_prepend_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    // Radio 4: Swap names (only 2 items)
-                    if (canSwap) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { simpleMode = 3 }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            RadioButton(
+                        if (canSwap) {
+                            DialogCardDivider()
+                            DialogRadioRow(
                                 selected = simpleMode == 3,
+                                title = stringResource(R.string.rename_swap),
                                 onClick = { simpleMode = 3 },
                             )
-                            Text(
-                                text = stringResource(R.string.rename_swap),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
                         }
-                    }
-
-                    // Radio 5: Reverse order (1↔N, 2↔N-1, …)
-                    if (canReverseOrder) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { simpleMode = 4 }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            RadioButton(
+                        if (canReverseOrder) {
+                            DialogCardDivider()
+                            DialogRadioRow(
                                 selected = simpleMode == 4,
+                                title = stringResource(R.string.rename_reverse_order),
+                                subtitle = stringResource(R.string.rename_reverse_order_hint),
                                 onClick = { simpleMode = 4 },
                             )
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.rename_reverse_order),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = stringResource(R.string.rename_reverse_order_hint),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                         }
                     }
                 } else {
@@ -481,25 +389,27 @@ fun RenameDialog(
                             )
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
 
                     Spacer(Modifier.height(14.dp))
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(stringResource(R.string.rename_pattern_legend_y), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Text(stringResource(R.string.rename_pattern_legend_m_cap), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Text(stringResource(R.string.rename_pattern_legend_d), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Text(stringResource(R.string.rename_pattern_legend_h), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Text(stringResource(R.string.rename_pattern_legend_m), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Text(stringResource(R.string.rename_pattern_legend_s), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                        Text(stringResource(R.string.rename_pattern_legend_i), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    DialogCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(stringResource(R.string.rename_pattern_legend_y), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.rename_pattern_legend_m_cap), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.rename_pattern_legend_d), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.rename_pattern_legend_h), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.rename_pattern_legend_m), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.rename_pattern_legend_s), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.rename_pattern_legend_i), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
 
@@ -616,28 +526,46 @@ fun RenameFolderDialog(
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp, vertical = 20.dp),
             ) {
-                Text(
-                    text = title ?: stringResource(R.string.rename_folder_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(16.dp))
-                OutlinedTextField(
-                    value = textValue,
-                    onValueChange = { textValue = it },
-                    label = { Text(stringResource(R.string.folder_name)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
-                )
-                if (note != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    DialogIconBadge(
+                        icon = if (title != null) Icons.Rounded.CreateNewFolder else Icons.Rounded.Edit,
+                        highlighted = true,
                     )
+                    Text(
+                        text = title ?: stringResource(R.string.rename_folder_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                DialogCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = textValue,
+                            onValueChange = { textValue = it },
+                            label = { Text(stringResource(R.string.folder_name)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester),
+                        )
+                        if (note != null) {
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(20.dp))
                 Row(
@@ -825,6 +753,7 @@ fun SortDialog(
     onApply: (SortSpec, Boolean, Boolean) -> Unit,
     onStripPriority: (() -> Unit)? = null,
     onDismiss: () -> Unit,
+    onActionCompleted: () -> Unit = onDismiss,
 ) {
     var draft by remember { mutableStateOf(sortSpec) }
     var draftOnly by remember { mutableStateOf(folderSortOnly) }
@@ -832,7 +761,12 @@ fun SortDialog(
     var showingExtras by remember { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (showingExtras) showingExtras = false else onDismiss()
+        },
+        icon = if (!showingExtras) {
+            { Icon(Icons.Rounded.SwapVert, contentDescription = null) }
+        } else null,
         title = {
             if (!showingExtras) {
                 Text(
@@ -859,152 +793,72 @@ fun SortDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (!showingExtras) {
-                    SortField.entries.forEach { field ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { draft = draft.copy(field = field) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
+                    DialogCard {
+                        SortField.entries.forEachIndexed { index, field ->
+                            if (index > 0) DialogCardDivider()
+                            DialogRadioRow(
                                 selected = draft.field == field,
+                                title = stringResource(sortFieldLabel(field)),
+                                icon = sortFieldIcon(field),
                                 onClick = { draft = draft.copy(field = field) },
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(sortFieldLabel(field)),
-                                style = MaterialTheme.typography.bodyLarge,
                             )
                         }
                     }
 
                     if (draft.field != SortField.RANDOM) {
-                        androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { draft = draft.copy(order = SortOrder.ASCENDING) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
+                        DialogCard {
+                            DialogRadioRow(
                                 selected = draft.order == SortOrder.ASCENDING,
+                                title = stringResource(R.string.sort_asc),
+                                icon = Icons.Rounded.ArrowUpward,
                                 onClick = { draft = draft.copy(order = SortOrder.ASCENDING) },
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.sort_asc),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { draft = draft.copy(order = SortOrder.DESCENDING) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
+                            DialogCardDivider()
+                            DialogRadioRow(
                                 selected = draft.order == SortOrder.DESCENDING,
+                                title = stringResource(R.string.sort_desc),
+                                icon = Icons.Rounded.ArrowDownward,
                                 onClick = { draft = draft.copy(order = SortOrder.DESCENDING) },
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.sort_desc),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
                         }
                     }
 
-                    androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { draftOnly = !draftOnly }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
+                    DialogCard(highlighted = draftOnly) {
+                        DialogCheckRow(
                             checked = draftOnly,
+                            title = stringResource(R.string.sort_only_this_folder),
+                            description = stringResource(R.string.sort_grouping_hint),
                             onCheckedChange = { draftOnly = it },
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.sort_only_this_folder),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
                     }
-
-                    Text(
-                        text = stringResource(R.string.sort_grouping_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 4.dp),
-                    )
                 } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { forceSort = !forceSort }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
+                    DialogCard(highlighted = forceSort) {
+                        DialogCheckRow(
                             checked = forceSort,
+                            title = stringResource(R.string.sort_force),
+                            description = stringResource(
+                                if (hasContentOrder) R.string.sort_force_hint_active else R.string.sort_force_hint,
+                            ),
                             onCheckedChange = { forceSort = it },
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.sort_force),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
                     }
-                    Text(
-                        text = stringResource(
-                            if (hasContentOrder) R.string.sort_force_hint_active else R.string.sort_force_hint,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 48.dp, top = 0.dp, bottom = 8.dp),
-                    )
 
                     if (onStripPriority != null) {
-                        androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
+                        DialogCard {
+                            DialogActionRow(
+                                icon = Icons.Rounded.CleaningServices,
+                                title = stringResource(R.string.strip_priority_title),
+                                subtitle = stringResource(R.string.strip_priority_desc),
+                                highlighted = true,
+                                onClick = {
                                     onStripPriority()
-                                    onDismiss()
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CleaningServices,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                    onActionCompleted()
+                                },
                             )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.strip_priority_title),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                Text(
-                                    text = stringResource(R.string.strip_priority_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                         }
                     }
                 }
@@ -1031,7 +885,7 @@ fun SortDialog(
                 TextButton(
                     onClick = {
                         onApply(draft, draftOnly, forceSort)
-                        onDismiss()
+                        onActionCompleted()
                     },
                 ) {
                     Text(stringResource(R.string.action_ok))
@@ -1040,6 +894,15 @@ fun SortDialog(
         },
         dismissButton = null,
     )
+}
+
+private fun sortFieldIcon(field: SortField) = when (field) {
+    SortField.NAME -> Icons.Rounded.SortByAlpha
+    SortField.PATH -> Icons.Rounded.Folder
+    SortField.SIZE -> Icons.Rounded.DataUsage
+    SortField.DATE_MODIFIED -> Icons.Rounded.Schedule
+    SortField.DATE_TAKEN -> Icons.Rounded.CalendarToday
+    SortField.RANDOM -> Icons.Rounded.Shuffle
 }
 
 fun sortFieldLabel(field: SortField): Int = when (field) {
@@ -1063,6 +926,7 @@ fun SetAsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
         title = {
             Text(
                 text = stringResource(R.string.set_as_dialog_title),
@@ -1075,49 +939,55 @@ fun SetAsDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                SetAsOptionRow(
-                    icon = Icons.Rounded.Wallpaper,
-                    title = stringResource(R.string.wallpaper_home),
-                    onClick = {
-                        onSetWallpaperHome()
-                        onDismiss()
-                    },
-                )
-                SetAsOptionRow(
-                    icon = Icons.Rounded.Lock,
-                    title = stringResource(R.string.wallpaper_lock),
-                    onClick = {
-                        onSetWallpaperLock()
-                        onDismiss()
-                    },
-                )
-                SetAsOptionRow(
-                    icon = Icons.Rounded.PhoneAndroid,
-                    title = stringResource(R.string.wallpaper_both),
-                    onClick = {
-                        onSetWallpaperBoth()
-                        onDismiss()
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                SetAsOptionRow(
-                    icon = Icons.Rounded.AccountCircle,
-                    title = stringResource(R.string.set_as_contact),
-                    onClick = {
-                        onSetContact()
-                        onDismiss()
-                    },
-                )
-                SetAsOptionRow(
-                    icon = Icons.Rounded.Settings,
-                    title = stringResource(R.string.set_as_system),
-                    onClick = {
-                        onSetSystem()
-                        onDismiss()
-                    },
-                )
+                DialogCard {
+                    DialogActionRow(
+                        icon = Icons.Rounded.Wallpaper,
+                        title = stringResource(R.string.wallpaper_home),
+                        onClick = {
+                            onSetWallpaperHome()
+                            onDismiss()
+                        },
+                    )
+                    DialogCardDivider()
+                    DialogActionRow(
+                        icon = Icons.Rounded.Lock,
+                        title = stringResource(R.string.wallpaper_lock),
+                        onClick = {
+                            onSetWallpaperLock()
+                            onDismiss()
+                        },
+                    )
+                    DialogCardDivider()
+                    DialogActionRow(
+                        icon = Icons.Rounded.PhoneAndroid,
+                        title = stringResource(R.string.wallpaper_both),
+                        onClick = {
+                            onSetWallpaperBoth()
+                            onDismiss()
+                        },
+                    )
+                }
+                DialogCard {
+                    DialogActionRow(
+                        icon = Icons.Rounded.AccountCircle,
+                        title = stringResource(R.string.set_as_contact),
+                        onClick = {
+                            onSetContact()
+                            onDismiss()
+                        },
+                    )
+                    DialogCardDivider()
+                    DialogActionRow(
+                        icon = Icons.Rounded.Settings,
+                        title = stringResource(R.string.set_as_system),
+                        onClick = {
+                            onSetSystem()
+                            onDismiss()
+                        },
+                    )
+                }
             }
         },
         confirmButton = {},
@@ -1127,41 +997,6 @@ fun SetAsDialog(
             }
         },
     )
-}
-
-@Composable
-private fun SetAsOptionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = Color.Transparent,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp),
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-    }
 }
 
 @Composable
@@ -1386,6 +1221,7 @@ fun DecryptFolderDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.LockOpen, contentDescription = null) },
         title = {
             Text(
                 text = stringResource(R.string.decrypt_folder_dialog_title),
@@ -1394,18 +1230,31 @@ fun DecryptFolderDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = folderName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = stringResource(R.string.decrypt_folder_dialog_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            DialogCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DialogIconBadge(icon = Icons.Rounded.Folder, highlighted = true)
+                        Text(
+                            text = folderName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.decrypt_folder_dialog_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {

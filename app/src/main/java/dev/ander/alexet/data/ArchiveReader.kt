@@ -151,6 +151,9 @@ object ArchiveReader {
         var stopped = false
         var done = 0L
         var lastPercent = -2
+        // Shared copy buffer + periodic usableSpace check across entries (instead of statvfs per small file).
+        val sharedBuffer = ByteArray(64 * 1024)
+        var nextGlobalSpaceCheck = 0L
         fun report() {
             val percent = if (totalBytes > 0) (done * 100 / totalBytes).toInt().coerceIn(0, 100) else -1
             if (percent != lastPercent) {
@@ -179,9 +182,24 @@ object ArchiveReader {
                 skipped++
                 return true
             }
+            val checkSpaceNow = done >= nextGlobalSpaceCheck || size >= SPACE_CHECK_BYTES
+            if (checkSpaceNow) {
+                nextGlobalSpaceCheck = done + SPACE_CHECK_BYTES
+            }
             val before = done
             val ok = try {
-                stream.use { copy(it, target, size, {}, isCancelled, onBytes = { n -> done += n; report() }) }
+                stream.use {
+                    copy(
+                        it,
+                        target,
+                        size,
+                        {},
+                        isCancelled,
+                        onBytes = { n -> done += n; report() },
+                        buffer = sharedBuffer,
+                        checkInitialSpace = checkSpaceNow,
+                    )
+                }
             } catch (e: Throwable) {
                 // A damaged or encrypted entry: no half-written file is left behind.
                 target.delete()
@@ -297,14 +315,15 @@ object ArchiveReader {
         onProgress: (Int) -> Unit,
         isCancelled: () -> Boolean,
         onBytes: (Int) -> Unit = {},
+        buffer: ByteArray = ByteArray(64 * 1024),
+        checkInitialSpace: Boolean = true,
     ): Boolean {
         // The phone's own storage must not fill up: a huge (or lying) entry stops in time.
         val dir = target.absoluteFile.parentFile
-        if (dir != null && size > 0 && dir.usableSpace < size + MIN_FREE_BYTES) {
+        if (checkInitialSpace && dir != null && size > 0 && dir.usableSpace < size + MIN_FREE_BYTES) {
             AppLog.w("ArchiveReader", "Not enough space to unpack ${target.name} ($size bytes)")
             return false
         }
-        val buffer = ByteArray(64 * 1024)
         var done = 0L
         var lastPercent = -1
         var nextSpaceCheck = SPACE_CHECK_BYTES
@@ -386,8 +405,15 @@ object ArchiveReader {
 
     private fun openTar(file: File, gzip: Boolean): TarArchiveInputStream {
         val raw: InputStream = BufferedInputStream(FileInputStream(file), 64 * 1024)
-        val source = if (gzip) GzipCompressorInputStream(raw, true) else raw
-        return TarArchiveInputStream(source)
+        var source: InputStream = raw
+        return try {
+            if (gzip) source = GzipCompressorInputStream(raw, true)
+            TarArchiveInputStream(source)
+        } catch (e: Throwable) {
+            runCatching { source.close() }
+            if (source !== raw) runCatching { raw.close() }
+            throw e
+        }
     }
 
     private fun listTar(file: File, gzip: Boolean): Listing = openTar(file, gzip).use { tar ->

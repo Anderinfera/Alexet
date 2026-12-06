@@ -96,7 +96,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
-import androidx.media3.ui.PlayerView
 import dev.ander.alexet.R
 import dev.ander.alexet.data.GalleryMedia
 import dev.ander.alexet.data.ImageEditEngine
@@ -230,7 +229,9 @@ fun VideoEditorPane(
     // Internal ExoPlayer for live preview
     val exoPlayer = remember {
         object : androidx.compose.runtime.RememberObserver {
-            val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext).build().apply {
+            val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+                .setLoadControl(dev.ander.alexet.ui.player.localLoadControl(isAudio = false))
+                .build().apply {
                 repeatMode = Player.REPEAT_MODE_OFF
             }
             private var released = false
@@ -371,6 +372,7 @@ fun VideoEditorPane(
                     val targetSeek = (clip.startTrimMs + (localOffsetMs * clip.speed).toLong()).coerceIn(minSeek, maxSeek)
                     // While the finger drags: the nearest keyframe, shown at once (an exact seek
                     // decodes from the keyframe on every move). Let go: the exact frame.
+                    exoPlayer.setScrubbingModeEnabled(state.isScrubbing)
                     exoPlayer.setSeekParameters(if (state.isScrubbing) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
                     exoPlayer.seekTo(targetSeek)
                 }
@@ -379,11 +381,11 @@ fun VideoEditorPane(
         }
     }
 
-    // Smooth 60FPS Playback loop: advances through timeline gaps as silence/black, then the next clip
+    // Smooth vsync-aligned playback loop: advances through timeline gaps as silence/black, then the next clip
     LaunchedEffect(state.isPlaying) {
         var lastTick = android.os.SystemClock.elapsedRealtime()
         while (state.isPlaying && isActive) {
-            delay(16) // ~60fps
+            androidx.compose.runtime.withFrameNanos { }
             val now = android.os.SystemClock.elapsedRealtime()
             val dt = (now - lastTick).coerceIn(0L, 80L)
             lastTick = now
@@ -1030,7 +1032,9 @@ internal class LazyExtraPlayer(private val context: Context) : androidx.compose.
     /** Null once the editor is gone. */
     fun get(): ExoPlayer? {
         if (released) return null
-        return created ?: ExoPlayer.Builder(context).build().apply {
+        return created ?: ExoPlayer.Builder(context)
+            .setLoadControl(dev.ander.alexet.ui.player.localLoadControl(isAudio = true))
+            .build().apply {
             repeatMode = Player.REPEAT_MODE_OFF
         }.also { created = it }
     }

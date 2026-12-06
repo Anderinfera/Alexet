@@ -117,6 +117,7 @@ private fun Rect.touches(other: Rect): Boolean {
  * Grid tiles' layout coordinates by id. Their window bounds are worked out only when a gesture
  * reads them: kept as rects, every tile computed its bounds on every scroll frame.
  */
+@androidx.compose.runtime.Stable
 class TileBounds {
     private val coords = mutableMapOf<Long, LayoutCoordinates>()
 

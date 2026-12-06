@@ -599,10 +599,12 @@ private fun FolderPane(
     val pulse = rememberPanePulse(pulseHighlight)
     val pulseAlpha = if (inSplit) 0f else pulse
     val pulseColor = MaterialTheme.colorScheme.primary
+    // A background picture of the files shows through the pane.
+    val paneColor = if (uiState.settings.background.content.isSet) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(paneColor)
             .then(
                 if (hovered) {
                     Modifier.border(3.dp, MaterialTheme.colorScheme.primary)
@@ -713,10 +715,13 @@ private fun visualFolderIds(
     hoveredSlot: Int,
     draggingFolderId: Long,
 ): List<Long> {
-    val existing = openIds.filter { it != draggingFolderId }
     val preview = dragKind == DragKind.FOLDER &&
         hoveredSlot >= 0 &&
         draggingFolderId != AlbumIds.NONE
+    if (!preview && (draggingFolderId == AlbumIds.NONE || draggingFolderId !in openIds)) {
+        return openIds
+    }
+    val existing = if (draggingFolderId == AlbumIds.NONE) openIds else openIds.filter { it != draggingFolderId }
     if (!preview) return existing
     return when (hoveredSlot) {
         SLOT_MIDDLE ->

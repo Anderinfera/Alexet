@@ -1,6 +1,8 @@
 package dev.ander.alexet.data.smartsearch
 
-import java.util.PriorityQueue
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -30,21 +32,29 @@ fun FloatArray.normalizedL2(): FloatArray {
  * Every indexed image's embedding in memory (int8, ~0.8 KB each), searched by brute force:
  * the cosine of L2-normalized vectors is their dot product.
  */
-class SmartIndex(val dim: Int) {
+class SmartIndex(val dim: Int, initialCapacity: Int = INITIAL) {
     class Hit(val id: Long, val score: Float)
 
-    private var ids = LongArray(INITIAL)
-    private var vecs = ByteArray(INITIAL * dim)
-    private var scales = FloatArray(INITIAL)
-    private val slotOf = HashMap<Long, Int>()
+    private val lock = ReentrantReadWriteLock()
+    private val startCap = initialCapacity.coerceAtLeast(INITIAL)
+    private var ids = LongArray(startCap)
+    private var vecs = ByteArray(startCap * dim)
+    private var scales = FloatArray(startCap)
+    private val slotOf = HashMap<Long, Int>(startCap)
+    @Volatile
     var size = 0
         private set
 
-    @Synchronized
-    fun contains(id: Long): Boolean = id in slotOf
+    fun contains(id: Long): Boolean = lock.read { id in slotOf }
 
-    @Synchronized
-    fun put(id: Long, v: QuantizedVector) {
+    fun get(id: Long): QuantizedVector? = lock.read {
+        val slot = slotOf[id] ?: return null
+        val copy = ByteArray(dim)
+        System.arraycopy(vecs, slot * dim, copy, 0, dim)
+        QuantizedVector(copy, scales[slot])
+    }
+
+    fun put(id: Long, v: QuantizedVector) = lock.write {
         require(v.vec.size == dim) { "Vector size ${v.vec.size}, expected $dim" }
         val slot = slotOf[id] ?: run {
             ensureCapacity(size + 1)
@@ -57,60 +67,110 @@ class SmartIndex(val dim: Int) {
         scales[slot] = v.scale
     }
 
-    @Synchronized
     fun remove(id: Long) {
-        val slot = slotOf.remove(id) ?: return
-        val last = --size
-        if (slot != last) {
-            ids[slot] = ids[last]
-            scales[slot] = scales[last]
-            System.arraycopy(vecs, last * dim, vecs, slot * dim, dim)
-            slotOf[ids[slot]] = slot
-        }
-    }
-
-    @Synchronized
-    fun clear() {
-        slotOf.clear()
-        size = 0
-    }
-
-    @Synchronized
-    fun ids(): Set<Long> = HashSet(slotOf.keys)
-
-    /** The [limit] best matches of a normalized [query] among the ids [allowed] accepts, best first. */
-    @Synchronized
-    fun search(query: FloatArray, limit: Int, minScore: Float = -1f, allowed: ((Long) -> Boolean)? = null): List<Hit> {
-        require(query.size == dim)
-        if (limit <= 0) return emptyList()
-        val heap = PriorityQueue<Hit>(limit + 1, compareBy { it.score })
-        for (slot in 0 until size) {
-            val id = ids[slot]
-            if (allowed != null && !allowed(id)) continue
-            var dot = 0f
-            val base = slot * dim
-            for (i in 0 until dim) dot += query[i] * vecs[base + i]
-            val score = dot * scales[slot]
-            if (score < minScore) continue
-            if (heap.size < limit) {
-                heap += Hit(id, score)
-            } else if (score > heap.peek()!!.score) {
-                heap.poll()
-                heap += Hit(id, score)
+        lock.write {
+            val slot = slotOf.remove(id) ?: return
+            val last = --size
+            if (slot != last) {
+                ids[slot] = ids[last]
+                scales[slot] = scales[last]
+                System.arraycopy(vecs, last * dim, vecs, slot * dim, dim)
+                slotOf[ids[slot]] = slot
             }
         }
-        return heap.sortedByDescending { it.score }
+    }
+
+    fun clear() = lock.write {
+        slotOf.clear()
+        size = 0
+        if (ids.size > INITIAL) {
+            ids = LongArray(INITIAL)
+            vecs = ByteArray(INITIAL * dim)
+            scales = FloatArray(INITIAL)
+        }
+    }
+
+    fun ids(): Set<Long> = lock.read { HashSet(slotOf.keys) }
+
+    /** The [limit] best matches of a normalized [query] among the ids [allowed] accepts, best first. */
+    fun search(query: FloatArray, limit: Int, minScore: Float = -1f, allowed: ((Long) -> Boolean)? = null): List<Hit> = lock.read {
+        require(query.size == dim)
+        if (limit <= 0 || size == 0) return emptyList()
+        // Primitive min-heap avoids allocating a Hit object for every candidate above minScore.
+        val cap = minOf(limit, size)
+        val heapIds = LongArray(cap)
+        val heapScores = FloatArray(cap)
+        var heapSize = 0
+        val d = dim
+        val limit4 = d and 3.inv()
+        val idsArr = ids
+        val vecsArr = vecs
+        val scalesArr = scales
+        for (slot in 0 until size) {
+            val id = idsArr[slot]
+            if (allowed != null && !allowed(id)) continue
+            var a0 = 0f
+            var a1 = 0f
+            var a2 = 0f
+            var a3 = 0f
+            val base = slot * d
+            var i = 0
+            while (i < limit4) {
+                a0 += query[i] * vecsArr[base + i]
+                a1 += query[i + 1] * vecsArr[base + i + 1]
+                a2 += query[i + 2] * vecsArr[base + i + 2]
+                a3 += query[i + 3] * vecsArr[base + i + 3]
+                i += 4
+            }
+            var dot = (a0 + a1) + (a2 + a3)
+            while (i < d) {
+                dot += query[i] * vecsArr[base + i]
+                i++
+            }
+            val score = dot * scalesArr[slot]
+            if (score < minScore) continue
+            if (heapSize < cap) {
+                var pos = heapSize++
+                while (pos > 0) {
+                    val parent = (pos - 1) ushr 1
+                    if (heapScores[parent] <= score) break
+                    heapScores[pos] = heapScores[parent]
+                    heapIds[pos] = heapIds[parent]
+                    pos = parent
+                }
+                heapScores[pos] = score
+                heapIds[pos] = id
+            } else if (score > heapScores[0]) {
+                var pos = 0
+                val half = heapSize ushr 1
+                while (pos < half) {
+                    var child = (pos shl 1) + 1
+                    val right = child + 1
+                    if (right < heapSize && heapScores[right] < heapScores[child]) child = right
+                    if (score <= heapScores[child]) break
+                    heapScores[pos] = heapScores[child]
+                    heapIds[pos] = heapIds[child]
+                    pos = child
+                }
+                heapScores[pos] = score
+                heapIds[pos] = id
+            }
+        }
+        val out = ArrayList<Hit>(heapSize)
+        for (k in 0 until heapSize) out += Hit(heapIds[k], heapScores[k])
+        out.sortByDescending { it.score }
+        out
     }
 
     /** A copy of every entry, for work that takes long (the index keeps being updated meanwhile). */
-    @Synchronized
-    fun snapshot(): dev.ander.alexet.data.DuplicateFinder.Embeddings =
+    fun snapshot(): dev.ander.alexet.data.DuplicateFinder.Embeddings = lock.read {
         dev.ander.alexet.data.DuplicateFinder.Embeddings(
             ids = ids.copyOf(size),
             vectors = vecs.copyOf(size * dim),
             scales = scales.copyOf(size),
             dim = dim,
         )
+    }
 
     private fun ensureCapacity(n: Int) {
         if (n <= ids.size) return

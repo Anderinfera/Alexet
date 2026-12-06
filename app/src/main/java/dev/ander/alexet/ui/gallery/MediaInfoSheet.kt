@@ -105,8 +105,26 @@ fun MediaInfoSheet(
 @Composable
 internal fun SingleFileInfo(item: GalleryMedia) {
     val context = LocalContext.current
-    val resolution = rememberResolution(item)
-    val durationMs = rememberDurationMs(item)
+    val initialRes = if (item.width > 0 && item.height > 0) item.width to item.height else null
+    val initialDur = if (item.durationMs > 0L) item.durationMs else 0L
+    // Single MediaMetadataRetriever pass when a video lacks both resolution and duration.
+    val resolved by produceState(initialValue = initialRes to initialDur, key1 = item.id) {
+        val needRes = item.width <= 0 || item.height <= 0
+        val needDur = item.isVideo && item.durationMs <= 0L
+        if (!needRes && !needDur) {
+            value = initialRes to initialDur
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            if (item.isVideo) {
+                resolveVideoDimensionsAndDuration(context, item, initialRes, initialDur)
+            } else {
+                resolveMediaDimensions(context, item) to initialDur
+            }
+        }
+    }
+    val resolution = resolved.first
+    val durationMs = resolved.second
 
     // A tap copies the name (with its extension) to the clipboard.
     Text(
@@ -606,6 +624,34 @@ private fun resolveVideoDuration(context: Context, item: GalleryMedia): Long {
     }
 }
 
+private fun resolveVideoDimensionsAndDuration(
+    context: Context,
+    item: GalleryMedia,
+    knownRes: Pair<Int, Int>?,
+    knownDur: Long,
+): Pair<Pair<Int, Int>?, Long> {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        dev.ander.alexet.data.Mp4MetaRepair.setDataSource(retriever, context, item.absolutePath, item.uri)
+        val res = knownRes ?: run {
+            val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            if (w > 0 && h > 0) {
+                if (rotation == 90 || rotation == 270) h to w else w to h
+            } else null
+        }
+        val dur = if (knownDur > 0L) knownDur else {
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        }
+        res to dur
+    } catch (_: Throwable) {
+        knownRes to knownDur
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
 /** One folder: its whole path, files, size, the oldest file's date and when it was last opened here. */
 @Composable
 private fun SingleAlbumInfo(album: Album, details: FolderDetails?, sizeBytes: Long?) {
@@ -716,8 +762,23 @@ private fun InfoRow(label: String, value: String) {
 /** "Rozmiar: 177,6 KB" (a label written with its own colon keeps one). */
 internal fun infoLine(label: String, value: String): String = "${label.trimEnd(':', ' ')}: $value"
 
-private fun formatDate(ms: Long): String =
-    if (ms <= 0L) "—" else DateFormat.getDateTimeInstance().format(Date(ms))
+private val cachedDateFormat = object : ThreadLocal<Pair<Locale, DateFormat>>() {
+    override fun initialValue(): Pair<Locale, DateFormat> {
+        val loc = Locale.getDefault()
+        return loc to DateFormat.getDateTimeInstance(DateFormat.DEFAULT, DateFormat.DEFAULT, loc)
+    }
+}
+
+private fun formatDate(ms: Long): String {
+    if (ms <= 0L) return "—"
+    val loc = Locale.getDefault()
+    var pair = cachedDateFormat.get()
+    if (pair == null || pair.first != loc) {
+        pair = loc to DateFormat.getDateTimeInstance(DateFormat.DEFAULT, DateFormat.DEFAULT, loc)
+        cachedDateFormat.set(pair)
+    }
+    return pair.second.format(Date(ms))
+}
 
 private fun formatModifiedWithTaken(item: GalleryMedia): String {
     val modified = formatDate(item.dateModifiedMs)

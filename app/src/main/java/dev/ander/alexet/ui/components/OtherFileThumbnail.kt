@@ -133,8 +133,10 @@ fun OtherFileThumbnail(media: GalleryMedia, modifier: Modifier = Modifier) {
             ImageRequest.Builder(context)
                 .data(OtherFilePreview(path))
                 .memoryCacheKey(key)
+                .diskCacheKey(key)
                 .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .precision(coil3.size.Precision.INEXACT)
                 .size(Size(PREVIEW_PX, PREVIEW_PX))
                 .build()
         }
@@ -227,15 +229,25 @@ private val previewPermits = Semaphore(2)
 class OtherFilePreviewFetcher(
     private val data: OtherFilePreview,
     private val options: Options,
+    private val diskCache: Lazy<coil3.disk.DiskCache?>,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
         val file = File(data.path)
         if (!file.isFile) return@withContext null
         val size = maxOf(options.size.width.pxOrElse { PREVIEW_PX }, options.size.height.pxOrElse { PREVIEW_PX })
             .coerceIn(96, 768)
+        val diskKey = options.diskCacheKey
+        val cache = if (diskKey != null) diskCache.value else null
+        if (cache != null && diskKey != null && options.diskCachePolicy.readEnabled) {
+            val cached = ThumbDiskCache.read(cache, diskKey, isVideo = true, sizePx = size)
+            if (cached != null) {
+                return@withContext ImageFetchResult(image = cached.asImage(), isSampled = false, dataSource = DataSource.DISK)
+            }
+        }
+        val kind = OtherFiles.kindOf(file.name)
         val bitmap = previewPermits.withPermit {
             runCatching {
-                when (OtherFiles.kindOf(file.name)) {
+                when (kind) {
                     OtherFiles.Kind.PDF -> pdfFirstPage(file, size)
                     OtherFiles.Kind.APP -> apkIcon(options.context, file, size)
                     OtherFiles.Kind.TEXT, OtherFiles.Kind.CODE -> textLines(file, size)
@@ -243,7 +255,12 @@ class OtherFilePreviewFetcher(
                 }
             }.getOrNull()
         } ?: return@withContext null
-        ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.DISK)
+        if (cache != null && diskKey != null && options.diskCachePolicy.writeEnabled &&
+            (kind == OtherFiles.Kind.PDF || kind == OtherFiles.Kind.APP)
+        ) {
+            ThumbDiskCache.write(cache, diskKey, bitmap)
+        }
+        ImageFetchResult(image = bitmap.asImage(), isSampled = false, dataSource = DataSource.DISK)
     }
 
     private fun pdfFirstPage(file: File, size: Int): Bitmap? =
@@ -315,7 +332,7 @@ class OtherFilePreviewFetcher(
 
     class Factory : Fetcher.Factory<OtherFilePreview> {
         override fun create(data: OtherFilePreview, options: Options, imageLoader: ImageLoader): Fetcher =
-            OtherFilePreviewFetcher(data, options)
+            OtherFilePreviewFetcher(data, options, lazy { imageLoader.diskCache })
     }
 }
 

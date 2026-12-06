@@ -287,11 +287,13 @@ object SecureFolderManager {
     fun unlockFolder(dir: File, key: SecretKey) {
         val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath).trimEnd('/')
         val absolute = dir.absolutePath.trimEnd('/')
-        activeKeys[canonical] = key
-        activeKeys[absolute] = key
-        activeKeys[dir.path.trimEnd('/')] = key
-        unlockedBucketIds += NomediaScanner.syntheticBucketId(canonical)
-        _unlockedFolderPaths.update { it + canonical + absolute }
+        synchronized(lockStateLock) {
+            activeKeys[canonical] = key
+            activeKeys[absolute] = key
+            activeKeys[dir.path.trimEnd('/')] = key
+            unlockedBucketIds += NomediaScanner.syntheticBucketId(canonical)
+            _unlockedFolderPaths.update { it + canonical + absolute }
+        }
         registerKnownSecurePath(canonical)
     }
 
@@ -915,12 +917,11 @@ object SecureFolderManager {
             val dir = File(path)
             if (!dir.isDirectory || !isFolderSecure(dir)) continue
             synchronized(folderLock(dir)) {
-                val files = dir.listFiles().orEmpty()
-                for (file in files) {
-                    if (!file.isFile) continue
-                    if (file.name.endsWith(TEMP_ENC_SUFFIX) || file.name.endsWith(TEMP_DEC_SUFFIX)) {
-                        file.delete()
-                    }
+                val names = dir.list().orEmpty()
+                for (name in names) {
+                    if (!name.endsWith(TEMP_ENC_SUFFIX) && !name.endsWith(TEMP_DEC_SUFFIX)) continue
+                    val file = File(dir, name)
+                    if (file.isFile) file.delete()
                 }
             }
         }

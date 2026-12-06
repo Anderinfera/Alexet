@@ -27,7 +27,7 @@ class EncryptedVideoDataSource(
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         transferInitializing(dataSpec)
-        val r = EncryptedFormat.openRandomAccess(file, key)
+        val r = EncryptedFormat.openRandomAccess(file, key, cachedChunks = 3)
             ?: throw java.io.IOException("Not a chunked encrypted file")
         // Checked before the reader is kept: a failed open closes it here, and close() then has no
         // "transfer ended" without a "transfer started".
@@ -70,7 +70,8 @@ class EncryptedVideoDataSource(
 
     companion object {
         /** True when [file] can be streamed this way (version 2 format). */
+        @Suppress("UNUSED_PARAMETER")
         fun canStream(file: File, key: SecretKey): Boolean =
-            runCatching { EncryptedFormat.openRandomAccess(file, key)?.also { it.close() } != null }.getOrDefault(false)
+            runCatching { EncryptedFormat.isChunked(file) }.getOrDefault(false)
     }
 }

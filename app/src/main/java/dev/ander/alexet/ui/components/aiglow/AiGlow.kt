@@ -149,7 +149,7 @@ private const val GLOW_FADE_OUT_MS = 700
  * duration and lit again when [trigger] changes (a new search).
  */
 @Composable
-fun rememberEffectStrength(config: AiEffectsConfig, effect: AiEffect, active: Boolean, trigger: Any? = null): State<Float> {
+fun rememberEffectStrength(config: AiEffectsConfig, effect: AiEffect, active: Boolean, trigger: Int = 0): State<Float> {
     val style = config.style(effect)
     val timed = config.isTimed(effect)
     val strength = remember { Animatable(0f) }
@@ -301,7 +301,7 @@ fun AiCurtainGlow(
     config: AiEffectsConfig,
     active: Boolean,
     modifier: Modifier = Modifier,
-    trigger: Any? = null,
+    trigger: Int = 0,
     loop: Boolean = false,
 ) {
     val style = config.style(AiEffect.SEARCH_BACKGROUND)

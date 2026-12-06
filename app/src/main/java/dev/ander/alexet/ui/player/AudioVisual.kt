@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
@@ -82,8 +83,11 @@ private class AudioInfo(
 )
 
 private val LOSSLESS = setOf("flac", "wav", "alac", "aiff", "aif")
+private val audioInfoCache = android.util.LruCache<String, AudioInfo>(8)
 
 private fun readAudioInfo(path: String, extension: String): AudioInfo {
+    val cacheKey = "$path|$extension"
+    audioInfoCache.get(cacheKey)?.let { return it }
     val retriever = MediaMetadataRetriever()
     return try {
         retriever.setDataSource(path)
@@ -111,7 +115,9 @@ private fun readAudioInfo(path: String, extension: String): AudioInfo {
         if (extension !in LOSSLESS) {
             key(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()?.takeIf { it > 0 }?.let { parts += "${(it / 1000.0).roundToInt()} kb/s" }
         }
-        AudioInfo(title, artist, cover, parts.joinToString(" · ").ifEmpty { null })
+        AudioInfo(title, artist, cover, parts.joinToString(" · ").ifEmpty { null }).also {
+            audioInfoCache.put(cacheKey, it)
+        }
     } catch (e: Exception) {
         AudioInfo(null, null, null, null)
     } finally {
@@ -162,24 +168,27 @@ fun AudioVisual(
         Array(bars) { floatArrayOf(0.9f + r.nextFloat() * 2.6f, r.nextFloat() * 6.28f, 0.4f + r.nextFloat() * 1.3f, r.nextFloat() * 6.28f) }
     }
 
-    // Time, disc angle and the lights' sway advance only while playing.
+    // Time, disc angle and the lights' sway advance only while playing and visible (STARTED).
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var time by remember(media.id) { mutableFloatStateOf(0f) }
     var angle by remember(media.id) { mutableFloatStateOf(0f) }
     var swayPhase by remember(media.id) { mutableFloatStateOf(0f) }
-    LaunchedEffect(isPlaying, light, speed) {
+    LaunchedEffect(lifecycleOwner, isPlaying, light, speed) {
         if (!isPlaying || light) return@LaunchedEffect
-        var last = 0L
         val rate = speed.coerceIn(0.25f, 4f)
-        while (isActive) {
-            withFrameNanos { now ->
-                if (last != 0L) {
-                    val dt = (now - last) / 1_000_000_000f
-                    time += dt * rate
-                    angle = (angle + dt * 22f * rate) % 360f
-                    // One full sway (up, down, back) every LIGHT_SWAY_PERIOD_S seconds.
-                    swayPhase = (swayPhase + dt * 2f * PI.toFloat() / LIGHT_SWAY_PERIOD_S) % (2f * PI.toFloat())
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            var last = 0L
+            while (isActive) {
+                withFrameNanos { now ->
+                    if (last != 0L) {
+                        val dt = (now - last) / 1_000_000_000f
+                        time += dt * rate
+                        angle = (angle + dt * 22f * rate) % 360f
+                        // One full sway (up, down, back) every LIGHT_SWAY_PERIOD_S seconds.
+                        swayPhase = (swayPhase + dt * 2f * PI.toFloat() / LIGHT_SWAY_PERIOD_S) % (2f * PI.toFloat())
+                    }
+                    last = now
                 }
-                last = now
             }
         }
     }

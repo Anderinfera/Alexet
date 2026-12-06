@@ -62,8 +62,8 @@ val LocalVideoDurationFormat = compositionLocalOf { VideoDurationFormat.MINUTES 
 val LocalThumbnailPx = compositionLocalOf { THUMB_LIGHT_PX }
 
 const val THUMB_LIGHT_PX = 320
-private const val THUMB_MAX_PX = 768
-private const val THUMB_STEP_PX = 64
+internal const val THUMB_MAX_PX = 768
+internal const val THUMB_STEP_PX = 64
 
 /**
  * Thumbnail side for a grid of [columns] on a screen [screenWidthPx] wide: one tile in physical
@@ -78,7 +78,7 @@ fun thumbnailPx(highRes: Boolean, screenWidthPx: Int, columns: Int): Int {
 }
 
 /** Cache key suffix; empty for the light size so existing cache entries stay valid. */
-private fun thumbSizeSuffix(px: Int) = if (px == THUMB_LIGHT_PX) "" else "-s$px"
+internal fun thumbSizeSuffix(px: Int) = if (px == THUMB_LIGHT_PX) "" else "-s$px"
 
 @Composable
 fun MediaThumbnail(
@@ -108,8 +108,10 @@ fun MediaThumbnail(
     }
     val sizeSuffix = if (thumbnail) thumbSizeSuffix(thumbPx) else ""
     val coverCacheKey = "$resolvedKey-g$thumbGeneration$sizeSuffix"
+    // Asked to be made again (refresh gesture): the cache entries are gone, the tile loads anew.
+    val reload = ThumbnailReload.versionOf(media.id)
     // A cover once shown stays on its tile even after the pinned cache dropped it.
-    val shownCover = remember(coverCacheKey) { arrayOfNulls<android.graphics.Bitmap>(1) }
+    val shownCover = remember(coverCacheKey, reload) { arrayOfNulls<android.graphics.Bitmap>(1) }
     val pinnedCover = if (isFolderCover) {
         (dev.ander.alexet.data.FolderCoverCache.get(coverCacheKey, resolvedKey + sizeSuffix) ?: shownCover[0])
             ?.also { shownCover[0] = it }
@@ -134,7 +136,7 @@ fun MediaThumbnail(
     // picture is decoded, instead of a black page for 100-400 ms.
     val gridThumbKey = if (thumbnail || cacheKey != null) null
     else "thumb-${media.id}-${media.dateModifiedMs}-g${LocalFolderThumbEpoch.current}${thumbSizeSuffix(thumbPx)}"
-    val request = remember(media.id, media.isVideo, thumbnail, thumbPx, resolvedKey, thumbGeneration, attempt, media.absolutePath, skipLoad, pinnedCover != null, isEncrypted, knownBroken, lightMode, gridThumbKey) {
+    val request = remember(media.id, media.isVideo, thumbnail, thumbPx, resolvedKey, thumbGeneration, attempt, media.absolutePath, skipLoad, pinnedCover != null, isEncrypted, knownBroken, lightMode, gridThumbKey, reload) {
         if (skipLoad || pinnedCover != null || knownBroken) return@remember null
         val resolvedPath = media.absolutePath ?: run {
             val root = android.os.Environment.getExternalStorageDirectory()
@@ -197,25 +199,26 @@ fun MediaThumbnail(
     if (prefetch != null) {
         LaunchedEffect(prefetch) {
             runCatching { prefetch.await() }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             prefetchDone = true
         }
     }
-    LaunchedEffect(failed, attempt) {
-        if (failed && attempt < 3) {
+    if (failed && attempt < 3) {
+        LaunchedEffect(failed, attempt) {
             delay(500L * (attempt + 1))
             attempt += 1
         }
     }
 
-    LaunchedEffect(currentAnimatable, isGifPlaying, thumbnail) {
-        val anim = currentAnimatable
-        if (anim != null && !thumbnail) {
-            if (isGifPlaying) anim.start() else anim.stop()
+    val activeAnim = currentAnimatable
+    if (activeAnim != null && !thumbnail) {
+        LaunchedEffect(activeAnim, isGifPlaying) {
+            if (isGifPlaying) activeAnim.start() else activeAnim.stop()
         }
     }
 
-    LaunchedEffect(pinnedCover) {
-        if (pinnedCover != null && onDecodedSize != null) {
+    if (pinnedCover != null && onDecodedSize != null) {
+        LaunchedEffect(pinnedCover) {
             onDecodedSize.invoke(IntSize(pinnedCover.width, pinnedCover.height))
         }
     }
@@ -337,16 +340,27 @@ fun formatDuration(
         VideoDurationFormat.MINUTES -> {
             val minutes = totalSec / 60
             val seconds = totalSec % 60
-            String.format(Locale.getDefault(), "%d:%02d", minutes, seconds)
+            buildString(8) {
+                append(minutes)
+                append(':')
+                if (seconds < 10) append('0')
+                append(seconds)
+            }
         }
         VideoDurationFormat.HOURS_MINUTES_SECONDS -> {
             val hours = totalSec / 3600
             val minutes = (totalSec % 3600) / 60
             val seconds = totalSec % 60
-            if (hours > 0) {
-                String.format(Locale.getDefault(), "%d:%02d:%02d", hours, minutes, seconds)
-            } else {
-                String.format(Locale.getDefault(), "%d:%02d", minutes, seconds)
+            buildString(10) {
+                if (hours > 0) {
+                    append(hours)
+                    append(':')
+                    if (minutes < 10) append('0')
+                }
+                append(minutes)
+                append(':')
+                if (seconds < 10) append('0')
+                append(seconds)
             }
         }
     }

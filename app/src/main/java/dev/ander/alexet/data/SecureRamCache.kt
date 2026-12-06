@@ -59,29 +59,34 @@ object SecureRamCache {
     /** Takes ownership of [bytes]; they are wiped on eviction or when they do not fit. */
     fun put(file: File, bytes: ByteArray): Boolean = put(keyOf(file), bytes)
 
-    private fun put(key: String, bytes: ByteArray, generation: Long? = null): Boolean = synchronized(lock) {
-        if (generation != null && generation != lockGeneration) {
-            // Locked while this was being decrypted.
-            Arrays.fill(bytes, 0.toByte())
-            return@synchronized false
+    private fun put(key: String, bytes: ByteArray, generation: Long? = null): Boolean {
+        val toWipe = ArrayList<ByteArray>(2)
+        val stored = synchronized(lock) {
+            if (generation != null && generation != lockGeneration) {
+                // Locked while this was being decrypted.
+                toWipe += bytes
+                return@synchronized false
+            }
+            memoryCache.remove(key)?.let { old ->
+                currentTotalBytes -= old.size
+                toWipe += old
+            }
+            if (bytes.size > MAX_SINGLE_FILE_BYTES) {
+                toWipe += bytes
+                return@synchronized false
+            }
+            while (memoryCache.isNotEmpty() && (memoryCache.size >= MAX_ENTRIES || currentTotalBytes + bytes.size > MAX_TOTAL_BYTES)) {
+                val eldest = memoryCache.entries.iterator().next()
+                memoryCache.remove(eldest.key)
+                currentTotalBytes -= eldest.value.size
+                toWipe += eldest.value
+            }
+            memoryCache[key] = bytes
+            currentTotalBytes += bytes.size
+            true
         }
-        memoryCache.remove(key)?.let { old ->
-            currentTotalBytes -= old.size
-            Arrays.fill(old, 0.toByte())
-        }
-        if (bytes.size > MAX_SINGLE_FILE_BYTES) {
-            Arrays.fill(bytes, 0.toByte())
-            return@synchronized false
-        }
-        while (memoryCache.isNotEmpty() && (memoryCache.size >= MAX_ENTRIES || currentTotalBytes + bytes.size > MAX_TOTAL_BYTES)) {
-            val eldest = memoryCache.entries.iterator().next()
-            memoryCache.remove(eldest.key)
-            currentTotalBytes -= eldest.value.size
-            Arrays.fill(eldest.value, 0.toByte())
-        }
-        memoryCache[key] = bytes
-        currentTotalBytes += bytes.size
-        true
+        for (buf in toWipe) Arrays.fill(buf, 0.toByte())
+        return stored
     }
 
     private fun decrypt(file: File, key: SecretKey): ByteArray? {
@@ -131,6 +136,11 @@ object SecureRamCache {
     private fun wipeLater(arrays: List<ByteArray>) {
         if (arrays.isEmpty()) return
         wiper.execute { arrays.forEach { Arrays.fill(it, 0.toByte()) } }
+    }
+
+    /** Zeroes a caller-owned decrypted buffer off the calling thread. */
+    fun wipeAsync(bytes: ByteArray) {
+        wiper.execute { Arrays.fill(bytes, 0.toByte()) }
     }
 
     fun preloadFolder(dir: File, key: SecretKey) {

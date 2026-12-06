@@ -4,6 +4,10 @@ import android.content.Context
 import android.net.Uri
 import dev.ander.alexet.ui.components.LocalLightMode
 import dev.ander.alexet.ui.components.AnimatedVisibility
+import dev.ander.alexet.ui.components.DialogActionRow
+import dev.ander.alexet.ui.components.DialogCard
+import dev.ander.alexet.ui.components.DialogCardDivider
+import dev.ander.alexet.ui.components.DialogMessageCard
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -24,6 +28,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -56,6 +61,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.EditOff
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -203,6 +211,7 @@ fun GalleryApp(
         val extraPermissions = remember {
             buildMap {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !flags.getBoolean("notifications_asked", false) &&
                     androidx.core.content.ContextCompat.checkSelfPermission(
                         appContext,
                         android.Manifest.permission.POST_NOTIFICATIONS,
@@ -210,9 +219,12 @@ fun GalleryApp(
                 ) {
                     put(android.Manifest.permission.POST_NOTIFICATIONS, "notifications_asked")
                 }
-                dev.ander.alexet.integration.DownloaderProgressClient.missingPermissions(appContext)
-                    .forEach { put(it, "asked_$it") }
-            }.filterValues { !flags.getBoolean(it, false) }
+                if (!flags.getBoolean("asked_dev.ander.pipepipe.permission.READ_DOWNLOAD_PROGRESS", false)) {
+                    dev.ander.alexet.integration.DownloaderProgressClient.missingPermissions(appContext)
+                        .filter { !flags.getBoolean("asked_$it", false) }
+                        .forEach { put(it, "asked_$it") }
+                }
+            }
         }
         if (extraPermissions.isNotEmpty()) {
             val extraPermState = rememberMultiplePermissionsState(extraPermissions.keys.toList()) { result ->
@@ -271,11 +283,12 @@ fun GalleryApp(
     if (pendingExternalEdit != null) {
         AlertDialog(
             onDismissRequest = viewModel::dismissPendingExternalEdit,
+            icon = { Icon(Icons.Rounded.EditOff, contentDescription = null) },
             title = { Text(stringResource(R.string.edit_discard_title)) },
-            text = { Text(stringResource(R.string.edit_discard_body)) },
+            text = { DialogMessageCard(text = stringResource(R.string.edit_discard_body)) },
             confirmButton = {
                 TextButton(onClick = viewModel::confirmPendingExternalEdit) {
-                    Text(stringResource(R.string.edit_discard_confirm))
+                    Text(stringResource(R.string.edit_discard_confirm), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -300,8 +313,12 @@ fun GalleryApp(
         // Before the activity's onStop flushes the settings to disk.
         viewModel.persistFolderScrolls()
     }
+    val firstResume = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        viewModel.refreshMedia()
+        // Skip the very first ON_RESUME right after cold start: GalleryRepository.init is already syncing.
+        if (!firstResume.getAndSet(false)) {
+            viewModel.refreshMedia()
+        }
     }
     LaunchedEffect(uiState.showingHidden) {
         viewModel.setScanHidden(uiState.showingHidden)
@@ -362,19 +379,37 @@ fun GalleryApp(
             onDismissRequest = { showDebugLogDialog = false },
             icon = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
             title = { Text(stringResource(R.string.debug_log_create)) },
-            text = { Text(stringResource(R.string.debug_log_create_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDebugLogDialog = false
-                    val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
-                    launchPicker(context) { debugLogLauncher.launch("alexet-log-$stamp.txt") }
-                }) { Text(stringResource(R.string.debug_log_to_file)) }
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DialogMessageCard(text = stringResource(R.string.debug_log_create_body))
+                    DialogCard {
+                        DialogActionRow(
+                            icon = Icons.Rounded.Description,
+                            title = stringResource(R.string.debug_log_to_file),
+                            highlighted = true,
+                            onClick = {
+                                showDebugLogDialog = false
+                                val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+                                launchPicker(context) { debugLogLauncher.launch("alexet-log-$stamp.txt") }
+                            },
+                        )
+                        DialogCardDivider()
+                        DialogActionRow(
+                            icon = Icons.Rounded.ContentCopy,
+                            title = stringResource(R.string.debug_log_to_clipboard),
+                            onClick = {
+                                showDebugLogDialog = false
+                                viewModel.copyDebugLogToClipboard(context)
+                            },
+                        )
+                    }
+                }
             },
+            confirmButton = {},
             dismissButton = {
-                TextButton(onClick = {
-                    showDebugLogDialog = false
-                    viewModel.copyDebugLogToClipboard(context)
-                }) { Text(stringResource(R.string.debug_log_to_clipboard)) }
+                TextButton(onClick = { showDebugLogDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
             },
         )
     }
@@ -386,7 +421,7 @@ fun GalleryApp(
         columns = minOf(uiState.settings.gridColumns, uiState.settings.fileColumns),
     )
     // The video a quick edit is exporting: its tile shows the forge.
-    val quickEditTarget by viewModel.quickEditTarget.collectAsState()
+    val quickEditTarget by viewModel.quickEditTarget.collectAsStateWithLifecycle()
     val quickEditTile = remember(quickEditTarget) {
         quickEditTarget?.let { QuickEditTile(it, viewModel.quickEditPercent) }
     }
@@ -394,7 +429,9 @@ fun GalleryApp(
     val trashOriginalPaths = remember(uiState.trashedItems) {
         uiState.trashedItems.associate { it.id to it.originalPath }
     }
+    val foldable = rememberFoldableState()
     CompositionLocalProvider(
+        dev.ander.alexet.foldable.LocalFoldableState provides foldable,
         LocalQuickEditTile provides quickEditTile,
         LocalTrashOriginalPaths provides trashOriginalPaths,
         LocalThumbnailPx provides thumbPx,
@@ -405,7 +442,6 @@ fun GalleryApp(
         LocalHiddenCoverConfig provides uiState.settings.hiddenCover,
     ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    val foldable = rememberFoldableState()
     val isBook = foldable.isBook || foldable.isVerticalSeparating
     val panelSplitPercent = uiState.settings.panelSplitPercent
     val autoFoldSplitEnabled = uiState.settings.autoFoldSplitEnabled
@@ -432,7 +468,7 @@ fun GalleryApp(
     // Half folded like a laptop keeps the same layout as unfolded.
     val wide = foldable.showListDetail || maxWidth >= 600.dp
     // A finished quick edit's notification: its folder, opened as this layout opens folders.
-    val showFolderRequest by viewModel.showFolderRequest.collectAsState()
+    val showFolderRequest by viewModel.showFolderRequest.collectAsStateWithLifecycle()
     LaunchedEffect(showFolderRequest) {
         showFolderRequest?.let {
             viewModel.showFolder(it, wide)
@@ -724,6 +760,16 @@ fun GalleryApp(
         }
     }
 
+    var contentOrderFromSettings by remember { mutableStateOf(false) }
+    var reopenFolderSettings by remember { mutableStateOf(false) }
+    val cancelContentOrder = {
+        viewModel.cancelContentOrderMode()
+        if (contentOrderFromSettings) {
+            contentOrderFromSettings = false
+            reopenFolderSettings = true
+        }
+    }
+
     BackHandler {
         when {
             uiState.showSettings -> viewModel.closeSettings()
@@ -731,7 +777,7 @@ fun GalleryApp(
             uiState.editingMedia != null -> viewModel.closeEditor()
             viewer != null -> viewModel.closeViewer()
             reordering -> viewModel.cancelFolderReorder()
-            uiState.contentOrderMode -> viewModel.cancelContentOrderMode()
+            uiState.contentOrderMode -> cancelContentOrder()
             selecting -> viewModel.clearSelection()
             uiState.pendingHitboxAlbumId != AlbumIds.NONE -> viewModel.cancelHitboxes()
             // Searching inside a folder: back ends the search first and stays in the folder.
@@ -788,7 +834,7 @@ fun GalleryApp(
             onDismissRequest = { viewModel.answerLightModeOffer(false) },
             icon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
             title = { Text(stringResource(R.string.light_mode_offer_title)) },
-            text = { Text(stringResource(R.string.light_mode_offer_body)) },
+            text = { DialogMessageCard(text = stringResource(R.string.light_mode_offer_body)) },
             confirmButton = {
                 TextButton(onClick = { viewModel.answerLightModeOffer(true) }) {
                     Text(stringResource(R.string.light_mode_offer_enable))
@@ -806,8 +852,46 @@ fun GalleryApp(
         snapshotFlow { startupRevealed && uiState.albums.isNotEmpty() }.first { it }
         onFoldersFirstShown()
     }
+    val viewerTransition = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    val photoEditTransition = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    val videoEditTransition = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    val settingsTransition = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    val viewerVisible = viewer != null && uiState.editingMedia == null && uiState.editingVideoList == null
+    viewerTransition.targetState = viewerVisible
+    photoEditTransition.targetState = uiState.editingMedia != null
+    videoEditTransition.targetState = uiState.editingVideoList != null
+    settingsTransition.targetState = uiState.showSettings
+    val wallpaperCropState = rememberUpdatedState(wallpaperCropPending != null)
+    // Skip drawing the gallery Scaffold once a full-screen opaque overlay has finished entering;
+    // drops immediately to false as soon as any exit begins so exit animations reveal the gallery cleanly.
+    val galleryCovered by remember {
+        derivedStateOf {
+            (viewerTransition.currentState && viewerTransition.targetState) ||
+                (photoEditTransition.currentState && photoEditTransition.targetState) ||
+                (videoEditTransition.currentState && videoEditTransition.targetState) ||
+                (settingsTransition.currentState && settingsTransition.targetState) ||
+                wallpaperCropState.value
+        }
+    }
+    val activeBarActions = remember(
+        uiState.settings.barActionSlots,
+        uiState.settings.menuActionOrder,
+        uiState.settings.hiddenSelectionActions,
+        wide,
+    ) { uiState.settings.activeBarActions(wide) }
+    val menuCards = remember(
+        uiState.settings.barActionSlots,
+        uiState.settings.menuActionOrder,
+        uiState.settings.hiddenSelectionActions,
+        uiState.settings.extraMenuCards,
+        wide,
+    ) { uiState.settings.menuCards(wide) }
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithContent {
+                if (!galleryCovered) drawContent()
+            },
         topBar = {
             AlexetTopBar(
                 title = if (uiState.inTrash) stringResource(R.string.trash) else uiState.phoneFolder?.name,
@@ -818,7 +902,7 @@ fun GalleryApp(
                     when {
                         uiState.pendingHitboxAlbumId != AlbumIds.NONE -> viewModel.cancelHitboxes()
                         reordering -> viewModel.cancelFolderReorder()
-                        uiState.contentOrderMode -> viewModel.cancelContentOrderMode()
+                        uiState.contentOrderMode -> cancelContentOrder()
                         selecting -> viewModel.clearSelection()
                         else -> viewModel.closePhoneFolder()
                     }
@@ -867,8 +951,8 @@ fun GalleryApp(
                         ?: uiState.media.size
                 },
                 wide = wide,
-                activeBarActions = uiState.settings.activeBarActions(wide),
-                menuCards = uiState.settings.menuCards(wide),
+                activeBarActions = activeBarActions,
+                menuCards = menuCards,
                 inFolder = uiState.phoneFolderId != AlbumIds.NONE || (wide && !expand),
                 sortSpec = uiState.settings.sortFor(uiState.sortTargetAlbumId),
                 folderSortOnly = uiState.settings.hasFolderSort(uiState.sortTargetAlbumId),
@@ -886,6 +970,8 @@ fun GalleryApp(
                 allFilesGlobal = uiState.settings.showAllFiles,
                 onToggleAllFilesInFolder = { viewModel.toggleAllFilesFolder(uiState.sortTargetAlbumId) },
                 numberedFolder = uiState.sortTargetAlbumId in uiState.settings.numberedFolderIds,
+                reopenFolderSettings = reopenFolderSettings,
+                onFolderSettingsReopened = { reopenFolderSettings = false },
                 // A real folder on disk only: not the trash, favourites or a private folder.
                 onToggleNumbering = uiState.sortTargetAlbumId.takeIf {
                     it != AlbumIds.NONE && it != AlbumIds.TRASH && it != AlbumIds.FAVORITES &&
@@ -1003,8 +1089,11 @@ fun GalleryApp(
                 hasSelectedFolders = uiState.selectedAlbumIds.isNotEmpty(),
                 onFolderOrder = viewModel::startFolderReorder,
                 onCancelReorder = viewModel::cancelFolderReorder,
-                onContentOrder = { viewModel.startContentOrderMode(uiState.sortTargetAlbumId) },
-                onCancelContentOrder = viewModel::cancelContentOrderMode,
+                onContentOrder = {
+                    contentOrderFromSettings = !selecting
+                    viewModel.startContentOrderMode(uiState.sortTargetAlbumId)
+                },
+                onCancelContentOrder = cancelContentOrder,
                 onRefresh = viewModel::refreshCurrentContext,
             )
         },
@@ -1066,15 +1155,6 @@ fun GalleryApp(
                     }
                 },
         ) {
-            // The curtain set behind the photos: drawn first, the grid covers it (seen in the gaps).
-            if (uiState.settings.aiEffects.style(dev.ander.alexet.data.AiEffect.SEARCH_BACKGROUND).behind) {
-                dev.ander.alexet.ui.components.aiglow.AiCurtainGlow(
-                    config = uiState.settings.aiEffects,
-                    active = searching && uiState.searchMode == SearchMode.SMART,
-                    trigger = uiState.smartResultsVersion,
-                    modifier = Modifier.matchParentSize(),
-                )
-            }
             AnimatedVisibility(
                 visible = uiState.isRefreshing || fullScan != null,
                 enter = fadeIn() + slideInVertically { -it },
@@ -1219,6 +1299,17 @@ fun GalleryApp(
                                 if (count == null) settlingSelectionCount = transientSelectionCount
                                 transientSelectionCount = count
                             },
+                            // The curtain set behind the photos: the grid covers it (seen in the gaps).
+                            behindLayer = {
+                                if (uiState.settings.aiEffects.style(dev.ander.alexet.data.AiEffect.SEARCH_BACKGROUND).behind) {
+                                    dev.ander.alexet.ui.components.aiglow.AiCurtainGlow(
+                                        config = uiState.settings.aiEffects,
+                                        active = searching && uiState.searchMode == SearchMode.SMART,
+                                        trigger = uiState.smartResultsVersion,
+                                        modifier = Modifier.matchParentSize(),
+                                    )
+                                }
+                            },
                         )
                     }
                 }
@@ -1270,6 +1361,7 @@ fun GalleryApp(
                     isAnonymous = uiState.contentOrderFolderId in uiState.settings.anonymousFolderIds,
                     onRenameNumericChange = { if (!numberedHere) viewModel.setContentOrderRenameNumeric(it) },
                     onSave = {
+                        contentOrderFromSettings = false
                         viewModel.confirmContentOrder { sender ->
                             viewModel.requestWriteConsent(sender)
                         }
@@ -1394,13 +1486,13 @@ fun GalleryApp(
         }
     }
     // A newer version from GitHub (checked once a day, or with "Check now" in the settings).
-    val updateCardShown by viewModel.updateCardShown.collectAsState()
+    val updateCardShown by viewModel.updateCardShown.collectAsStateWithLifecycle()
     if (updateCardShown) {
-        val updateState by viewModel.updateState.collectAsState()
+        val updateState by viewModel.updateState.collectAsStateWithLifecycle()
         UpdateCard(state = updateState, onInstall = viewModel::installUpdate, onClose = viewModel::closeUpdateCard)
     }
     // Quick edit of one photo or video (viewer menu, or one file selected).
-    val quickEditSource by viewModel.quickEdit.collectAsState()
+    val quickEditSource by viewModel.quickEdit.collectAsStateWithLifecycle()
     quickEditSource?.let { source ->
         QuickEditDialog(
             source = source,
@@ -1425,7 +1517,7 @@ fun GalleryApp(
         }
     }
     AnimatedVisibility(
-        visible = viewer != null && uiState.editingMedia == null && uiState.editingVideoList == null,
+        visibleState = viewerTransition,
         enter = fadeIn(animationSpec = tween(190, easing = FastOutSlowInEasing)) +
             scaleIn(initialScale = 0.90f, animationSpec = tween(210, easing = FastOutSlowInEasing)),
         exit = fadeOut(animationSpec = tween(170, easing = FastOutSlowInEasing)) +
@@ -1435,7 +1527,8 @@ fun GalleryApp(
         val currentViewer = viewer ?: lastViewer
         if (currentViewer != null) {
             val pagerMedia = if (viewer != null) uiState.currentViewerList() else lastViewerList
-            val effectivePagerMedia = if (pagerMedia.isNotEmpty()) pagerMedia else listOf(currentViewer)
+            val singleViewerList = remember(currentViewer) { listOf(currentViewer) }
+            val effectivePagerMedia = if (pagerMedia.isNotEmpty()) pagerMedia else singleViewerList
             ViewerPane(
                 media = effectivePagerMedia,
                 selected = currentViewer,
@@ -1484,7 +1577,7 @@ fun GalleryApp(
         lastMediaToEdit = uiState.editingMedia
     }
     AnimatedVisibility(
-        visible = uiState.editingMedia != null,
+        visibleState = photoEditTransition,
         enter = fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
             scaleIn(initialScale = 0.92f, animationSpec = tween(220, easing = FastOutSlowInEasing)),
         exit = fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
@@ -1651,7 +1744,7 @@ fun GalleryApp(
         lastVideoListToEdit = uiState.editingVideoList
     }
     AnimatedVisibility(
-        visible = uiState.editingVideoList != null,
+        visibleState = videoEditTransition,
         enter = fadeIn(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
             slideInVertically(initialOffsetY = { it / 4 }, animationSpec = tween(220, easing = FastOutSlowInEasing)),
         exit = fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
@@ -1850,8 +1943,8 @@ fun GalleryApp(
             },
         )
     }
-    val mosaicSources by viewModel.mosaic.collectAsState()
-    val mosaicSaving by viewModel.mosaicSaving.collectAsState()
+    val mosaicSources by viewModel.mosaic.collectAsStateWithLifecycle()
+    val mosaicSaving by viewModel.mosaicSaving.collectAsStateWithLifecycle()
     mosaicSources?.let { sources ->
         MosaicEditorPane(
             sources = sources,
@@ -1965,7 +2058,7 @@ fun GalleryApp(
         )
     }
     AnimatedVisibility(
-        visible = uiState.showSettings,
+        visibleState = settingsTransition,
         enter = slideInHorizontally(
             initialOffsetX = { it },
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
@@ -1976,27 +2069,38 @@ fun GalleryApp(
         ) + fadeOut(tween(180, easing = FastOutSlowInEasing)),
         modifier = Modifier.fillMaxSize().zIndex(300f),
     ) {
-        val exportConfigAction = {
-            launchPicker(context) {
-                if (uiState.smartSearch.ready) exportZipLauncher.launch("alexet-config.zip")
-                else exportLauncher.launch("alexet-config.json")
+        val smartReadyRef = rememberUpdatedState(uiState.smartSearch.ready)
+        val exportConfigAction = remember(context, exportZipLauncher, exportLauncher) {
+            {
+                launchPicker(context) {
+                    if (smartReadyRef.value) exportZipLauncher.launch("alexet-config.zip")
+                    else exportLauncher.launch("alexet-config.json")
+                }
             }
         }
-        val importConfigAction = { launchPicker(context) { importLauncher.launch(arrayOf("application/json", "application/zip", "text/*", "*/*")) } }
-        val smartSearchUi = SmartSearchSettingsUi(
-            status = smartStatusState.value,
-            onEnable = viewModel::setSmartSearchEnabled,
-            onImportModel = { launchPicker(context) { smartModelLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) } },
-            onRemoveModel = viewModel::removeSmartModel,
-            onClearIndex = viewModel::clearSmartIndex,
-            loadLicenses = viewModel::smartLicenseText,
-            onAiEffects = viewModel::setAiEffects,
-            albums = uiState.albums,
-            allAlbums = uiState.allAlbums,
-            onIndexScope = viewModel::setSmartIndexScope,
-            onIndexFolders = viewModel::changeSmartIndexFolders,
-            onIndexPaused = viewModel::setSmartIndexPaused,
-        )
+        val importConfigAction = remember(context, importLauncher) {
+            { launchPicker(context) { importLauncher.launch(arrayOf("application/json", "application/zip", "text/*", "*/*")) } }
+        }
+        val onImportModel = remember(context, smartModelLauncher) {
+            { launchPicker(context) { smartModelLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) } }
+        }
+        val smartStatus = smartStatusState.value
+        val smartSearchUi = remember(smartStatus, viewModel, onImportModel, uiState.albums, uiState.allAlbums) {
+            SmartSearchSettingsUi(
+                status = smartStatus,
+                onEnable = viewModel::setSmartSearchEnabled,
+                onImportModel = onImportModel,
+                onRemoveModel = viewModel::removeSmartModel,
+                onClearIndex = viewModel::clearSmartIndex,
+                loadLicenses = viewModel::smartLicenseText,
+                onAiEffects = viewModel::setAiEffects,
+                albums = uiState.albums,
+                allAlbums = uiState.allAlbums,
+                onIndexScope = viewModel::setSmartIndexScope,
+                onIndexFolders = viewModel::changeSmartIndexFolders,
+                onIndexPaused = viewModel::setSmartIndexPaused,
+            )
+        }
         val appTools = remember(viewModel) {
             AppTools(
                 duplicates = viewModel.duplicateScan,
@@ -2008,7 +2112,14 @@ fun GalleryApp(
                 onCheckUpdatesNow = viewModel::checkUpdatesNow,
             )
         }
-        CompositionLocalProvider(LocalAppTools provides appTools) {
+        val backgroundUi = remember(viewModel, context) {
+            BackgroundSettingsUi(
+                onUpdate = viewModel::updateBackground,
+                onPickImage = { target, uri -> viewModel.setBackgroundImage(context, target, uri) },
+                onRemoveImage = { target -> viewModel.removeBackgroundImage(context, target) },
+            )
+        }
+        CompositionLocalProvider(LocalAppTools provides appTools, LocalBackgroundSettings provides backgroundUi) {
             SettingsScreen(
                 settings = uiState.settings,
                 albums = uiState.albums,
@@ -2036,6 +2147,7 @@ fun GalleryApp(
                 onFileColumns = viewModel::setFileColumns,
                 onShowAllFiles = viewModel::setShowAllFiles,
                 onShowOtherFileFolders = viewModel::setShowOtherFileFolders,
+                onHideRawFiles = viewModel::setHideRawFiles,
                 onFoldableFileColumns = viewModel::setFoldableFileColumns,
                 onFileSelectMode = viewModel::setFileSelectMode,
                 onShowHidden = viewModel::setShowHidden,
@@ -2120,6 +2232,8 @@ private fun GalleryBody(
     onContentOrderMove: (Int, Int) -> Unit = { _, _ -> },
     onDecryptFolder: (Album) -> Unit = {},
     onTransientCountChange: (Int?) -> Unit = {},
+    /** Drawn over the background picture, under the grid (one full layer only). */
+    behindLayer: @Composable BoxScope.() -> Unit = {},
 ) {
     // Folder deletes' progress, read by each folder tile itself (not part of the screen state).
     val deletingFoldersState = dev.ander.alexet.data.FolderDeleteQueue.jobs.collectAsStateWithLifecycle()
@@ -2312,14 +2426,25 @@ private fun GalleryBody(
                     downloadingAlbumIds = uiState.downloadingAlbumIds,
                     deletingFolders = { deletingFoldersState.value },
                     onCancelFolderDelete = dev.ander.alexet.data.FolderDeleteQueue::cancel,
+                    containerColor = if (uiState.settings.background.folders.isSet) Color.Transparent else Color.Black,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         }
     }
+    // The folders' picture behind the folders, the files' one behind a folder's files and the file search.
+    val layerBackground = if (currentLayerState is FolderLayerState.Grid) {
+        dev.ander.alexet.data.BackgroundTarget.FOLDERS
+    } else {
+        dev.ander.alexet.data.BackgroundTarget.CONTENT
+    }
 
     if (!wide || expand || phoneOverlay || searchingFull) {
-        folderLayer(Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize()) {
+            GalleryBackdrop(layerBackground, uiState.settings.background, Modifier.matchParentSize())
+            behindLayer()
+            folderLayer(Modifier.fillMaxSize())
+        }
         return
     }
 
@@ -2358,7 +2483,10 @@ private fun GalleryBody(
             modifier = Modifier.fillMaxHeight(),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
-            folderLayer(Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize()) {
+                GalleryBackdrop(layerBackground, uiState.settings.background, Modifier.matchParentSize())
+                folderLayer(Modifier.fillMaxSize())
+            }
         }
         VerticalDivider(
             thickness = 3.dp,
@@ -2369,6 +2497,7 @@ private fun GalleryBody(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 3.dp,
         ) {
+            PaneBackdrop(uiState.settings.background.content, Modifier.fillMaxSize())
             ContentHost(
                 uiState = uiState,
                 albumsById = albumsById,
@@ -2398,25 +2527,38 @@ private fun GalleryBody(
 }
 
 fun Modifier.threeFingerSwipeDown(onRefresh: () -> Unit): Modifier = pointerInput(onRefresh) {
+    val thresholdPx = 70.dp.toPx()
     awaitEachGesture {
         var tracking = false
         var startY = 0f
         var triggered = false
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
-            val activePointers = event.changes.filter { it.pressed }
-            if (activePointers.size >= 3) {
-                val currentY = activePointers.map { it.position.y }.average().toFloat()
+            val changes = event.changes
+            var pressedCount = 0
+            var sumY = 0f
+            for (i in changes.indices) {
+                val c = changes[i]
+                if (c.pressed) {
+                    pressedCount++
+                    sumY += c.position.y
+                }
+            }
+            if (pressedCount >= 3) {
+                val currentY = sumY / pressedCount
                 if (!tracking) {
                     tracking = true
                     startY = currentY
                     triggered = false
-                } else if (!triggered && (currentY - startY) > 70.dp.toPx()) {
+                } else if (!triggered && (currentY - startY) > thresholdPx) {
                     triggered = true
                     onRefresh()
-                    activePointers.forEach { it.consume() }
+                    for (i in changes.indices) {
+                        val c = changes[i]
+                        if (c.pressed) c.consume()
+                    }
                 }
-            } else if (activePointers.isEmpty()) {
+            } else if (pressedCount == 0) {
                 tracking = false
                 triggered = false
                 break
@@ -2551,7 +2693,8 @@ private fun GalleryLeftPaneForEditor(
         // Body
         Box(Modifier.fillMaxSize()) {
             if (inFolder) {
-                val files = uiState.visibleFilesIn(folderId).distinctBy { it.id }
+                val visibleFiles = uiState.visibleFilesIn(folderId)
+                val files = remember(visibleFiles) { visibleFiles.distinctBy { it.id } }
                 if (files.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(

@@ -85,6 +85,7 @@ class SettingsExportImportTest {
         ),
         hiddenMediaIds = setOf(1L, 2L, 3L),
         hiddenAlbumIds = setOf(40L, 41L),
+        hideRawFiles = true,
         showHidden = true,
         albumOrder = listOf(9L, 7L, 8L),
         videoDoubleClickToGallery = true,

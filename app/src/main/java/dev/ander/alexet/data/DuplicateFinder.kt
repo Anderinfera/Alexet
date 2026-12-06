@@ -83,24 +83,49 @@ object DuplicateFinder {
         files: List<GalleryMedia>,
         open: (GalleryMedia) -> InputStream?,
         onProgress: (Float) -> Unit,
-    ): List<List<GalleryMedia>> = coroutineScope {
+    ): List<List<GalleryMedia>> = withContext(Dispatchers.IO) {
         val sameSize = files.groupBy { it.sizeBytes }.values.filter { it.size > 1 }
+        if (sameSize.isEmpty()) return@withContext emptyList()
         val total = sameSize.sumOf { it.size }.coerceAtLeast(1)
-        var done = 0
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
+        val nextGroup = java.util.concurrent.atomic.AtomicInteger(0)
+        val workers = minOf(4, sameSize.size)
+        val byGroup = arrayOfNulls<List<List<GalleryMedia>>>(sameSize.size)
+        coroutineScope {
+            (0 until workers).map {
+                async {
+                    val pieceBuf = ByteArray(PIECE)
+                    val fullBuf = ByteArray(128 * 1024)
+                    while (true) {
+                        val idx = nextGroup.getAndIncrement()
+                        if (idx >= sameSize.size) break
+                        val group = sameSize[idx]
+                        ensureActive()
+                        val pieces = group.map {
+                            ensureActive()
+                            it to piecesKey(it, open, pieceBuf)
+                        }
+                        val byPieces = pieces.groupBy { it.second?.key }.filterKeys { it != null }.values.filter { it.size > 1 }
+                        val found = ArrayList<List<GalleryMedia>>()
+                        for (candidates in byPieces) {
+                            ensureActive()
+                            // Whole files only where the pieces matched (usually the real copies). A file the
+                            // first piece covered already has its whole-file hash.
+                            val byHash = candidates.groupBy { (media, key) ->
+                                key!!.let { if (it.wholeFile) it.key else fullHash(media, open, fullBuf) { ensureActive() } }
+                            }.filterKeys { it != null }.values
+                            byHash.filter { it.size > 1 }.forEach { same -> found.add(same.map { it.first }) }
+                        }
+                        if (found.isNotEmpty()) byGroup[idx] = found
+                        val completed = done.addAndGet(group.size)
+                        onProgress(completed.toFloat() / total)
+                    }
+                }
+            }.awaitAll()
+        }
         val result = ArrayList<List<GalleryMedia>>()
-        for (group in sameSize) {
-            ensureActive()
-            val pieces = group.map { it to piecesKey(it, open) }
-            val byPieces = pieces.groupBy { it.second?.key }.filterKeys { it != null }.values.filter { it.size > 1 }
-            for (candidates in byPieces) {
-                // Whole files only where the pieces matched (usually the real copies). A file the
-                // first piece covered already has its whole-file hash.
-                val byHash = candidates.groupBy { (media, key) -> key!!.let { if (it.wholeFile) it.key else fullHash(media, open) } }
-                    .filterKeys { it != null }.values
-                byHash.filter { it.size > 1 }.forEach { same -> result.add(same.map { it.first }) }
-            }
-            done += group.size
-            onProgress(done.toFloat() / total)
+        for (list in byGroup) {
+            if (list != null) result.addAll(list)
         }
         result
     }
@@ -108,10 +133,9 @@ object DuplicateFinder {
     /** [key] hashes the first and last pieces; [wholeFile] when the first piece was all of the file. */
     private class PiecesKey(val key: String, val wholeFile: Boolean)
 
-    private fun piecesKey(media: GalleryMedia, open: (GalleryMedia) -> InputStream?): PiecesKey? = runCatching {
+    private fun piecesKey(media: GalleryMedia, open: (GalleryMedia) -> InputStream?, buffer: ByteArray): PiecesKey? = runCatching {
         open(media)?.use { input ->
             val digest = MessageDigest.getInstance("SHA-256")
-            val buffer = ByteArray(PIECE)
             val first = input.readFully(buffer)
             digest.update(buffer, 0, first)
             val tailStart = media.sizeBytes - PIECE
@@ -133,18 +157,29 @@ object DuplicateFinder {
         }
     }.getOrNull()
 
-    private fun fullHash(media: GalleryMedia, open: (GalleryMedia) -> InputStream?): String? = runCatching {
-        open(media)?.use { input ->
-            val digest = MessageDigest.getInstance("SHA-256")
-            val buffer = ByteArray(1 shl 20)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
+    private inline fun fullHash(
+        media: GalleryMedia,
+        open: (GalleryMedia) -> InputStream?,
+        buffer: ByteArray,
+        checkActive: () -> Unit,
+    ): String? {
+        return try {
+            open(media)?.use { input ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                while (true) {
+                    checkActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    digest.update(buffer, 0, read)
+                }
+                digest.digest().toHex()
             }
-            digest.digest().toHex()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
         }
-    }.getOrNull()
+    }
 
     private fun InputStream.readFully(buffer: ByteArray): Int {
         var total = 0
@@ -156,7 +191,17 @@ object DuplicateFinder {
         return total
     }
 
-    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
+    private fun ByteArray.toHex(): String {
+        val out = CharArray(size * 2)
+        for (i in indices) {
+            val v = this[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
+    }
 
     /**
      * Pairs of ids whose cosine is at least [minCosine]. Every pair is first compared by 256-bit
@@ -226,16 +271,33 @@ object DuplicateFinder {
             async {
                 // The photo's vector as floats once, not converted again for each of the 256 planes
                 // (the same numbers, so the same signature).
-                val v = FloatArray(e.dim)
+                val dim = e.dim
+                val limit4 = dim and 3.inv()
+                val v = FloatArray(dim)
                 var i = w
                 while (i < slots.size) {
                     ensureActive()
-                    val base = slots[i] * e.dim
-                    for (d in 0 until e.dim) v[d] = e.vectors[base + d].toFloat()
+                    val base = slots[i] * dim
+                    for (d in 0 until dim) v[d] = e.vectors[base + d].toFloat()
                     for (b in 0 until BITS) {
-                        val pb = b * e.dim
-                        var dot = 0f
-                        for (d in 0 until e.dim) dot += planes[pb + d] * v[d]
+                        val pb = b * dim
+                        var a0 = 0f
+                        var a1 = 0f
+                        var a2 = 0f
+                        var a3 = 0f
+                        var d = 0
+                        while (d < limit4) {
+                            a0 += planes[pb + d] * v[d]
+                            a1 += planes[pb + d + 1] * v[d + 1]
+                            a2 += planes[pb + d + 2] * v[d + 2]
+                            a3 += planes[pb + d + 3] * v[d + 3]
+                            d += 4
+                        }
+                        var dot = (a0 + a1) + (a2 + a3)
+                        while (d < dim) {
+                            dot += planes[pb + d] * v[d]
+                            d++
+                        }
                         if (dot >= 0f) {
                             val word = i * WORDS + b / 64
                             out[word] = out[word] or (1L shl (b % 64))
@@ -251,10 +313,28 @@ object DuplicateFinder {
     private const val SIGNATURE_SEED = 0x5EED_A1E7L
 
     private fun cosine(e: Embeddings, a: Int, b: Int): Float {
-        val ba = a * e.dim
-        val bb = b * e.dim
-        var dot = 0
-        for (d in 0 until e.dim) dot += e.vectors[ba + d] * e.vectors[bb + d]
+        val dim = e.dim
+        val ba = a * dim
+        val bb = b * dim
+        val vecs = e.vectors
+        val limit4 = dim and 3.inv()
+        var s0 = 0
+        var s1 = 0
+        var s2 = 0
+        var s3 = 0
+        var d = 0
+        while (d < limit4) {
+            s0 += vecs[ba + d] * vecs[bb + d]
+            s1 += vecs[ba + d + 1] * vecs[bb + d + 1]
+            s2 += vecs[ba + d + 2] * vecs[bb + d + 2]
+            s3 += vecs[ba + d + 3] * vecs[bb + d + 3]
+            d += 4
+        }
+        var dot = (s0 + s1) + (s2 + s3)
+        while (d < dim) {
+            dot += vecs[ba + d] * vecs[bb + d]
+            d++
+        }
         return dot * e.scales[a] * e.scales[b]
     }
 

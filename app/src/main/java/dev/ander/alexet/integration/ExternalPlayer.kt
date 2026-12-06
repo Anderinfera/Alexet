@@ -47,17 +47,30 @@ object ExternalPlayer {
         return available
     }
 
+    /** Builds the playlist & single-video intents off Main (avoids ~150 FUSE/FileProvider syscalls on Main). */
+    fun prepareIntents(
+        context: Context,
+        start: GalleryMedia,
+        playlist: List<GalleryMedia> = listOf(start),
+    ): Pair<Intent, Intent?> {
+        val videos = playlist.filter { it.isVideo }.ifEmpty { listOf(start) }
+        val compact = surround(start, videos, MAX_PLAYLIST)
+        val primary = viewIntent(context, start, compact)
+        val fallback = if (compact.size > 1) viewIntent(context, start, listOf(start)) else null
+        return primary to fallback
+    }
+
+    fun launchPrepared(context: Context, primary: Intent, fallback: Intent?): Boolean =
+        start(context, primary) || (fallback != null && start(context, fallback))
+
     /** False when no app takes the video. */
     fun play(
         context: Context,
         start: GalleryMedia,
         playlist: List<GalleryMedia> = listOf(start),
     ): Boolean {
-        val videos = playlist.filter { it.isVideo }.ifEmpty { listOf(start) }
-        val compact = surround(start, videos, MAX_PLAYLIST)
-        // The folder's videos when the player takes them, else the one video.
-        return start(context, viewIntent(context, start, compact)) ||
-            (compact.size > 1 && start(context, viewIntent(context, start, listOf(start))))
+        val (primary, fallback) = prepareIntents(context, start, playlist)
+        return launchPrepared(context, primary, fallback)
     }
 
     /** A video type players accept, even when the system gave the file a wrong one. */

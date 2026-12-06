@@ -166,6 +166,7 @@ object EncryptedFormat {
         private val fileLength = raf.length()
         val size: Long = plaintextSize(fileLength, java.io.ByteArrayInputStream(header))
         private val sealed = ByteArray(CHUNK + TAG_BYTES)
+        private val ivBuf = ByteArray(12)
         private val cipher: Cipher by lazy(LazyThreadSafetyMode.NONE) { Cipher.getInstance("AES/GCM/NoPadding") }
         private val slots = Array(cachedChunks.coerceIn(1, 4)) { PlainChunk() }
 
@@ -216,9 +217,14 @@ object EncryptedFormat {
             raf.seek(start)
             raf.readFully(sealed, 0, length)
             val last = start + length >= fileLength
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BYTES * 8, iv(header, index)))
+            System.arraycopy(header, 8, ivBuf, 0, 8)
+            ivBuf[8] = (index ushr 24).toByte()
+            ivBuf[9] = (index ushr 16).toByte()
+            ivBuf[10] = (index ushr 8).toByte()
+            ivBuf[11] = index.toByte()
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BYTES * 8, ivBuf))
             cipher.updateAAD(header)
-            cipher.updateAAD(byteArrayOf(if (last) 1 else 0))
+            cipher.updateAAD(if (last) AAD_LAST else AAD_CONT)
             chunk.wipe()
             // Room for the whole sealed length: some providers ask for it before removing the tag.
             if (chunk.plain.size < length) chunk.plain = ByteArray(length)
@@ -253,6 +259,9 @@ object EncryptedFormat {
         cipher.updateAAD(byteArrayOf(if (last) 1 else 0))
         return cipher.doFinal(data, 0, len, out, 0)
     }
+
+    private val AAD_CONT = byteArrayOf(0)
+    private val AAD_LAST = byteArrayOf(1)
 
     private fun iv(header: ByteArray, index: Int): ByteArray {
         val iv = ByteArray(12)

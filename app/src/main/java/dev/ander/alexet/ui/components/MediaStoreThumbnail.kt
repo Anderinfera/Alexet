@@ -22,9 +22,12 @@ import dev.ander.alexet.data.SecureFolderManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
+@androidx.compose.runtime.Immutable
 data class MediaThumb(
     val uri: Uri,
     val id: Long,
@@ -77,7 +80,10 @@ class MediaStoreThumbnailFetcher(
             ?.takeIf { data.path?.endsWith(SecureFolderManager.ENC_EXTENSION) != true }
         val cache = if (diskKey != null) diskCache.value else null
         if (cache != null && diskKey != null && options.diskCachePolicy.readEnabled) {
-            val cached = withContext(Dispatchers.IO) { ThumbDiskCache.read(cache, diskKey, data.isVideo, requested) }
+            val cached = storeDecodeSemaphore.withPermit {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                withContext(Dispatchers.IO) { ThumbDiskCache.read(cache, diskKey, data.isVideo, requested) }
+            }
             if (cached != null) return result(cached)
         }
         val signal = android.os.CancellationSignal()
@@ -87,7 +93,7 @@ class MediaStoreThumbnailFetcher(
                 job.invokeOnCompletion { if (job.isCancelled) signal.cancel() }
                 withContext(Dispatchers.IO) {
                     // MediaStore thumbnails are small: the viewer goes to the file directly.
-                    loadThumbnail(options.context, data, requested, signal, skipStoreThumb = data.highRes || data.generation > 0 || requested > 512)
+                    loadThumbnail(options.context, data, requested, signal, skipStoreThumb = data.highRes || requested > 512)
                 }
             }
         } catch (e: Exception) {
@@ -136,7 +142,7 @@ private class LoadedThumb(
 )
 
 /** MediaStore's thumbnail file as it gave it, and the turn it asked for. */
-private class StoreRaw(val bytes: ByteArray, val orientation: Int)
+internal class StoreRaw(val bytes: ByteArray, val orientation: Int)
 
 private class StoreLoaded(val bitmap: Bitmap, val raw: StoreRaw?)
 
@@ -149,12 +155,22 @@ private const val EXTRA_ORIENTATION = "android.content.extra.ORIENTATION"
  * file came from MediaStore now or from the disk cache.
  */
 @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
-private fun decodeStoreThumb(raw: StoreRaw, sizePx: Int, isVideo: Boolean): Bitmap? {
+private fun decodeStoreThumb(
+    raw: StoreRaw,
+    sizePx: Int,
+    isVideo: Boolean,
+    allowHardware: Boolean = false,
+): Bitmap? {
+    val useHardware = allowHardware && raw.orientation == 0
     val decoded = runCatching {
         android.graphics.ImageDecoder.decodeBitmap(
             android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(raw.bytes)),
         ) { decoder, info, _ ->
-            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.allocator = if (useHardware) {
+                android.graphics.ImageDecoder.ALLOCATOR_HARDWARE
+            } else {
+                android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            }
             // Photos: 2 bytes a pixel instead of 4 for these opaque JPEGs, as the thumbnails decoded
             // from files already are (RGB_565): twice as many fit in the memory cache. Video frames
             // (often dark gradients) stay in full colour, as their kept thumbnails do.
@@ -167,7 +183,9 @@ private fun decodeStoreThumb(raw: StoreRaw, sizePx: Int, isVideo: Boolean): Bitm
     val m = android.graphics.Matrix().apply {
         setRotate(raw.orientation.toFloat(), decoded.width / 2f, decoded.height / 2f)
     }
-    return Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, m, false)
+    val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, m, false)
+    if (rotated !== decoded) decoded.recycle()
+    return rotated
 }
 
 /**
@@ -179,32 +197,68 @@ private fun decodeStoreThumb(raw: StoreRaw, sizePx: Int, isVideo: Boolean): Bitm
  * Written on a background thread after the tile already shows the picture. The metadata file
  * tells the kinds apart.
  */
-private object ThumbDiskCache {
+internal object ThumbDiskCache {
     private const val KIND_STORE = "store"
     /** A picture Alexet made, kept losslessly (the same pixels come back). */
     private const val KIND_MADE = "lossless"
     private const val THUMB_WEBP_EFFORT = 25
-    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-        Thread({
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            r.run()
-        }, "alexet-thumb-store").apply { isDaemon = true }
-    }
+    private const val MAX_QUEUED_WRITES = 32
+    private val pendingKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val writer = java.util.concurrent.ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.ArrayBlockingQueue(MAX_QUEUED_WRITES),
+        { r ->
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                r.run()
+            }, "alexet-thumb-store").apply { isDaemon = true }
+        },
+        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy(),
+    )
 
     fun read(cache: coil3.disk.DiskCache, key: String, isVideo: Boolean, sizePx: Int): Bitmap? {
         val snapshot = runCatching { cache.openSnapshot(key) }.getOrNull() ?: return null
         val bitmap = snapshot.use {
             val kind = runCatching { File(it.metadata.toString()).readText() }.getOrNull().orEmpty()
+            val dataFile = File(it.data.toString())
             if (kind.startsWith(KIND_STORE)) {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@use null
                 val orientation = kind.substringAfter(' ', "0").trim().toIntOrNull() ?: 0
-                runCatching { decodeStoreThumb(StoreRaw(File(it.data.toString()).readBytes(), orientation), sizePx, isVideo) }.getOrNull()
-            } else if (kind.startsWith(KIND_MADE)) {
-                val opts = BitmapFactory.Options().apply {
-                    inPreferredConfig = if (isVideo) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
-                    inDither = false
+                if (orientation == 0) {
+                    // Decode straight from the disk-cache file into a GPU HARDWARE bitmap (zero ByteArray copy, zero RenderThread upload stall).
+                    runCatching {
+                        android.graphics.ImageDecoder.decodeBitmap(
+                            android.graphics.ImageDecoder.createSource(dataFile),
+                        ) { decoder, info, _ ->
+                            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_HARDWARE
+                            if (!isVideo) decoder.memorySizePolicy = android.graphics.ImageDecoder.MEMORY_POLICY_LOW_RAM
+                            val sample = maxOf(info.size.width / sizePx, info.size.height / sizePx)
+                            if (sample > 1) decoder.setTargetSampleSize(sample)
+                        }
+                    }.getOrNull()
+                } else {
+                    runCatching { decodeStoreThumb(StoreRaw(dataFile.readBytes(), orientation), sizePx, isVideo, allowHardware = false) }.getOrNull()
                 }
-                runCatching { BitmapFactory.decodeFile(it.data.toString(), opts) }.getOrNull()
+            } else if (kind.startsWith(KIND_MADE)) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    runCatching {
+                        android.graphics.ImageDecoder.decodeBitmap(
+                            android.graphics.ImageDecoder.createSource(dataFile),
+                        ) { decoder, _, _ ->
+                            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_HARDWARE
+                            if (!isVideo) decoder.memorySizePolicy = android.graphics.ImageDecoder.MEMORY_POLICY_LOW_RAM
+                        }
+                    }.getOrNull()
+                } else {
+                    val opts = BitmapFactory.Options().apply {
+                        inPreferredConfig = if (isVideo) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+                        inDither = false
+                    }
+                    runCatching { BitmapFactory.decodeFile(dataFile.path, opts) }.getOrNull()
+                }
             } else {
                 // Kept by an earlier version (lossy): made again.
                 null
@@ -216,35 +270,54 @@ private object ThumbDiskCache {
     }
 
     fun write(cache: coil3.disk.DiskCache, key: String, bitmap: Bitmap) {
+        if (!pendingKeys.add(key)) return
+        if (writer.queue.remainingCapacity() == 0) {
+            pendingKeys.remove(key)
+            return
+        }
         writer.execute {
-            val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return@execute
-            val ok = runCatching {
-                File(editor.metadata.toString()).writeText(KIND_MADE)
-                java.io.FileOutputStream(editor.data.toString()).use { out ->
-                    val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        Bitmap.CompressFormat.WEBP_LOSSLESS
-                    } else {
-                        Bitmap.CompressFormat.PNG
+            try {
+                if (bitmap.isRecycled) return@execute
+                val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return@execute
+                val ok = runCatching {
+                    File(editor.metadata.toString()).writeText(KIND_MADE)
+                    java.io.FileOutputStream(editor.data.toString()).use { out ->
+                        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            Bitmap.CompressFormat.WEBP_LOSSLESS
+                        } else {
+                            Bitmap.CompressFormat.PNG
+                        }
+                        // Lossless either way (the same pixels come back): for WebP the number is only the
+                        // effort, and 100 (the slowest) took hundreds of ms per picture on older phones
+                        // for a slightly smaller file. PNG ignores it.
+                        bitmap.compress(format, THUMB_WEBP_EFFORT, out)
                     }
-                    // Lossless either way (the same pixels come back): for WebP the number is only the
-                    // effort, and 100 (the slowest) took hundreds of ms per picture on older phones
-                    // for a slightly smaller file. PNG ignores it.
-                    bitmap.compress(format, THUMB_WEBP_EFFORT, out)
-                }
-            }.getOrDefault(false)
-            runCatching { if (ok) editor.commit() else editor.abort() }
+                }.getOrDefault(false)
+                runCatching { if (ok) editor.commit() else editor.abort() }
+            } finally {
+                pendingKeys.remove(key)
+            }
         }
     }
 
     fun writeStore(cache: coil3.disk.DiskCache, key: String, raw: StoreRaw) {
+        if (!pendingKeys.add(key)) return
+        if (writer.queue.remainingCapacity() == 0) {
+            pendingKeys.remove(key)
+            return
+        }
         writer.execute {
-            val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return@execute
-            val ok = runCatching {
-                File(editor.metadata.toString()).writeText("$KIND_STORE ${raw.orientation}")
-                File(editor.data.toString()).writeBytes(raw.bytes)
-                true
-            }.getOrDefault(false)
-            runCatching { if (ok) editor.commit() else editor.abort() }
+            try {
+                val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return@execute
+                val ok = runCatching {
+                    File(editor.metadata.toString()).writeText("$KIND_STORE ${raw.orientation}")
+                    File(editor.data.toString()).writeBytes(raw.bytes)
+                    true
+                }.getOrDefault(false)
+                runCatching { if (ok) editor.commit() else editor.abort() }
+            } finally {
+                pendingKeys.remove(key)
+            }
         }
     }
 }
@@ -311,8 +384,11 @@ private suspend fun loadThumbnail(
     // time, so it is not kept. (A file MediaStore has no thumbnail for gets the same every time.)
     var storeTimedOut = false
     val storeThumb: suspend () -> Bitmap? = {
-        loadStoreThumbnailBounded(resolver, data.uri, data.id, data.isVideo, sizePx, signal) { storeTimedOut = true }
-            ?.let { loaded -> storeRaw = loaded.raw; loaded.bitmap }
+        storeDecodeSemaphore.withPermit {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            loadStoreThumbnailBounded(resolver, data.uri, data.id, data.isVideo, sizePx, signal) { storeTimedOut = true }
+                ?.let { loaded -> storeRaw = loaded.raw; loaded.bitmap }
+        }
     }
     var videoFallback = false
     val fileBitmap: suspend () -> Bitmap? = {
@@ -330,7 +406,7 @@ private suspend fun loadThumbnail(
     }
     val decoded: suspend () -> Bitmap? = {
         if (data.isVideo) {
-            videoFrame(context, data.uri, sizePx, data.id)
+            videoFrame(context, data.uri, sizePx, data.id) { videoFallback = true }
         } else {
             decodeSampled(resolver, data.uri, sizePx)?.let { bmp ->
                 orientByExif(bmp) { resolver.openInputStream(data.uri)?.use { android.media.ExifInterface(it) } }
@@ -347,6 +423,7 @@ private suspend fun loadThumbnail(
     }
     val failed = ArrayList<String>(3)
     for ((source, load) in order) {
+        if (signal?.isCanceled == true) return null
         val bitmap = load()
         if (bitmap != null) {
             if (failed.isNotEmpty()) {
@@ -356,6 +433,7 @@ private suspend fun loadThumbnail(
             return if (source == "mediastore") LoadedThumb(bitmap, madeHere = false, storeRaw = storeRaw, cacheable = cacheable)
             else LoadedThumb(bitmap, madeHere = true, cacheable = cacheable)
         }
+        if (signal?.isCanceled == true) return null
         failed += source
     }
     dev.ander.alexet.data.AppLog.event("Thumb") { "id=${data.id} no thumbnail, failed ${failed.joinToString()} (${data.path})" }
@@ -364,12 +442,13 @@ private suspend fun loadThumbnail(
 
 // Suspending, not blocking: tiles waiting for a permit used to park Dispatchers.IO threads (shared
 // with settings and repository work) and failed after a fixed wait.
+private val storeDecodeSemaphore = kotlinx.coroutines.sync.Semaphore(5)
 private val fallbackDecodeSemaphore = kotlinx.coroutines.sync.Semaphore(3)
 private val encryptedDecodeSemaphore = kotlinx.coroutines.sync.Semaphore(2)
 
-private val storeThumbTimeouts = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+private val storeThumbTimeouts = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r ->
     Thread(r, "alexet-thumb-timeout").apply { isDaemon = true }
-}
+}.apply { removeOnCancelPolicy = true }
 
 private const val STORE_THUMB_TIMEOUT_MS = 1_500L
 
@@ -417,10 +496,11 @@ private fun loadStoreThumbnail(
         val opts = android.os.Bundle().apply {
             putParcelable(ContentResolver.EXTRA_SIZE, android.graphics.Point(sizePx, sizePx))
         }
-        val afd = resolver.openTypedAssetFile(uri, "image/*", opts, signal) ?: return null
-        val orientation = afd.extras?.getInt(EXTRA_ORIENTATION, 0) ?: 0
-        val bytes = afd.createInputStream().use { it.readBytes() }
-        val raw = StoreRaw(bytes, orientation)
+        val raw = resolver.openTypedAssetFile(uri, "image/*", opts, signal)?.use { afd ->
+            val orientation = afd.extras?.getInt(EXTRA_ORIENTATION, 0) ?: 0
+            val bytes = afd.createInputStream().use { it.readBytes() }
+            StoreRaw(bytes, orientation)
+        } ?: return null
         return decodeStoreThumb(raw, sizePx, isVideo)?.let { StoreLoaded(it, raw) }
     }
     @Suppress("DEPRECATION")
@@ -567,10 +647,7 @@ private suspend fun videoFrameFromFile(
     signal: android.os.CancellationSignal? = null,
     onFallback: () -> Unit = {},
 ): Bitmap? = withVideoFramePermit {
-    systemVideoThumbnail(path, sizePx, signal) ?: run {
-        onFallback()
-        videoFrameFromFileUnbounded(context, path, sizePx, id)
-    }
+    systemVideoThumbnail(path, sizePx, signal) ?: videoFrameFromFileUnbounded(context, path, sizePx, id, onFallback)
 }
 
 /**
@@ -585,13 +662,22 @@ private fun systemVideoThumbnail(path: String, sizePx: Int, signal: android.os.C
     }.getOrNull()
 }
 
-private fun videoFrameFromFileUnbounded(context: Context, path: String, sizePx: Int, id: Long): Bitmap? {
+private fun videoFrameFromFileUnbounded(
+    context: Context,
+    path: String,
+    sizePx: Int,
+    id: Long,
+    onFallback: () -> Unit = {},
+): Bitmap? {
     return runCatching {
         val retriever = MediaMetadataRetriever()
         try {
             dev.ander.alexet.data.Mp4MetaRepair.setDataSource(retriever, context, path, null)
             VideoDurationCache.record(id, retriever)
-            extractVideoFrame(retriever, sizePx)
+            representativeVideoFrame(retriever, sizePx) ?: run {
+                onFallback()
+                extractVideoFrame(retriever, sizePx)
+            }
         } finally {
             runCatching { retriever.release() }
         }
@@ -664,11 +750,28 @@ private suspend fun decodeSampled(resolver: ContentResolver, uri: Uri, sizePx: I
     }
 }
 
-private suspend fun videoFrame(context: Context, uri: Uri, sizePx: Int, id: Long): Bitmap? = withVideoFramePermit {
-    videoFrameUnbounded(context, uri, sizePx, id)
+private suspend fun videoFrame(
+    context: Context,
+    uri: Uri,
+    sizePx: Int,
+    id: Long,
+    onFallback: () -> Unit = {},
+): Bitmap? = withVideoFramePermit {
+    videoFrameUnbounded(context, uri, sizePx, id, onFallback)
 }
 
-private fun videoFrameUnbounded(context: Context, uri: Uri, sizePx: Int, id: Long): Bitmap? {
+/**
+ * A video's thumbnail read through its [uri] (its file was not where it was known to be, e.g.
+ * while Alexet renames it): the same frame as the system's, the first one only when that fails
+ * ([onFallback] is then called: such a thumbnail is shown, not kept).
+ */
+private fun videoFrameUnbounded(
+    context: Context,
+    uri: Uri,
+    sizePx: Int,
+    id: Long,
+    onFallback: () -> Unit = {},
+): Bitmap? {
     return runCatching {
         val retriever = MediaMetadataRetriever()
         var pfd: android.os.ParcelFileDescriptor? = null
@@ -685,13 +788,47 @@ private fun videoFrameUnbounded(context: Context, uri: Uri, sizePx: Int, id: Lon
                 }
             }
             VideoDurationCache.record(id, retriever)
-            extractVideoFrame(retriever, sizePx)
+            representativeVideoFrame(retriever, sizePx) ?: run {
+                onFallback()
+                extractVideoFrame(retriever, sizePx)
+            }
         } finally {
             runCatching { pfd?.close() }
             runCatching { retriever.release() }
         }
     }.getOrNull()
 }
+
+/**
+ * The frame the system's own video thumbnail shows (ThumbnailUtils.createVideoThumbnail): the
+ * embedded cover, else the frame in the middle of the video. Null when neither can be read.
+ */
+private fun representativeVideoFrame(retriever: MediaMetadataRetriever, sizePx: Int): Bitmap? {
+    runCatching { retriever.embeddedPicture }.getOrNull()?.let { raw ->
+        decodeSampledBytes(raw, sizePx)?.let { return it }
+    }
+    val durationMs = runCatching {
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+    }.getOrNull()?.takeIf { it > 0L } ?: return null
+    val middleUs = durationMs * 1000L / 2L
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        runCatching {
+            retriever.getScaledFrameAtTime(middleUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, sizePx, sizePx)
+        }.getOrNull()?.let { return it }
+    }
+    return runCatching { retriever.getFrameAtTime(middleUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) }
+        .getOrNull()
+        ?.let { scaleAndRecycle(it, sizePx) }
+}
+
+/** A picture held in memory (a video's embedded cover) decoded at about [sizePx]. */
+private fun decodeSampledBytes(bytes: ByteArray, sizePx: Int): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, sizePx) }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { scaleAndRecycle(it, sizePx) }
+}.getOrNull()
 
 private fun extractVideoFrame(retriever: MediaMetadataRetriever, sizePx: Int): Bitmap? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {

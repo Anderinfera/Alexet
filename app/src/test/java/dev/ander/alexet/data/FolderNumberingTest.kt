@@ -33,13 +33,14 @@ class FolderNumberingTest {
     }
 
     @Test
-    fun newFilesGoLastInSelectionOrderThenByDate() {
+    fun newFilesGoFirstInSelectionOrderThenNewestFirst() {
         val ordered = FolderNumbering.order(
-            listOf(e(1, "1.jpg"), e(7, "late.jpg", added = 50), e(8, "b.jpg", added = 10), e(9, "a.jpg", added = 10), e(10, "c.jpg", added = 99)),
+            listOf(e(1, "1.jpg"), e(2, "2.jpg"), e(7, "late.jpg", added = 50), e(8, "b.jpg", added = 10), e(9, "a.jpg", added = 10), e(10, "c.jpg", added = 99)),
             newNames = listOf("c.jpg", "b.jpg"),
         )
-        assertEquals(listOf("1.jpg", "c.jpg", "b.jpg", "a.jpg", "late.jpg"), ordered.map { it.name })
-        assertEquals(1, FolderNumbering.firstMisplaced(ordered))
+        assertEquals(listOf("c.jpg", "b.jpg", "late.jpg", "a.jpg", "1.jpg", "2.jpg"), ordered.map { it.name })
+        // Everything is renumbered from the start: the old files move down.
+        assertEquals(0, FolderNumbering.firstMisplaced(ordered))
     }
 
     @Test

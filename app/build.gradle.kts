@@ -26,6 +26,31 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 387
         versionName = "1.3.0"
+        androidResources {
+            localeFilters += listOf("en", "pl")
+        }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    packaging {
+        resources {
+            excludes += listOf(
+                "org/apache/commons/codec/**",
+                "META-INF/*.version",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "kotlin/**.kotlin_builtins",
+                "DebugProbesKt.bin",
+            )
+        }
+        jniLibs {
+            // PathIterator is stripped by R8; native helper library is never loaded.
+            excludes += "**/libandroidx.graphics.path.so"
+        }
     }
 
     buildFeatures {
@@ -72,7 +97,7 @@ android {
                 signingConfig = signingConfigs.getByName("debug")
             }
             proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-android-alexet.pro",
                 "proguard-rules.pro",
             )
         }
@@ -90,6 +115,10 @@ kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.fromTarget(libs.versions.android.jvm.get()))
     }
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
 }
 
 dependencies {
@@ -117,7 +146,6 @@ dependencies {
     implementation(libs.androidx.compose.material3.adaptive.layout)
     implementation(libs.androidx.compose.material3.adaptive.navigation)
     implementation(libs.androidx.compose.material3.adaptive.navigationsuite)
-    implementation(libs.google.android.material)
 
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
@@ -135,8 +163,18 @@ dependencies {
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)
     // On-device smart search (SigLIP 2 encoders); the model itself is imported by the user.
-    implementation(libs.litert)
-    implementation(libs.litert.gpu)
+    implementation(libs.litert) {
+        exclude(group = "com.google.android.play", module = "ai-delivery")
+        exclude(group = "com.google.android.play", module = "asset-delivery")
+        exclude(group = "androidx.work", module = "work-runtime")
+        exclude(group = "androidx.room")
+    }
+    implementation(libs.litert.gpu) {
+        exclude(group = "com.google.android.play", module = "ai-delivery")
+        exclude(group = "com.google.android.play", module = "asset-delivery")
+        exclude(group = "androidx.work", module = "work-runtime")
+        exclude(group = "androidx.room")
+    }
 
     testImplementation(libs.junit)
     testImplementation(libs.mockito.core)

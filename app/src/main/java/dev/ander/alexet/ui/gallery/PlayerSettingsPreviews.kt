@@ -152,7 +152,6 @@ private fun PlayerPreviewCanvas(
     }
     val drawTime = rememberPreviewDrawTime(time, cycleMs)
     val accent = MaterialTheme.colorScheme.primary
-    val textMeasurer = rememberTextMeasurer()
     val labelText = when (kind) {
         PlayerPreviewKind.LONG_PRESS -> String.format(Locale.US, "%.1fx", speed)
         PlayerPreviewKind.DOUBLE_TAP -> "+${seekSeconds}s"
@@ -160,10 +159,13 @@ private fun PlayerPreviewCanvas(
         PlayerPreviewKind.AUTO_HIDE -> "${hideSeconds}s"
         else -> null
     }
-    val label = remember(labelText, textMeasurer) {
-        labelText?.let {
-            textMeasurer.measure(it, TextStyle(color = PreviewWhite, fontSize = 8.sp, fontWeight = FontWeight.Bold))
+    val label = if (labelText != null) {
+        val textMeasurer = rememberTextMeasurer()
+        remember(labelText, textMeasurer) {
+            textMeasurer.measure(labelText, TextStyle(color = PreviewWhite, fontSize = 8.sp, fontWeight = FontWeight.Bold))
         }
+    } else {
+        null
     }
     val shape = RoundedCornerShape(8.dp)
     Canvas(

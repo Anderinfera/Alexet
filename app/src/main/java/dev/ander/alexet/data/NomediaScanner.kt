@@ -183,7 +183,16 @@ internal class NomediaScanner(context: Context) {
         if (config != null && File(dir, config).isFile) return Structure(emptyList(), hasNomedia = false, isPrivate = true)
         val nomedia = names.firstOrNull { it.equals(".nomedia", ignoreCase = true) }
         if (nomedia != null && File(dir, nomedia).isFile) return Structure(emptyList(), hasNomedia = true, isPrivate = false)
-        val subdirs = names.mapNotNull { name -> DirSnapshotCache.entryOf(dir, name)?.takeIf { it.isDirectory } }
+        // Skip known file extensions before stat(): avoids thousands of FUSE stats on media-heavy folders.
+        val subdirs = ArrayList<DirEntry>()
+        for (name in names) {
+            if (mimeOf(name) != null ||
+                name.endsWith(SecureFolderManager.ENC_EXTENSION, ignoreCase = true) ||
+                OtherFiles.isListedName(name)
+            ) continue
+            val entry = DirSnapshotCache.entryOf(dir, name)
+            if (entry != null && entry.isDirectory) subdirs += entry
+        }
         return Structure(subdirs, hasNomedia = false, isPrivate = false)
     }
 
@@ -333,7 +342,19 @@ internal class NomediaScanner(context: Context) {
         /** A hidden folder's files (sizes, dates) are listed again after this long even when the folder kept its date. */
         private const val CONTENTS_MAX_AGE_MS = 10 * 60_000L
 
+        private const val STORAGE_ROOTS_TTL_MS = 15_000L
+        @Volatile private var cachedStorageRoots: List<File>? = null
+        @Volatile private var cachedStorageRootsAtMs: Long = 0L
+
+        fun invalidateStorageRootsCache() {
+            cachedStorageRoots = null
+            cachedStorageRootsAtMs = 0L
+        }
+
         fun storageRoots(context: Context? = null): List<File> {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val cached = cachedStorageRoots
+            if (cached != null && now - cachedStorageRootsAtMs < STORAGE_ROOTS_TTL_MS) return cached
             val ctx = context ?: runCatching { AlexetApplication.instance }.getOrNull()
             val roots = LinkedHashSet<File>()
             @Suppress("DEPRECATION")
@@ -350,7 +371,10 @@ internal class NomediaScanner(context: Context) {
                     if (volume != null) roots += volume
                 }
             }
-            return roots.filter { it.exists() }
+            return roots.filter { it.exists() }.also {
+                cachedStorageRoots = it
+                cachedStorageRootsAtMs = now
+            }
         }
 
         fun directoryForRelativePath(relativePath: String, context: Context? = null): File? {
@@ -389,6 +413,30 @@ internal class NomediaScanner(context: Context) {
 
         private val VIDEO_EXTENSIONS: Array<String> =
             MIME_BY_EXTENSION.filterValues { it.startsWith("video/") }.keys.toTypedArray()
+
+        private val RAW_EXTENSIONS: Array<String> = arrayOf(
+            "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "pef", "srw",
+        )
+
+        fun isRawImage(name: String, mimeType: String = ""): Boolean {
+            if (mimeType.equals("image/x-adobe-dng", ignoreCase = true) ||
+                mimeType.equals("image/dng", ignoreCase = true) ||
+                mimeType.equals("image/x-dcraw", ignoreCase = true) ||
+                mimeType.equals("image/x-canon-cr2", ignoreCase = true) ||
+                mimeType.equals("image/x-canon-cr3", ignoreCase = true) ||
+                mimeType.equals("image/x-nikon-nef", ignoreCase = true) ||
+                mimeType.equals("image/x-sony-arw", ignoreCase = true) ||
+                mimeType.equals("image/x-panasonic-rw2", ignoreCase = true) ||
+                mimeType.equals("image/x-olympus-orf", ignoreCase = true) ||
+                mimeType.equals("image/x-fuji-raf", ignoreCase = true)
+            ) {
+                return true
+            }
+            for (ext in RAW_EXTENSIONS) {
+                if (hasExtension(name, ext)) return true
+            }
+            return false
+        }
 
         fun mimeOf(name: String): String? {
             val dot = name.lastIndexOf('.')

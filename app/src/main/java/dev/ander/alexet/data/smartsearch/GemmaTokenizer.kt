@@ -13,14 +13,16 @@ import java.util.PriorityQueue
  * vocabulary fall back to their UTF-8 bytes.
  */
 class GemmaTokenizer private constructor(
-    private val pieces: Array<String>,
+    pieces: Array<String>,
     private val types: ByteArray,
     private val scores: FloatArray,
     private val flags: Int,
     private val unkId: Int,
 ) {
-    private val mergeable = HashMap<String, Int>(pieces.size * 2)
+    val vocabSize: Int = pieces.size
     private val ids = HashMap<String, Int>(pieces.size * 2)
+    /** Rare duplicate pieces where the mergeable entry has a different id than the first entry in [ids]. */
+    private var mergeableOverrides: HashMap<String, Int>? = null
     private val userPieces = HashSet<String>()
     private val byteIds = IntArray(256) { -1 }
     private var maxUserCodePoints = 0
@@ -28,11 +30,19 @@ class GemmaTokenizer private constructor(
     init {
         for (i in pieces.indices) {
             val piece = pieces[i]
-            ids.putIfAbsent(piece, i)
+            val existing = ids.putIfAbsent(piece, i)
             when (types[i].toInt()) {
-                TYPE_NORMAL, TYPE_UNUSED -> mergeable[piece] = i
+                TYPE_NORMAL, TYPE_UNUSED -> {
+                    if (existing != null && existing != i) {
+                        val map = mergeableOverrides ?: HashMap<String, Int>().also { mergeableOverrides = it }
+                        map[piece] = i
+                    }
+                }
                 TYPE_USER -> {
-                    mergeable[piece] = i
+                    if (existing != null && existing != i) {
+                        val map = mergeableOverrides ?: HashMap<String, Int>().also { mergeableOverrides = it }
+                        map[piece] = i
+                    }
                     userPieces += piece
                     maxUserCodePoints = maxOf(maxUserCodePoints, piece.codePointCount(0, piece.length))
                 }
@@ -41,7 +51,12 @@ class GemmaTokenizer private constructor(
         }
     }
 
-    val vocabSize: Int get() = pieces.size
+    private fun lookupMergeable(piece: String): Int? {
+        mergeableOverrides?.get(piece)?.let { return it }
+        val id = ids[piece] ?: return null
+        val t = types[id].toInt()
+        return if (t == TYPE_NORMAL || t == TYPE_UNUSED || t == TYPE_USER) id else null
+    }
 
     /** Token ids of [text] as the model takes them: lower case, EOS, cut and padded to [seqLen]. */
     fun encodePadded(text: String, seqLen: Int, padId: Int, eosId: Int, lowercase: Boolean = true): IntArray {
@@ -72,7 +87,7 @@ class GemmaTokenizer private constructor(
         fun addPair(left: Int, right: Int) {
             if (left < 0 || right < 0 || frozen[left] || frozen[right]) return
             val piece = symbols[left] + symbols[right]
-            val id = mergeable[piece] ?: return
+            val id = lookupMergeable(piece) ?: return
             agenda += Candidate(left, right, scores[id], piece.length)
             if (types[id].toInt() == TYPE_UNUSED) revMerge[piece] = symbols[left] to symbols[right]
         }

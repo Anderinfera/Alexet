@@ -42,13 +42,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import kotlinx.coroutines.sync.withLock
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.SubtitleView
 import dev.ander.alexet.data.GalleryMedia
 import dev.ander.alexet.integration.rememberAnderLineConfig
 import kotlinx.coroutines.delay
@@ -136,7 +140,7 @@ fun AlexetVideoPlayer(
     if (orientationKeeper == null) {
         DisposableEffect(Unit) { onDispose { ownOrientationKeeper.restore(activity) } }
     }
-    val inPip by PictureInPicture.active.collectAsState()
+    val inPip by PictureInPicture.active.collectAsStateWithLifecycle()
     val pipSupported = remember(context) { PictureInPicture.isSupported(context) }
     val pipButtonShown = config.pipButton && pipSupported && !isAudio && activity != null
     // Set while the window opens: the pause that comes with it must not stop the video.
@@ -169,6 +173,8 @@ fun AlexetVideoPlayer(
             // Application context: the player may live on in its own threads after the screen.
             private val build = { appContext: Context ->
                 ExoPlayer.Builder(appContext)
+                    .setLoadControl(localLoadControl(isAudio = media.isAudio))
+                    .experimentalSetDynamicSchedulingEnabled(true)
                     .setAudioAttributes(attributes, true)
                     .setHandleAudioBecomingNoisy(true)
                     .build()
@@ -283,8 +289,8 @@ fun AlexetVideoPlayer(
                         dev.ander.alexet.data.SecureRamCache.getOrDecrypt(file, key, cache = false).also { decrypted = it }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
-                    // Swiped away while decrypting: the finished copy is nobody's, wipe it now.
-                    decrypted?.let { java.util.Arrays.fill(it, 0.toByte()) }
+                    // Swiped away while decrypting: the finished copy is nobody's, wipe it off Main.
+                    decrypted?.let { dev.ander.alexet.data.SecureRamCache.wipeAsync(it) }
                     throw e
                 }
             }
@@ -309,7 +315,7 @@ fun AlexetVideoPlayer(
                             exoPlayer.clearMediaItems()
                         }
                     }
-                    java.util.Arrays.fill(bytes, 0.toByte())
+                    dev.ander.alexet.data.SecureRamCache.wipeAsync(bytes)
                 }
             } else {
                 android.widget.Toast.makeText(
@@ -319,6 +325,10 @@ fun AlexetVideoPlayer(
                 ).show()
             }
         }
+    }
+
+    var lifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
 
     // Attach Lifecycle observer
@@ -341,23 +351,29 @@ fun AlexetVideoPlayer(
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
+                    lifecycleStarted = false
                     savedPositionMs = exoPlayer.currentPosition
                     if (playingInBackground) {
-                        // Nobody sees the picture: it is not decoded (battery), only the sound.
-                        exoPlayer.setVideoTrackDisabled(true)
+                        // Nobody sees the picture: it is not decoded (battery), only the sound, with offload.
+                        exoPlayer.setVideoTrackDisabled(true, offload = true)
                     } else {
+                        runCatching { exoPlayer.setForegroundMode(false) }
                         exoPlayer.stop()
                         stoppedInBackground = true
                     }
                 }
-                Lifecycle.Event.ON_START -> if (playingInBackground) {
-                    exoPlayer.setVideoTrackDisabled(false)
-                } else if (stoppedInBackground) {
-                    stoppedInBackground = false
-                    // Nothing to load when the video was dropped meanwhile (its folder locked).
-                    if (exoPlayer.mediaItemCount > 0) {
-                        exoPlayer.prepare()
-                        exoPlayer.seekTo(savedPositionMs)
+                Lifecycle.Event.ON_START -> {
+                    lifecycleStarted = true
+                    if (playingInBackground) {
+                        exoPlayer.setVideoTrackDisabled(false, offload = false)
+                    } else if (stoppedInBackground) {
+                        stoppedInBackground = false
+                        if (sharedPlayer != null) runCatching { exoPlayer.setForegroundMode(true) }
+                        // Nothing to load when the video was dropped meanwhile (its folder locked).
+                        if (exoPlayer.mediaItemCount > 0) {
+                            exoPlayer.prepare()
+                            exoPlayer.seekTo(savedPositionMs)
+                        }
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> if (playingInBackground) {
@@ -468,14 +484,42 @@ fun AlexetVideoPlayer(
         }
     }
 
-    // Periodic progress ticker
-    LaunchedEffect(playerHolder, playerState.isPlaying) {
-        while (isActive && playerState.isPlaying) {
-            playerState.positionMs = exoPlayer.currentPosition
-            val dur = exoPlayer.duration
-            if (dur > 0L) playerState.durationMs = dur
-            sponsorBlockSkipper.skipSegmentReached()
-            delay(200L)
+    // Periodic progress ticker: only runs while controls are visible in foreground (no 5 Hz wakeups
+    // during full-screen playback, PiP, or screen-off background audio).
+    val pollUi = controlsVisible && !inPip && lifecycleStarted
+    LaunchedEffect(playerHolder, playerState.isPlaying, pollUi) {
+        if (!playerState.isPlaying) return@LaunchedEffect
+        if (pollUi) {
+            while (isActive && playerState.isPlaying) {
+                playerState.positionMs = exoPlayer.currentPosition
+                val dur = exoPlayer.duration
+                if (dur > 0L) playerState.durationMs = dur
+                sponsorBlockSkipper.skipSegmentReached()
+                delay(200L)
+            }
+        }
+    }
+
+    // When controls are hidden or playing in background, schedule exact ExoPlayer PlayerMessages
+    // for auto-skip SponsorBlock segments instead of waking up 5 times per second.
+    DisposableEffect(playerHolder, playerState.isPlaying, pollUi, shownSegments, config.sponsorBlockAutoSkip) {
+        if (pollUi || !playerState.isPlaying || shownSegments.isEmpty() || config.sponsorBlockAutoSkip.isEmpty()) {
+            return@DisposableEffect onDispose {}
+        }
+        val autoSkipCats = config.sponsorBlockAutoSkip
+        val messages = ArrayList<androidx.media3.exoplayer.PlayerMessage>()
+        for (seg in shownSegments) {
+            if (seg.categories.any { it in autoSkipCats }) {
+                val msg = exoPlayer.createMessage { _, _ -> sponsorBlockSkipper.skipSegmentReached() }
+                    .setLooper(exoPlayer.applicationLooper)
+                    .setPosition(seg.startMs.coerceAtLeast(0L))
+                    .setDeleteAfterDelivery(false)
+                    .send()
+                messages += msg
+            }
+        }
+        onDispose {
+            messages.forEach { runCatching { it.cancel() } }
         }
     }
 
@@ -606,25 +650,20 @@ fun AlexetVideoPlayer(
                 onDispose { view.keepScreenOn = false }
             }
         } else
-        // Player Surface View
+        // Lightweight video surface (AspectRatioFrameLayout + SurfaceView + SubtitleView):
+        // avoids inflating PlayerView's hidden PlayerControlView (~30 views + RecyclerView).
         AndroidView(
             factory = { viewContext ->
-                PlayerView(
-                    android.view.ContextThemeWrapper(
-                        viewContext,
-                        androidx.appcompat.R.style.Theme_AppCompat_NoActionBar,
-                    ),
-                ).apply {
-                    useController = false
+                LightweightVideoSurface(viewContext).apply {
                     resizeMode = playerState.contentScale.resizeMode
-                    player = exoPlayer
+                    attach(exoPlayer)
                 }
             },
             onRelease = { view ->
-                view.player = null
+                view.detach()
             },
             update = { view ->
-                view.player = exoPlayer
+                view.attach(exoPlayer)
                 view.resizeMode = playerState.contentScale.resizeMode
                 view.keepScreenOn = playerState.isPlaying
             },
@@ -986,10 +1025,28 @@ private fun cycleTrack(player: androidx.media3.common.Player, type: Int, allowOf
     player.trackSelectionParameters = builder.build()
 }
 
-/** The picture is not decoded (sound only) while [disabled]. */
-private fun Player.setVideoTrackDisabled(disabled: Boolean) {
+/** Local-media load control: avoids Media3's ~33 MB burst per video swipe / multi-player RAM. */
+@OptIn(UnstableApi::class)
+internal fun localLoadControl(isAudio: Boolean = false): DefaultLoadControl =
+    DefaultLoadControl.Builder()
+        .setBufferDurationsMs(1_000, 15_000, 500, 1_000)
+        .setTargetBufferBytes(if (isAudio) 4 * 1024 * 1024 else 12 * 1024 * 1024)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
+
+/** The picture is not decoded (sound only) while [disabled]; enables DSP audio offload in background. */
+@OptIn(UnstableApi::class)
+private fun Player.setVideoTrackDisabled(disabled: Boolean, offload: Boolean = false) {
+    val offloadPrefs = AudioOffloadPreferences.Builder()
+        .setAudioOffloadMode(
+            if (offload) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+            else AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
+        )
+        .setIsSpeedChangeSupportRequired(true)
+        .build()
     trackSelectionParameters = trackSelectionParameters.buildUpon()
         .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, disabled)
+        .setAudioOffloadPreferences(offloadPrefs)
         .build()
 }
 
@@ -997,3 +1054,73 @@ private fun Player.setVideoTrackDisabled(disabled: Boolean) {
 private const val LEGACY_DECRYPT_LIMIT_BYTES = 256L * 1024L * 1024L
 
 private val legacyDecryptLock = kotlinx.coroutines.sync.Mutex()
+
+/**
+ * Drop-in replacement for PlayerView(useController = false) using only AspectRatioFrameLayout,
+ * SurfaceView, and SubtitleView — skips inflating unused PlayerControlView/RecyclerView trees.
+ */
+@OptIn(UnstableApi::class)
+private class LightweightVideoSurface(context: Context) : android.widget.FrameLayout(context) {
+    private val aspectFrame = AspectRatioFrameLayout(context)
+    private val surfaceView = android.view.SurfaceView(context)
+    private val subtitleView = SubtitleView(context)
+    private var attachedPlayer: ExoPlayer? = null
+
+    private val listener = object : Player.Listener {
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+            applyVideoAspect(videoSize)
+        }
+
+        override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+            subtitleView.setCues(cueGroup.cues)
+        }
+    }
+
+    var resizeMode: Int
+        get() = aspectFrame.resizeMode
+        set(value) {
+            aspectFrame.resizeMode = value
+        }
+
+    init {
+        setBackgroundColor(android.graphics.Color.BLACK)
+        aspectFrame.addView(
+            surfaceView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+        )
+        addView(
+            aspectFrame,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, android.view.Gravity.CENTER),
+        )
+        subtitleView.setUserDefaultStyle()
+        subtitleView.setUserDefaultTextSize()
+        addView(
+            subtitleView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+        )
+    }
+
+    fun attach(player: ExoPlayer) {
+        if (attachedPlayer === player) return
+        detach()
+        attachedPlayer = player
+        player.addListener(listener)
+        player.setVideoSurfaceView(surfaceView)
+        applyVideoAspect(player.videoSize)
+        subtitleView.setCues(player.currentCues.cues)
+    }
+
+    fun detach() {
+        val prev = attachedPlayer ?: return
+        attachedPlayer = null
+        prev.removeListener(listener)
+        prev.clearVideoSurfaceView(surfaceView)
+        subtitleView.setCues(emptyList())
+    }
+
+    private fun applyVideoAspect(videoSize: androidx.media3.common.VideoSize) {
+        if (videoSize.width > 0 && videoSize.height > 0) {
+            aspectFrame.setAspectRatio((videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height)
+        }
+    }
+}

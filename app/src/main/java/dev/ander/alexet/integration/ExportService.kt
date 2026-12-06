@@ -90,7 +90,11 @@ class ExportService : Service() {
         const val EXTRA_FOLDER_ID = "folder_id"
 
         @Volatile private var progress = 0
+        @Volatile private var lastNotifyAtMs = 0L
         @Volatile private var running = false
+        @Volatile private var channelReady = false
+        @Volatile private var cachedOpenApp: PendingIntent? = null
+        @Volatile private var cachedCancel: PendingIntent? = null
         /** The notification's title (null: the export's usual one) and whether it offers "Cancel". */
         @Volatile private var title: String? = null
         @Volatile private var cancelable = false
@@ -100,8 +104,11 @@ class ExportService : Service() {
         /** The service has made its startForeground (stopping it from outside is safe then). */
         @Volatile private var foreground = false
 
+        private const val UPDATE_MIN_INTERVAL_MS = 350L
+
         fun start(context: Context, title: String? = null, cancelable: Boolean = false) {
             progress = 0
+            lastNotifyAtMs = 0L
             running = true
             this.title = title
             this.cancelable = cancelable
@@ -110,10 +117,14 @@ class ExportService : Service() {
                 .onFailure { AppLog.e(TAG, "Could not start the service", it) }
         }
 
-        /** Updates the notification; called often, so only whole new percents go out. */
+        /** Updates the notification; throttled to avoid binder/SystemUI floods on fast exports. */
         fun update(context: Context, percent: Int) {
             if (!running || percent == progress) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            val boundary = percent <= 0 || percent >= 100
+            if (!boundary && now - lastNotifyAtMs < UPDATE_MIN_INTERVAL_MS) return
             progress = percent
+            lastNotifyAtMs = now
             FolderDeleteNotifications.notify(context, NOTIFICATION_ID, notification(context, percent))
         }
 
@@ -137,6 +148,7 @@ class ExportService : Service() {
         }
 
         private fun channel(context: Context) {
+            if (channelReady) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
@@ -148,11 +160,12 @@ class ExportService : Service() {
                     )
                 }
             }
+            channelReady = true
         }
 
         private fun progressNotification(context: Context, percent: Int): Notification {
             return NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_alexet)
                 .setContentTitle(title ?: context.getString(R.string.export_running_title))
                 .setContentText("$percent%")
                 .setProgress(100, percent.coerceIn(0, 100), false)
@@ -164,12 +177,12 @@ class ExportService : Service() {
                 .apply {
                     openApp(context)?.let(::setContentIntent)
                     if (cancelable) {
-                        val cancel = PendingIntent.getService(
-                            context,
+                        val cancel = cachedCancel ?: PendingIntent.getService(
+                            context.applicationContext,
                             1,
-                            Intent(context, ExportService::class.java).setAction(ACTION_CANCEL),
+                            Intent(context.applicationContext, ExportService::class.java).setAction(ACTION_CANCEL),
                             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                        )
+                        ).also { cachedCancel = it }
                         addAction(0, context.getString(R.string.cancel), cancel)
                     }
                 }
@@ -196,7 +209,7 @@ class ExportService : Service() {
                 openApp(context)
             }
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_alexet)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setAutoCancel(true)
@@ -207,8 +220,11 @@ class ExportService : Service() {
         }
 
         private fun openApp(context: Context): PendingIntent? {
-            val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
-            return PendingIntent.getActivity(context, 3, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            cachedOpenApp?.let { return it }
+            val app = context.applicationContext
+            val launch = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return null
+            return PendingIntent.getActivity(app, 3, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                .also { cachedOpenApp = it }
         }
     }
 }

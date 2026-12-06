@@ -34,6 +34,7 @@ enum class ExportQuality(val bitrateMultiplier: Float) {
     LOW(0.4f),
 }
 
+@androidx.compose.runtime.Immutable
 data class VideoClipItem(
     val id: String = UUID.randomUUID().toString(),
     val media: GalleryMedia,
@@ -62,6 +63,7 @@ data class VideoClipItem(
         }
 }
 
+@androidx.compose.runtime.Immutable
 data class AudioTrackItem(
     val id: String = UUID.randomUUID().toString(),
     val uri: Uri,
@@ -78,6 +80,7 @@ data class AudioTrackItem(
         get() = (endTrimMs - startTrimMs).coerceAtLeast(100L)
 }
 
+@androidx.compose.runtime.Immutable
 data class TextOverlayItem(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
@@ -98,6 +101,7 @@ data class TextOverlayItem(
     val isStrikethrough: Boolean = false,
 )
 
+@androidx.compose.runtime.Immutable
 data class ImageOverlayItem(
     val id: String = UUID.randomUUID().toString(),
     val uri: Uri,
@@ -109,6 +113,7 @@ data class ImageOverlayItem(
     val rotationDeg: Float = 0f,
 )
 
+@androidx.compose.runtime.Immutable
 data class VideoExportConfig(
     val format: ExportFormat = ExportFormat.MP4,
     val resolution: ExportResolution = ExportResolution.ORIGINAL,
@@ -125,6 +130,7 @@ data class VideoExportConfig(
     val constantBitrate: Boolean = false,
 )
 
+@androidx.compose.runtime.Immutable
 data class VideoProjectState(
     val clips: List<VideoClipItem> = emptyList(),
     val audioTracks: List<AudioTrackItem> = emptyList(),
@@ -156,6 +162,7 @@ data class VideoProjectState(
  * The editor preview the user arranged things in. Pan is stored in preview pixels and overlay
  * sizes in dp, so the export needs this to reproduce what was on screen.
  */
+@androidx.compose.runtime.Immutable
 data class PreviewGeometry(
     /** Area the video is shown in (it fills it, cropped). */
     val containerWidthPx: Float,

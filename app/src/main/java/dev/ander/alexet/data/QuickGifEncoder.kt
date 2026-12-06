@@ -41,7 +41,7 @@ class QuickGifEncoder {
     private val sizes = HashMap<Pair<Float, Int>, Long>()
 
     suspend fun bytes(context: Context, source: QuickEditSource, file: File?, settings: QuickEditSettings): Long? =
-        withContext(Dispatchers.Default) {
+        withContext(Dispatchers.IO) {
             mutex.withLock {
                 try {
                     val sizeKey = settings.scale to settings.quality

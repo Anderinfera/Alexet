@@ -11,6 +11,7 @@ import dev.ander.alexet.data.SponsorBlockCategory
 private const val CHAPTER_TITLE_PREFIX = "[SponsorBlock]"
 
 /** A stretch of a video marked with SponsorBlock categories (more than one when they overlap). */
+@androidx.compose.runtime.Immutable
 data class SponsorSegment(
     val startMs: Long,
     val endMs: Long,

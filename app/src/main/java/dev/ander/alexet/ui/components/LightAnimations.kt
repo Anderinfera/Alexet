@@ -100,6 +100,26 @@ fun AnimatedVisibility(
     )
 }
 
+@Composable
+fun AnimatedVisibility(
+    visibleState: MutableTransitionState<Boolean>,
+    modifier: Modifier = Modifier,
+    enter: EnterTransition = fadeIn() + expandVertically(),
+    exit: ExitTransition = fadeOut() + shrinkVertically(),
+    label: String = "AnimatedVisibility",
+    content: @Composable AnimatedVisibilityScope.() -> Unit,
+) {
+    val light = LocalLightMode.current
+    ComposeAnimatedVisibility(
+        visibleState = visibleState,
+        modifier = modifier,
+        enter = if (light) EnterTransition.None else enter,
+        exit = if (light) ExitTransition.None else exit,
+        label = label,
+        content = content,
+    )
+}
+
 /**
  * [AnimatedVisibility] for content most instances never show, such as overlays on thousands of
  * grid tiles: nothing (not even a Transition) is created until [visible] first turns true. It
@@ -291,27 +311,24 @@ fun DeferredCrossfade(
     content: @Composable (Boolean) -> Unit,
 ) {
     val initialState = remember { targetState }
-    val latestContent = rememberUpdatedState(content)
-    val resting = remember { movableContentOf { latestContent.value(false) } }
     val holder = remember { arrayOfNulls<MutableTransitionState<Boolean>>(1) }
     val state = holder[0] ?: run {
         if (!targetState) {
-            if (modifier === Modifier) resting() else androidx.compose.foundation.layout.Box(modifier) { resting() }
+            if (modifier === Modifier) content(false) else androidx.compose.foundation.layout.Box(modifier) { content(false) }
             return
         }
         MutableTransitionState(initialState).also { holder[0] = it }
     }
-    val shown: @Composable (Boolean) -> Unit = { s -> if (s) latestContent.value(true) else resting() }
     if (LocalLightMode.current) {
         // As the Crossfade wrapper: no fade. Back in normal mode, it starts from what is shown.
         if (state.currentState != targetState || state.targetState != targetState) {
             holder[0] = MutableTransitionState(targetState)
         }
-        androidx.compose.foundation.layout.Box(modifier) { shown(targetState) }
+        androidx.compose.foundation.layout.Box(modifier) { content(targetState) }
         return
     }
     state.targetState = targetState
-    rememberTransition(state, label).ComposeCrossfade(modifier, animationSpec, content = shown)
+    rememberTransition(state, label).ComposeCrossfade(modifier, animationSpec, content = content)
 }
 
 @Composable

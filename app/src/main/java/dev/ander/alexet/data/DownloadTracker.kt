@@ -18,6 +18,7 @@ enum class DownloadSource {
     DOWNLOADER,
 }
 
+@androidx.compose.runtime.Immutable
 data class ActiveDownload(
     val path: String,
     val phase: DownloadPhase,
@@ -28,7 +29,10 @@ data class ActiveDownload(
     val lastPublishedAt: Long = lastEventAt,
     val settleBytes: Long = bytes,
     val settleAt: Long = lastEventAt,
-)
+) {
+    /** Pre-computed stripped key so per-tile 250ms lookup avoids re-running stripTempSuffixes on every entry. */
+    val strippedPath: String = DownloadTracker.strippedKey(path)
+}
 
 /**
  * In-memory map of files that are still being written. Completed files are removed.
@@ -588,7 +592,10 @@ class DownloadTracker(
             map[key]?.let { return it }
             val stripped = strippedKey(key)
             if (stripped != key) map[stripped]?.let { return it }
-            return map.values.firstOrNull { strippedKey(it.path) == stripped }
+            for (v in map.values) {
+                if (v.strippedPath == stripped) return v
+            }
+            return null
         }
 
         fun strippedKey(normalized: String): String {

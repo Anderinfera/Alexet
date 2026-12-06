@@ -43,8 +43,7 @@ fun TileBadge(
     Box(
         modifier = modifier
             .size(26.dp)
-            .clip(CircleShape)
-            .background(container),
+            .background(container, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

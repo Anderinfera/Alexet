@@ -41,6 +41,7 @@ class GifEncoder : AutoCloseable {
             isStarted = true
             true
         } catch (e: Exception) {
+            close()
             e.printStackTrace()
             false
         }
@@ -136,7 +137,7 @@ class GifEncoder : AutoCloseable {
                 writeGraphicCtrlExt(indexed.transparentIndex, packed)
                 writeImageDesc(0, 0, width, height, indexed.colorTableSizeBits)
                 writeColorTable(indexed.palette, indexed.colorTableSizeBits)
-                GifCodec.writeLzw(indexed.indices, out ?: return false, indexed.lzwMinCodeSize, length = total)
+                GifCodec.writeLzw(indexed.indices, out ?: return false, indexed.lzwMinCodeSize, length = total, buffers = quantizeBuffers)
                 prevCanvas = if (optimizeDelta && indexed.transparentIndex < 0) {
                     val dst = canvas?.takeIf { it.size == total } ?: IntArray(total)
                     framePixels.copyInto(dst, 0, 0, total)
@@ -218,7 +219,7 @@ class GifEncoder : AutoCloseable {
             writeGraphicCtrlExt(transp, packed)
             writeImageDesc(ix, iy, iw, ih, indexed.colorTableSizeBits)
             writeColorTable(pal, indexed.colorTableSizeBits)
-            GifCodec.writeLzw(indexed.indices, out ?: return false, indexed.lzwMinCodeSize, length = count)
+            GifCodec.writeLzw(indexed.indices, out ?: return false, indexed.lzwMinCodeSize, length = count, buffers = quantizeBuffers)
             true
         } catch (e: Exception) {
             e.printStackTrace()

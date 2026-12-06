@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -97,14 +97,14 @@ fun FolderScroller(
 
     val isActive = isDragging || isScrollingRecently || gridState.isScrollInProgress
     val targetAlpha = if (isActive) 1.0f else 0.35f
-    val animatedAlpha by animateFloatAsState(
+    val animatedAlphaState = animateFloatAsState(
         targetValue = targetAlpha,
         animationSpec = tween(durationMillis = 300),
         label = "scrollerAlpha",
     )
 
     // Smooth transition between idle and active dragging state
-    val activeFraction by animateFloatAsState(
+    val activeFractionState = animateFloatAsState(
         targetValue = if (isDragging) 1f else 0f,
         animationSpec = tween(durationMillis = 150),
         label = "scrollerActiveFraction",
@@ -114,7 +114,7 @@ fun FolderScroller(
 
     // Bubble: only while the scroller itself is dragged (not on a finger scroll of the grid).
     val labelVisible = labelFor != null && isDragging
-    val labelAlpha by animateFloatAsState(
+    val labelAlphaState = animateFloatAsState(
         targetValue = if (labelVisible) 1f else 0f,
         animationSpec = if (labelVisible) tween(durationMillis = 120) else tween(durationMillis = 250, delayMillis = 800),
         label = "scrollerLabelAlpha",
@@ -174,20 +174,18 @@ fun FolderScroller(
 
         var lastHapticIndex by remember { mutableIntStateOf(-1) }
 
-        // Only whether the bubble shows, and the file it names, are read here: both change far less
-        // often than the fade and the drag (every frame), which recomposed the scroller each time.
-        val labelShown by remember { derivedStateOf { labelAlpha > 0.01f } }
-        // File at the thumb: the drag target row (first visible file while fading out).
-        val labelIndex by remember(itemCount, safeColumns, totalRows, gridState, fallbackRowPx) {
-            derivedStateOf {
-                if (isDragging) {
-                    ((dragProgress * maxScrollRow()).roundToInt() * safeColumns).coerceIn(0, itemCount - 1)
-                } else {
-                    gridState.firstVisibleItemIndex.coerceIn(0, itemCount - 1)
+        // Only whether the bubble shows, and (only while shown!) the file it names, are read here.
+        val labelShown by remember(labelAlphaState) { derivedStateOf { labelAlphaState.value > 0.01f } }
+        if (labelFor != null && labelShown) {
+            val labelIndex by remember(itemCount, safeColumns, totalRows, gridState, fallbackRowPx) {
+                derivedStateOf {
+                    if (isDragging) {
+                        ((dragProgress * maxScrollRow()).roundToInt() * safeColumns).coerceIn(0, itemCount - 1)
+                    } else {
+                        gridState.firstVisibleItemIndex.coerceIn(0, itemCount - 1)
+                    }
                 }
             }
-        }
-        if (labelFor != null && labelShown) {
             val text = labelFor(labelIndex)
             if (text != null) {
                 val gapPx = with(density) { 12.dp.roundToPx() }
@@ -214,12 +212,13 @@ fun FolderScroller(
                             }
                         }
                         .graphicsLayer {
-                            alpha = labelAlpha
+                            val a = labelAlphaState.value
+                            alpha = a
                             // As Modifier.alpha did: the shadow is clipped while fading.
-                            clip = labelAlpha < 1f
+                            clip = a < 1f
                         }
-                        .shadow(elevation = 4.dp, shape = RoundedCornerShape(percent = 50))
-                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(percent = 50))
+                        .shadow(elevation = 4.dp, shape = CircleShape)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
                         .padding(horizontal = 20.dp, vertical = 10.dp),
                 )
             }
@@ -228,8 +227,8 @@ fun FolderScroller(
         val pillAlignment = if (isOnRight) Alignment.TopEnd else Alignment.TopStart
 
         // Thumb: a single accent-coloured pill, no track. Thin and dim at rest, clearer while the grid
-        // scrolls, wider and solid while dragged.
-        val thumbWidth by animateDpAsState(
+        // scrolls, wider and solid while dragged. Width is read in layout phase (no recomposition).
+        val thumbWidthState = animateDpAsState(
             targetValue = when {
                 isDragging -> 15.dp
                 isActive -> 10.5.dp
@@ -243,20 +242,22 @@ fun FolderScroller(
                 .align(pillAlignment)
                 .offset { IntOffset(x = 0, y = pillOffsetPx()) }
                 .padding(horizontal = 2.dp)
-                .width(thumbWidth)
-                .height(44.dp)
-                // Read while drawing: the fades no longer recompose the scroller.
-                .graphicsLayer {
-                    alpha = max(activeFraction, animatedAlpha * 0.8f)
-                    clip = alpha < 1f
+                .layout { measurable, _ ->
+                    val w = thumbWidthState.value.roundToPx().coerceAtLeast(1)
+                    val h = 44.dp.roundToPx()
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(w, h) { placeable.place(0, 0) }
                 }
+                // Single merged graphicsLayer read in draw phase: zero recomposition and zero per-frame allocations.
                 .graphicsLayer {
-                    shadowElevation = 3.dp.toPx() * activeFraction
-                    shape = RoundedCornerShape(percent = 50)
-                    clip = shadowElevation > 0f
+                    val active = activeFractionState.value
+                    val a = max(active, animatedAlphaState.value * 0.8f)
+                    alpha = a
+                    shadowElevation = 3.dp.toPx() * active
+                    shape = CircleShape
+                    clip = true
                 }
-                .clip(RoundedCornerShape(percent = 50))
-                .background(MaterialTheme.colorScheme.primary),
+                .background(MaterialTheme.colorScheme.primary, CircleShape),
         )
 
         // Touch handling: stable states to avoid restarting pointerInput on every scroll frame
@@ -319,10 +320,10 @@ fun FolderScroller(
                             val intRow = floatRow.toInt()
                             val offsetPx = ((floatRow - intRow) * safeRowHeightPxState.value()).roundToInt()
                             val targetItem = (intRow * columns).coerceIn(0, lastItem)
-                            coroutineScope.launch { gridState.scrollToItem(targetItem, offsetPx) }
+                            gridState.requestScrollToItem(targetItem, offsetPx)
                         } else {
                             val targetItem = (floatRow.roundToInt() * columns).coerceIn(0, lastItem)
-                            coroutineScope.launch { gridState.scrollToItem(targetItem, 0) }
+                            gridState.requestScrollToItem(targetItem, 0)
                         }
                     }
 
