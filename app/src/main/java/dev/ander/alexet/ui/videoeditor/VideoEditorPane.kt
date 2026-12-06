@@ -18,22 +18,24 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,21 +50,23 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.ander.alexet.ui.components.LocalLightMode
+import dev.ander.alexet.ui.theme.AlexetTheme
+import dev.ander.alexet.ui.theme.tabular
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -138,8 +142,6 @@ fun VideoEditorPane(
     val lifecycleOwner = LocalLifecycleOwner.current
     val state = rememberVideoEditorState(initialMedia = initialMedia, context = context)
     val density = LocalDensity.current
-    // System (Material You) accent instead of a fixed blue.
-    val accent = MaterialTheme.colorScheme.primary
 
     // Display aspect of each clip with its rotation tag applied. MediaStore sizes ignore that tag,
     // so a portrait recording (landscape frames + 90°) looked landscape and got stretched.
@@ -458,158 +460,189 @@ fun VideoEditorPane(
         }
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF09090B)),
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                // Upper Section: Top Bar + Video Preview
+    AlexetTheme(darkTheme = true) {
+        val colors = MaterialTheme.colorScheme
+        val accent = colors.primary
+        Surface(
+            color = Color.Black,
+            contentColor = colors.onSurface,
+            modifier = modifier.fillMaxSize(),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    // --- 1. Top Bar (Adobe Studio Dark) with Mathematically Centered Playback ---
-                    Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    // Close Button (Left)
-                    FilledTonalIconButton(
-                        onClick = onClose,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = Color(0xFF18181B),
-                            contentColor = Color.White,
-                        ),
-                        modifier = Modifier.align(Alignment.CenterStart),
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_no))
-                    }
-
-                    // Top Center: Undo, Playback Controls, Redo Cluster (Exact Screen Center)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    // Upper Section: Top Bar + Video Preview
+                    Column(
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .background(Color(0xFF18181B).copy(alpha = 0.95f), RoundedCornerShape(24.dp))
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                            .weight(1f)
+                            .fillMaxWidth(),
                     ) {
-                        // 1. Undo (usuń zmiany)
-                        IconButton(
-                            onClick = { state.undo() },
-                            enabled = state.canUndo,
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Undo,
-                                contentDescription = stringResource(R.string.undo),
-                                tint = if (state.canUndo) Color.White else Color(0xFF52525B),
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-
-                        // 2. Previous Clip
-                        IconButton(
-                            onClick = {
-                                val ordered = state.project.clips.sortedBy { it.timelineStartMs }
-                                val currentIndex = ordered.indexOfFirst {
-                                    state.playheadMs in it.timelineStartMs until (it.timelineStartMs + it.trimmedDurationMs)
-                                }
-                                val prevClip = ordered.getOrNull((currentIndex - 1).coerceAtLeast(0))
-                                state.seekTo(prevClip?.timelineStartMs ?: 0L)
-                            },
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(Icons.Rounded.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                        }
-
-                        // 3. -1s Rewind
-                        IconButton(
-                            onClick = { state.seekTo(state.playheadMs - 1000L) },
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(Icons.Rounded.FastRewind, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                        }
-
-                        // 4. Center Play/Pause Button
-                        Box(
+                        // --- 1. Responsive Top Bar (never overlaps Close / Export on narrow screens) ---
+                        Row(
                             modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(accent)
-                                .clickable { state.isPlaying = !state.isPlaying },
-                            contentAlignment = Alignment.Center,
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
+                            // Close Button (Left)
+                            FilledTonalIconButton(
+                                onClick = onClose,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = colors.surfaceContainerHigh,
+                                    contentColor = colors.onSurface,
+                                ),
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_no),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
 
-                        // 5. +1s Forward
-                        IconButton(
-                            onClick = { state.seekTo(state.playheadMs + 1000L) },
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(Icons.Rounded.FastForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                        }
+                            // Center: Sleek Dark Tonal Transport Pill (horizontally scrollable if ultra-narrow)
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.surfaceContainerHigh,
+                                    contentColor = colors.onSurface,
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    ) {
+                                        // 1. Undo
+                                        IconButton(
+                                            onClick = { state.undo() },
+                                            enabled = state.canUndo,
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.Undo,
+                                                contentDescription = stringResource(R.string.undo),
+                                                tint = if (state.canUndo) colors.onSurface else colors.onSurface.copy(alpha = 0.32f),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
 
-                        // 6. Next Clip
-                        IconButton(
-                            onClick = {
-                                val ordered = state.project.clips.sortedBy { it.timelineStartMs }
-                                val currentIndex = ordered.indexOfFirst {
-                                    state.playheadMs in it.timelineStartMs until (it.timelineStartMs + it.trimmedDurationMs)
+                                        // 2. Previous Clip
+                                        IconButton(
+                                            onClick = {
+                                                val ordered = state.project.clips.sortedBy { it.timelineStartMs }
+                                                val currentIndex = ordered.indexOfFirst {
+                                                    state.playheadMs in it.timelineStartMs until (it.timelineStartMs + it.trimmedDurationMs)
+                                                }
+                                                val prevClip = ordered.getOrNull((currentIndex - 1).coerceAtLeast(0))
+                                                state.seekTo(prevClip?.timelineStartMs ?: 0L)
+                                            },
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.SkipPrevious, contentDescription = null, tint = colors.onSurface, modifier = Modifier.size(19.dp))
+                                        }
+
+                                        // 3. -1s Rewind
+                                        IconButton(
+                                            onClick = { state.seekTo(state.playheadMs - 1000L) },
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.FastRewind, contentDescription = null, tint = colors.onSurface, modifier = Modifier.size(19.dp))
+                                        }
+
+                                        // 4. Center Elevated Primary Play/Pause Circle
+                                        Surface(
+                                            onClick = { state.isPlaying = !state.isPlaying },
+                                            shape = CircleShape,
+                                            color = accent,
+                                            contentColor = colors.onPrimary,
+                                            shadowElevation = 2.dp,
+                                            modifier = Modifier.size(40.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(23.dp),
+                                                )
+                                            }
+                                        }
+
+                                        // 5. +1s Forward
+                                        IconButton(
+                                            onClick = { state.seekTo(state.playheadMs + 1000L) },
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.FastForward, contentDescription = null, tint = colors.onSurface, modifier = Modifier.size(19.dp))
+                                        }
+
+                                        // 6. Next Clip
+                                        IconButton(
+                                            onClick = {
+                                                val ordered = state.project.clips.sortedBy { it.timelineStartMs }
+                                                val currentIndex = ordered.indexOfFirst {
+                                                    state.playheadMs in it.timelineStartMs until (it.timelineStartMs + it.trimmedDurationMs)
+                                                }
+                                                val nextClip = ordered.getOrNull(currentIndex + 1)
+                                                state.seekTo(nextClip?.timelineStartMs ?: state.project.totalTimelineDurationMs)
+                                            },
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.SkipNext, contentDescription = null, tint = colors.onSurface, modifier = Modifier.size(19.dp))
+                                        }
+
+                                        // 7. Redo
+                                        IconButton(
+                                            onClick = { state.redo() },
+                                            enabled = state.canRedo,
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Rounded.Redo,
+                                                contentDescription = stringResource(R.string.redo),
+                                                tint = if (state.canRedo) colors.onSurface else colors.onSurface.copy(alpha = 0.32f),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
                                 }
-                                val nextClip = ordered.getOrNull(currentIndex + 1)
-                                state.seekTo(nextClip?.timelineStartMs ?: state.project.totalTimelineDurationMs)
-                            },
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(Icons.Rounded.SkipNext, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                        }
+                            }
 
-                        // 7. Redo (powtórz zmiany)
-                        IconButton(
-                            onClick = { state.redo() },
-                            enabled = state.canRedo,
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Redo,
-                                contentDescription = stringResource(R.string.redo),
-                                tint = if (state.canRedo) Color.White else Color(0xFF52525B),
-                                modifier = Modifier.size(17.dp),
-                            )
+                            // Export Button (Right) - Filled Primary Pill CTA
+                            Button(
+                                onClick = { showExportDialog = true },
+                                enabled = !isExporting && state.project.clips.isNotEmpty(),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accent,
+                                    contentColor = colors.onPrimary,
+                                    disabledContainerColor = colors.surfaceContainerHigh,
+                                    disabledContentColor = colors.onSurface.copy(alpha = 0.38f),
+                                ),
+                                modifier = Modifier.height(40.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.FileUpload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = stringResource(R.string.export),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
-                    }
-
-                    // Export Button (Right) - Icon only without text
-                    FilledTonalIconButton(
-                        onClick = { showExportDialog = true },
-                        enabled = !isExporting && state.project.clips.isNotEmpty(),
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = accent,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    ) {
-                        Icon(
-                            Icons.Rounded.FileUpload,
-                            contentDescription = stringResource(R.string.export),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
 
                 // --- 2. Center Video Preview Player & Overlays (Auto Fit & Weight 1f) ---
                 val activeClip = state.project.selectedClip
@@ -845,16 +878,18 @@ fun VideoEditorPane(
                     contentAlignment = Alignment.Center,
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF18181B),
-                        tonalElevation = 8.dp,
+                        shape = RoundedCornerShape(28.dp),
+                        color = colors.surfaceContainerHigh,
+                        tonalElevation = 6.dp,
                         shadowElevation = 8.dp,
-                        modifier = Modifier.padding(24.dp).fillMaxWidth(0.85f),
+                        modifier = Modifier
+                            .padding(24.dp)
+                            .fillMaxWidth(0.86f),
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -864,29 +899,34 @@ fun VideoEditorPane(
                                 Text(
                                     text = stringResource(R.string.rendering_video, exportProgress),
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.onSurface,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 Text(
                                     text = "$exportProgress%",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.tabular(),
                                     color = accent,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
 
-                            LinearProgressIndicator(
-                                progress = { exportProgress / 100f },
-                                modifier = Modifier.fillMaxWidth().height(8.dp),
-                                strokeCap = StrokeCap.Round,
-                                color = accent,
-                                trackColor = Color(0xFF27272A),
+                            ExportProgressBar(
+                                progress = (exportProgress / 100f).coerceIn(0f, 1f),
+                                accent = accent,
+                                trackColor = colors.surfaceContainerHighest,
                             )
-                            androidx.compose.material3.TextButton(
+
+                            FilledTonalButton(
                                 onClick = onCancelExport,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colors.surfaceContainer,
+                                    contentColor = colors.onSurface,
+                                ),
                                 modifier = Modifier.align(Alignment.End),
                             ) {
-                                Text(stringResource(R.string.cancel), color = Color.White)
+                                Text(stringResource(R.string.cancel))
                             }
                         }
                     }
@@ -928,18 +968,43 @@ fun VideoEditorPane(
                             state.textPanel = null
                         },
                         onCancel = { state.textPanel = null },
-                        modifier = Modifier
-                            .imePadding()
-                            .navigationBarsPadding()
-                            .clickable(
-                                indication = null,
-                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                onClick = {},
-                            ),
+                        modifier = Modifier.clickable(
+                            indication = null,
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            onClick = {},
+                        ),
                     )
                 }
             }
         }
+    }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ExportProgressBar(
+    progress: Float,
+    accent: Color,
+    trackColor: Color,
+) {
+    if (LocalLightMode.current) {
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp),
+            strokeCap = StrokeCap.Round,
+            color = accent,
+            trackColor = trackColor,
+        )
+    } else {
+        LinearWavyProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth(),
+            color = accent,
+            trackColor = trackColor,
+        )
     }
 }
 

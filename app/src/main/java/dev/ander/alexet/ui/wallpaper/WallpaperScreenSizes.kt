@@ -7,7 +7,9 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import androidx.annotation.StringRes
 import androidx.window.layout.WindowMetricsCalculator
+import dev.ander.alexet.R
 import dev.ander.alexet.data.AppSettings
 import dev.ander.alexet.foldable.FoldableState
 import kotlin.math.roundToInt
@@ -49,12 +51,13 @@ data class TypicalWallpaperAspect(
     val sampleFoldedH: Int,
     val sampleUnfoldedW: Int,
     val sampleUnfoldedH: Int,
+    @StringRes val labelRes: Int? = null,
 )
 
 val TYPICAL_WALLPAPER_RATIOS: List<TypicalWallpaperAspect> = listOf(
     TypicalWallpaperAspect(
         id = "ratio_20_9_square",
-        label = "20:9 / 1:1 (~kwadrat)",
+        label = "20:9 / 1:1 (~square)",
         foldedRatio = "20:9",
         unfoldedRatio = "1:1",
         foldedAspect = 1080f / 2424f,
@@ -63,6 +66,7 @@ val TYPICAL_WALLPAPER_RATIOS: List<TypicalWallpaperAspect> = listOf(
         sampleFoldedH = 2424,
         sampleUnfoldedW = 2076,
         sampleUnfoldedH = 2152,
+        labelRes = R.string.wallpaper_ratio_20_9_square,
     ),
     TypicalWallpaperAspect(
         id = "ratio_21_9_4_3",
@@ -109,6 +113,7 @@ data class WallpaperDevicePreset(
     val foldedHeight: Int,
     val unfoldedWidth: Int,
     val unfoldedHeight: Int,
+    @StringRes val nameRes: Int? = null,
 )
 
 @Deprecated("Use dynamic aspect ratio detection or TYPICAL_WALLPAPER_RATIOS instead. Retained for backwards compatibility.")
@@ -147,11 +152,12 @@ val WALLPAPER_DEVICE_PRESETS = listOf(
     ),
     WallpaperDevicePreset(
         id = "square",
-        name = "Kwadrat 1:1",
+        name = "Square 1:1",
         foldedWidth = 1080,
         foldedHeight = 2400,
         unfoldedWidth = 2160,
         unfoldedHeight = 2160,
+        nameRes = R.string.wallpaper_ratio_square,
     ),
 )
 

@@ -27,11 +27,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.ander.alexet.ui.theme.tabular
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
@@ -388,15 +387,16 @@ fun VideoOverlayCanvas(
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
 
-                    // Bottom-right size handle
+                    val handleSurface = MaterialTheme.colorScheme.surfaceContainerHigh
+                    val handleErrorBg = MaterialTheme.colorScheme.errorContainer
+                    val handleErrorFg = MaterialTheme.colorScheme.onErrorContainer
+
+                    // Bottom-right size handle (28.dp touch area, 22.dp visual badge)
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .offset(x = 10.dp, y = 10.dp)
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(accent)
-                            .border(1.5.dp, Color.White, CircleShape)
+                            .offset(x = 12.dp, y = 12.dp)
+                            .size(28.dp)
                             .pointerInput(item.id) {
                                 detectDragGestures(
                                     onDragEnd = { state.endGesture() },
@@ -408,12 +408,21 @@ fun VideoOverlayCanvas(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.Rounded.OpenInFull,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(12.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                                .border(1.5.dp, Color.White, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.OpenInFull,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                     }
 
                     // Frame Outline
@@ -427,35 +436,40 @@ fun VideoOverlayCanvas(
                             ),
                     )
 
-                    // Top-Left Delete Handle
+                    // Top-Left Delete Handle (28.dp touch area, 22.dp visual badge)
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .offset(x = (-10).dp, y = (-10).dp)
-                            .size(22.dp)
+                            .offset(x = (-12).dp, y = (-12).dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF0F172A))
-                            .border(1.5.dp, Color(0xFFEF4444), CircleShape)
                             .clickable { state.removeTextOverlay(item.id) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = null,
-                            tint = Color(0xFFEF4444),
-                            modifier = Modifier.size(12.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(handleErrorBg)
+                                .border(1.5.dp, MaterialTheme.colorScheme.error, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = null,
+                                tint = handleErrorFg,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                     }
 
-                    // Bottom-Left 90° Step Rotate Handle
+                    // Bottom-Left 90° Step Rotate Handle (28.dp touch area, 22.dp visual badge)
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .offset(x = (-10).dp, y = 10.dp)
-                            .size(24.dp)
+                            .offset(x = (-12).dp, y = 12.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF0F172A))
-                            .border(1.5.dp, accent, CircleShape)
                             .clickable {
                                 val rawRot = ((item.rotationDeg + 90f) / 90f).roundToInt() * 90f
                                 val nextRot = ((rawRot % 360f) + 360f) % 360f
@@ -463,12 +477,21 @@ fun VideoOverlayCanvas(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.RotateRight,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(14.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(handleSurface)
+                                .border(1.5.dp, accent, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.RotateRight,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -575,35 +598,43 @@ fun VideoOverlayCanvas(
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
 
-                    // 2. Top-Left Delete Handle
+                    val handleSurface = MaterialTheme.colorScheme.surfaceContainerHigh
+                    val handleErrorBg = MaterialTheme.colorScheme.errorContainer
+                    val handleErrorFg = MaterialTheme.colorScheme.onErrorContainer
+
+                    // 2. Top-Left Delete Handle (28.dp touch area, 22.dp visual badge)
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .offset(x = (-10).dp, y = (-10).dp)
-                            .size(22.dp)
+                            .offset(x = (-12).dp, y = (-12).dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF0F172A))
-                            .border(1.5.dp, Color(0xFFEF4444), CircleShape)
                             .clickable { state.removeImageOverlay(item.id) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = null,
-                            tint = Color(0xFFEF4444),
-                            modifier = Modifier.size(12.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(handleErrorBg)
+                                .border(1.5.dp, MaterialTheme.colorScheme.error, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = null,
+                                tint = handleErrorFg,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                     }
 
-                    // 3. Bottom-Right Scale Handle
+                    // 3. Bottom-Right Scale Handle (28.dp touch area, 22.dp visual badge)
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .offset(x = 10.dp, y = 10.dp)
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(accent)
-                            .border(1.5.dp, Color.White, CircleShape)
+                            .offset(x = 12.dp, y = 12.dp)
+                            .size(28.dp)
                             .pointerInput(item.id) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
@@ -613,23 +644,30 @@ fun VideoOverlayCanvas(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.Rounded.OpenInFull,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(12.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                                .border(1.5.dp, Color.White, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.OpenInFull,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                     }
 
-                    // 4. Bottom-Left Reset / Step 90° Handle
+                    // 4. Bottom-Left 90° Step Rotate Handle (unified RotateRight icon, 28.dp touch / 22.dp visual)
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .offset(x = (-10).dp, y = 10.dp)
-                            .size(22.dp)
+                            .offset(x = (-12).dp, y = 12.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF0F172A))
-                            .border(1.5.dp, accent, CircleShape)
                             .clickable {
                                 val rawRot = ((item.rotationDeg + 90f) / 90f).roundToInt() * 90f
                                 val nextRot = ((rawRot % 360f) + 360f) % 360f
@@ -637,12 +675,21 @@ fun VideoOverlayCanvas(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.Rounded.RestartAlt,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(12.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(handleSurface)
+                                .border(1.5.dp, accent, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.RotateRight,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -687,6 +734,7 @@ private fun RotationHandle(
     // The knob's centre is 20 dp above the item's top edge.
     val radiusPx = (itemHeightPx / 2f + with(density) { 20.dp.toPx() }).coerceAtLeast(1f)
     val currentRadius by rememberUpdatedState(radiusPx)
+    val handleSurface = MaterialTheme.colorScheme.surfaceContainerHigh
     Box(
         modifier = modifier.offset(y = (-32).dp),
         contentAlignment = Alignment.Center,
@@ -700,10 +748,7 @@ private fun RotationHandle(
         )
         Box(
             modifier = Modifier
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF0F172A))
-                .border(1.5.dp, accent, CircleShape)
+                .size(28.dp)
                 .pointerInput(key) {
                     detectDragGestures(
                         onDragEnd = onEnd,
@@ -715,27 +760,37 @@ private fun RotationHandle(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                Icons.AutoMirrored.Rounded.RotateRight,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(14.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(handleSurface)
+                    .border(1.5.dp, accent, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.RotateRight,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
         }
         if (rotationDeg != 0f) {
             Box(
                 modifier = Modifier
-                    .offset(y = (-18).dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xEE0F172A))
-                    .border(0.5.dp, accent, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                    .offset(y = (-20).dp)
+                    .clip(CircleShape)
+                    .background(handleSurface.copy(alpha = 0.94f))
+                    .border(1.dp, accent.copy(alpha = 0.7f), CircleShape)
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
             ) {
                 Text(
-                    "${rotationDeg.roundToInt()}°",
-                    color = Color.White,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = "${rotationDeg.roundToInt()}°",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
         }

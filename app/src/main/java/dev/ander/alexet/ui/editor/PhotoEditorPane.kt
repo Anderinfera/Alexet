@@ -10,8 +10,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import dev.ander.alexet.ui.components.AnimatedVisibility
+import dev.ander.alexet.ui.components.DialogIconBadge
 import dev.ander.alexet.ui.components.DialogMessageCard
+import dev.ander.alexet.ui.components.ExpressiveDialogDivider
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.EditOff
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material3.Button
 import androidx.compose.animation.core.Spring
 import dev.ander.alexet.ui.components.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -668,23 +675,6 @@ fun PhotoEditorPane(
     val requestClose = {
         if (hasChanges) showDiscardDialog = true else onClose()
     }
-    if (showDiscardDialog) {
-        AlertDialog(
-            onDismissRequest = { showDiscardDialog = false },
-            icon = { Icon(Icons.Rounded.EditOff, contentDescription = null) },
-            title = { Text(stringResource(R.string.edit_discard_title)) },
-            text = { DialogMessageCard(text = stringResource(R.string.edit_discard_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDiscardDialog = false
-                    onClose()
-                }) { Text(stringResource(R.string.edit_discard_confirm), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDiscardDialog = false }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
-    }
 
     val doubleBack = dev.ander.alexet.ui.components.rememberDoubleBack()
     BackHandler {
@@ -988,12 +978,12 @@ fun PhotoEditorPane(
                     contentAlignment = Alignment.Center,
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(28.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         tonalElevation = 6.dp,
                     ) {
                         Column(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
@@ -1013,12 +1003,43 @@ fun PhotoEditorPane(
                                 } else {
                                     stringResource(R.string.saving)
                                 },
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyMedium.tabular(),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
                 }
+            }
+
+            if (showDiscardDialog) {
+                AlertDialog(
+                    onDismissRequest = { showDiscardDialog = false },
+                    shape = RoundedCornerShape(28.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    icon = { DialogIconBadge(icon = Icons.Rounded.EditOff, isDestructive = true) },
+                    title = { Text(stringResource(R.string.edit_discard_title)) },
+                    text = { DialogMessageCard(text = stringResource(R.string.edit_discard_body)) },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showDiscardDialog = false
+                                onClose()
+                            },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                        ) {
+                            Text(stringResource(R.string.edit_discard_confirm))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDiscardDialog = false }) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                    },
+                )
             }
         }
     }
@@ -1170,87 +1191,138 @@ private fun PhotoEditorMainLayout(
                 .fillMaxWidth(),
         ) {
             // 1. Top Bar
+            val topColors = MaterialTheme.colorScheme
+            val topTonalIconColors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = topColors.surfaceContainerHigh,
+                contentColor = topColors.onSurface,
+                disabledContainerColor = topColors.surfaceContainerLow,
+                disabledContentColor = topColors.onSurface.copy(alpha = 0.32f),
+            )
             Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FilledTonalIconButton(
-                onClick = onClose,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = Color.Black.copy(alpha = 0.6f),
-                    contentColor = Color.White,
-                ),
-            ) {
-                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_no))
-            }
-
-            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                IconButton(onClick = onUndo, enabled = canUndo) {
+                FilledTonalIconButton(
+                    onClick = onClose,
+                    colors = topTonalIconColors,
+                    modifier = Modifier.size(40.dp),
+                ) {
                     Icon(
-                        Icons.AutoMirrored.Rounded.Undo,
-                        contentDescription = stringResource(R.string.undo),
-                        tint = if (canUndo) Color.White else Color.Gray,
-                    )
-                }
-                IconButton(onClick = onRedo, enabled = canRedo) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.Redo,
-                        contentDescription = stringResource(R.string.redo),
-                        tint = if (canRedo) Color.White else Color.Gray,
+                        Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.action_no),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
 
-                if (hasChanges) {
-                    TextButton(onClick = onResetAll) {
-                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = Color.White)
-                        Spacer(Modifier.width(2.dp))
-                        Text(stringResource(R.string.reset_changes), color = Color.White)
-                    }
-                }
-
-                Box {
-                    FilledTonalButton(
-                        onClick = {
-                            // Externally opened image: copy is the only option, skip the menu.
-                            if (allowOverwrite) onShowSaveMenuChange(true) else onSave(editState, false)
-                        },
-                        // Saving an unchanged image would only re-encode it (quality loss).
-                        enabled = !isSaving && hasChanges,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilledTonalIconButton(
+                        onClick = onUndo,
+                        enabled = canUndo,
+                        colors = topTonalIconColors,
+                        modifier = Modifier.size(38.dp),
                     ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.save))
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = stringResource(R.string.undo),
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    FilledTonalIconButton(
+                        onClick = onRedo,
+                        enabled = canRedo,
+                        colors = topTonalIconColors,
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Redo,
+                            contentDescription = stringResource(R.string.redo),
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
 
-                    DropdownMenu(
-                        expanded = showSaveMenu,
-                        onDismissRequest = { onShowSaveMenuChange(false) },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.save_as_copy)) },
+                    if (hasChanges) {
+                        FilledTonalButton(
+                            onClick = onResetAll,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.height(38.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = topColors.surfaceContainerHigh,
+                                contentColor = topColors.onSurface,
+                            ),
+                        ) {
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.reset_changes),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+
+                    Box {
+                        Button(
                             onClick = {
-                                onShowSaveMenuChange(false)
-                                onSave(editState, false)
+                                // Externally opened image: copy is the only option, skip the menu.
+                                if (allowOverwrite) onShowSaveMenuChange(true) else onSave(editState, false)
                             },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.save_overwrite)) },
-                            onClick = {
-                                onShowSaveMenuChange(false)
-                                onSave(editState, true)
-                            },
-                        )
+                            // Saving an unchanged image would only re-encode it (quality loss).
+                            enabled = !isSaving && hasChanges,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier.height(38.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = topColors.primary,
+                                contentColor = topColors.onPrimary,
+                                disabledContainerColor = topColors.surfaceContainerHigh,
+                                disabledContentColor = topColors.onSurface.copy(alpha = 0.38f),
+                            ),
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = stringResource(R.string.save),
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showSaveMenu,
+                            onDismissRequest = { onShowSaveMenuChange(false) },
+                            shape = RoundedCornerShape(20.dp),
+                            containerColor = topColors.surfaceContainerHigh,
+                        ) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                text = { Text(stringResource(R.string.save_as_copy)) },
+                                onClick = {
+                                    onShowSaveMenuChange(false)
+                                    onSave(editState, false)
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                text = { Text(stringResource(R.string.save_overwrite)) },
+                                onClick = {
+                                    onShowSaveMenuChange(false)
+                                    onSave(editState, true)
+                                },
+                            )
+                        }
                     }
                 }
             }
-        }
 
         // 2. Center Workspace with pinch-to-zoom and pan
         BoxWithConstraints(
@@ -1542,16 +1614,19 @@ private fun PhotoEditorMainLayout(
             if (viewChanged) {
                 FilledTonalButton(
                     onClick = { resetView() },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = Color.Black.copy(alpha = 0.6f),
-                        contentColor = Color.White,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 10.dp),
                 ) {
-                    Text(stringResource(R.string.reset_view))
+                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.reset_view), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -1561,10 +1636,14 @@ private fun PhotoEditorMainLayout(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.Top,
         ) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
+            )
             when (currentTab) {
                 PhotoEditorTab.ASPECT -> {
                     AspectControlsBar(
@@ -2071,25 +2150,34 @@ fun StickerPickerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+                            .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (selectedAlbumId != null) {
-                            IconButton(onClick = { selectedAlbumId = null }) {
+                            FilledTonalIconButton(
+                                onClick = { selectedAlbumId = null },
+                                modifier = Modifier.size(38.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = stringResource(R.string.navigate_up),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
                         Text(
                             text = if (selectedAlbumId != null) (currentAlbum?.name ?: "") else stringResource(R.string.tab_stickers),
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 6.dp),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2099,27 +2187,43 @@ fun StickerPickerDialog(
                                     showHidden = !showHidden
                                     onRevealHidden(showHidden)
                                 },
+                                modifier = Modifier.size(38.dp),
                                 colors = if (showHidden) {
                                     IconButtonDefaults.filledTonalIconButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                     )
                                 } else {
-                                    IconButtonDefaults.filledTonalIconButtonColors()
+                                    IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    )
                                 },
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Visibility,
                                     contentDescription = stringResource(R.string.picker_show_hidden),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_no))
+                        FilledTonalIconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(38.dp),
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_no),
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    ExpressiveDialogDivider()
 
                     // Content: Albums grid OR Media grid
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -2134,15 +2238,16 @@ fun StickerPickerDialog(
                             } else {
                                 LazyVerticalGrid(
                                     columns = GridCells.Fixed(3),
-                                    contentPadding = PaddingValues(8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    contentPadding = PaddingValues(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
                                     items(displayedAlbums, key = { it.id }) { album ->
                                         Box(
                                             modifier = Modifier
                                                 .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(AlexetDesignTokens.FolderCardCorner))
                                                 .clickable { selectedAlbumId = album.id },
                                         ) {
                                             FolderCover(
@@ -2172,23 +2277,25 @@ fun StickerPickerDialog(
                             } else {
                                 LazyVerticalGrid(
                                     columns = GridCells.Fixed(3),
-                                    contentPadding = PaddingValues(8.dp),
+                                    contentPadding = PaddingValues(12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
                                     items(mediaItems, key = { it.id }) { item ->
+                                        val tileShape = RoundedCornerShape(10.dp)
                                         Box(
                                             modifier = Modifier
                                                 .aspectRatio(1f)
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .clip(tileShape)
                                                 .clickable { onMediaPicked(item) },
                                         ) {
                                             dev.ander.alexet.ui.components.SquareThumbnail(
                                                 media = item,
                                                 showPlayIcon = false,
                                                 showDuration = false,
+                                                shape = tileShape,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
                                         }
@@ -2198,16 +2305,23 @@ fun StickerPickerDialog(
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    ExpressiveDialogDivider()
 
                     // Bottom bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(onClick = onOtherFolder) {
+                        FilledTonalButton(
+                            onClick = onOtherFolder,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                        ) {
                             Text(stringResource(R.string.other_folder))
                         }
                         Spacer(Modifier.weight(1f))

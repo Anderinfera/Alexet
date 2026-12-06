@@ -21,9 +21,11 @@
         android:id="@+id/slideshow_empty"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:fontFamily="sans-serif-medium"
         android:gravity="center"
-        android:padding="12dp"
+        android:lineSpacingMultiplier="1.2"
+        android:padding="16dp"
         android:text="@string/slideshow_widget_empty"
-        android:textColor="#E6FFFFFF"
-        android:textSize="13sp" />
+        android:textColor="#E6E8ECEF"
+        android:textSize="14sp" />
 </FrameLayout>

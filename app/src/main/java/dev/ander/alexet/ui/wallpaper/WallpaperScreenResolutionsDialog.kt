@@ -1,8 +1,6 @@
 package dev.ander.alexet.ui.wallpaper
 
 import android.widget.Toast
-import dev.ander.alexet.ui.components.AnimatedContent
-import dev.ander.alexet.ui.components.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -27,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -36,11 +35,12 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.TabletAndroid
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,7 +59,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +66,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.ander.alexet.R
 import dev.ander.alexet.data.AppSettings
+import dev.ander.alexet.ui.components.AnimatedContent
+import dev.ander.alexet.ui.components.DialogCard
+import dev.ander.alexet.ui.components.DialogIconBadge
+import dev.ander.alexet.ui.components.animateColorAsState
+import dev.ander.alexet.ui.theme.tabular
 import java.util.Locale
 
 @Composable
@@ -76,6 +80,7 @@ fun WallpaperScreenResolutionsDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     val hasCustom = (settings.customWallpaperFoldedWidth > 0 && settings.customWallpaperFoldedHeight > 0) ||
         (settings.customWallpaperUnfoldedWidth > 0 && settings.customWallpaperUnfoldedHeight > 0)
 
@@ -103,7 +108,7 @@ fun WallpaperScreenResolutionsDialog(
 
     var selectedPresetId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // Domyślny ekran w fokusie: rozłożony jeśli okno jest szerokie, inaczej złożony
+    // Default focused screen: unfolded when window is wide, otherwise folded.
     val activity = context.findActivity()
     val curWindow = remember { currentWindowSize(activity, context) }
     val initialScreen = remember {
@@ -123,6 +128,7 @@ fun WallpaperScreenResolutionsDialog(
     val fH = sizeOf(foldedHText, defaultFoldedH)
     val uW = sizeOf(unfoldedWText, defaultUnfoldedW)
     val uH = sizeOf(unfoldedHText, defaultUnfoldedH)
+    val squareApproxLabel = stringResource(R.string.wallpaper_ratio_1_1_approx)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -132,7 +138,7 @@ fun WallpaperScreenResolutionsDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = colors.surfaceContainerHigh,
             tonalElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth(0.95f)
@@ -144,48 +150,42 @@ fun WallpaperScreenResolutionsDialog(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // Nagłówek z ikoną i tytułem
+                // Header with circular tonal icon badge
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
+                    DialogIconBadge(icon = Icons.Rounded.Tune, highlighted = true)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = stringResource(R.string.wallpaper_resolutions_title),
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface,
                         )
                         Text(
                             text = stringResource(R.string.wallpaper_resolutions_desc),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colors.onSurfaceVariant,
                         )
                     }
                 }
 
-                // Przełącznik trybu: Auto vs Własna rozdzielczość
+                // Borderless Pill Auto / Custom segmented control
+                val autoBg by animateColorAsState(
+                    targetValue = if (!isCustomMode) colors.primaryContainer else Color.Transparent,
+                    label = "WpAutoModeBg",
+                )
+                val customBg by animateColorAsState(
+                    targetValue = if (isCustomMode) colors.primaryContainer else Color.Transparent,
+                    label = "WpCustomModeBg",
+                )
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    shape = CircleShape,
+                    color = colors.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -195,18 +195,18 @@ fun WallpaperScreenResolutionsDialog(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (!isCustomMode) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                            shape = CircleShape,
+                            color = autoBg,
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(CircleShape)
                                 .clickable {
                                     isCustomMode = false
                                     selectedPresetId = null
                                 },
                         ) {
                             Row(
-                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
@@ -214,7 +214,7 @@ fun WallpaperScreenResolutionsDialog(
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        tint = colors.onPrimaryContainer,
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(Modifier.width(6.dp))
@@ -222,8 +222,8 @@ fun WallpaperScreenResolutionsDialog(
                                 Text(
                                     text = stringResource(R.string.wp_auto_detect),
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (!isCustomMode) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (!isCustomMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (!isCustomMode) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (!isCustomMode) colors.onPrimaryContainer else colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -231,15 +231,15 @@ fun WallpaperScreenResolutionsDialog(
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isCustomMode) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                            shape = CircleShape,
+                            color = customBg,
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(CircleShape)
                                 .clickable { isCustomMode = true },
                         ) {
                             Row(
-                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
@@ -247,7 +247,7 @@ fun WallpaperScreenResolutionsDialog(
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        tint = colors.onPrimaryContainer,
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(Modifier.width(6.dp))
@@ -255,8 +255,8 @@ fun WallpaperScreenResolutionsDialog(
                                 Text(
                                     text = stringResource(R.string.wp_custom_resolution),
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isCustomMode) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isCustomMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isCustomMode) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isCustomMode) colors.onPrimaryContainer else colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -265,53 +265,69 @@ fun WallpaperScreenResolutionsDialog(
                     }
                 }
 
-                // Typowe proporcje ekranów (in-memory)
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.wp_common_ratios),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Row(
+                // Common Screen Ratios card
+                DialogCard {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        TYPICAL_WALLPAPER_RATIOS.forEach { preset ->
-                            val isSelected = selectedPresetId == preset.id ||
-                                (fW == preset.sampleFoldedW && fH == preset.sampleFoldedH &&
-                                    uW == preset.sampleUnfoldedW && uH == preset.sampleUnfoldedH && isCustomMode)
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    isCustomMode = true
-                                    selectedPresetId = preset.id
-                                    foldedWText = preset.sampleFoldedW.toString()
-                                    foldedHText = preset.sampleFoldedH.toString()
-                                    unfoldedWText = preset.sampleUnfoldedW.toString()
-                                    unfoldedHText = preset.sampleUnfoldedH.toString()
-                                },
-                                label = {
-                                    Text(
-                                        text = preset.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                ),
-                            )
+                        Text(
+                            text = stringResource(R.string.wp_common_ratios),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primary,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TYPICAL_WALLPAPER_RATIOS.forEach { preset ->
+                                val isSelected = selectedPresetId == preset.id ||
+                                    (fW == preset.sampleFoldedW && fH == preset.sampleFoldedH &&
+                                        uW == preset.sampleUnfoldedW && uH == preset.sampleUnfoldedH && isCustomMode)
+                                val displayLabel = preset.labelRes?.let { stringResource(it) } ?: preset.label
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        isCustomMode = true
+                                        selectedPresetId = preset.id
+                                        foldedWText = preset.sampleFoldedW.toString()
+                                        foldedHText = preset.sampleFoldedH.toString()
+                                        unfoldedWText = preset.sampleUnfoldedW.toString()
+                                        unfoldedHText = preset.sampleUnfoldedH.toString()
+                                    },
+                                    shape = CircleShape,
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = isSelected,
+                                        borderColor = colors.outlineVariant.copy(alpha = 0.35f),
+                                        selectedBorderColor = Color.Transparent,
+                                    ),
+                                    label = {
+                                        Text(
+                                            text = displayLabel,
+                                            style = MaterialTheme.typography.labelSmall.tabular(),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = colors.surfaceContainer,
+                                        labelColor = colors.onSurfaceVariant,
+                                        selectedContainerColor = colors.secondaryContainer,
+                                        selectedLabelColor = colors.onSecondaryContainer,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
 
-                // Sekcja wyboru ekranu i podglądu proporcji (Interaktywny selektor)
+                // Interactive Screen Selector & Aspect Preview (borderless tonal grouped cards)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -325,12 +341,12 @@ fun WallpaperScreenResolutionsDialog(
                             text = stringResource(R.string.wp_choose_screen),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = colors.primary,
                         )
                         Text(
                             text = stringResource(R.string.wp_tap_tile),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colors.onSurfaceVariant,
                         )
                     }
 
@@ -338,21 +354,20 @@ fun WallpaperScreenResolutionsDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        // Karta ekranu złożonego
+                        // Folded screen card
                         val isFoldedActive = activeScreen == WallpaperPreviewScreen.FOLDED
                         val foldedAspect = (fW.toFloat() / fH.toFloat()).coerceIn(0.2f, 2.5f)
                         val foldedBoxW = (54.dp * foldedAspect).coerceIn(24.dp, 54.dp)
+                        val foldedCardBg by animateColorAsState(
+                            targetValue = if (isFoldedActive) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow,
+                            label = "WpFoldedCardBg",
+                        )
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isFoldedActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
-                            border = BorderStroke(
-                                if (isFoldedActive) 2.dp else 1.dp,
-                                if (isFoldedActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            ),
+                            shape = RoundedCornerShape(20.dp),
+                            color = foldedCardBg,
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .clickable {
                                     activeScreen = WallpaperPreviewScreen.FOLDED
                                     isCustomMode = true
@@ -361,7 +376,7 @@ fun WallpaperScreenResolutionsDialog(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(10.dp),
+                                    .padding(12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -373,21 +388,21 @@ fun WallpaperScreenResolutionsDialog(
                                     Icon(
                                         imageVector = Icons.Rounded.Smartphone,
                                         contentDescription = null,
-                                        tint = if (isFoldedActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (isFoldedActive) colors.primary else colors.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp),
                                     )
                                     if (isFoldedActive) {
                                         Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = CircleShape,
+                                            color = colors.primary,
                                         ) {
                                             Text(
                                                 text = stringResource(R.string.wp_editing),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                color = colors.onPrimary,
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                             )
                                         }
                                     }
@@ -398,9 +413,9 @@ fun WallpaperScreenResolutionsDialog(
                                         .height(54.dp)
                                         .width(foldedBoxW)
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = if (isFoldedActive) 0.25f else 0.12f))
+                                        .background(colors.primary.copy(alpha = if (isFoldedActive) 0.25f else 0.12f))
                                         .border(
-                                            BorderStroke(if (isFoldedActive) 2.dp else 1.dp, MaterialTheme.colorScheme.primary),
+                                            BorderStroke(if (isFoldedActive) 2.dp else 1.dp, colors.primary),
                                             RoundedCornerShape(6.dp),
                                         ),
                                 )
@@ -408,33 +423,34 @@ fun WallpaperScreenResolutionsDialog(
                                 Text(
                                     text = stringResource(R.string.wallpaper_screen_folded),
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isFoldedActive) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isFoldedActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isFoldedActive) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isFoldedActive) colors.onSurface else colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = "$fW × $fH px",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = colors.primary,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
 
-                        // Karta ekranu rozłożonego
+                        // Unfolded screen card
                         val isUnfoldedActive = activeScreen == WallpaperPreviewScreen.UNFOLDED
                         val unfoldedAspect = (uW.toFloat() / uH.toFloat()).coerceIn(0.2f, 2.5f)
                         val unfoldedBoxW = (54.dp * unfoldedAspect).coerceIn(24.dp, 54.dp)
+                        val unfoldedCardBg by animateColorAsState(
+                            targetValue = if (isUnfoldedActive) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow,
+                            label = "WpUnfoldedCardBg",
+                        )
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isUnfoldedActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
-                            border = BorderStroke(
-                                if (isUnfoldedActive) 2.dp else 1.dp,
-                                if (isUnfoldedActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            ),
+                            shape = RoundedCornerShape(20.dp),
+                            color = unfoldedCardBg,
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .clickable {
                                     activeScreen = WallpaperPreviewScreen.UNFOLDED
                                     isCustomMode = true
@@ -443,7 +459,7 @@ fun WallpaperScreenResolutionsDialog(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(10.dp),
+                                    .padding(12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -455,21 +471,21 @@ fun WallpaperScreenResolutionsDialog(
                                     Icon(
                                         imageVector = Icons.Rounded.TabletAndroid,
                                         contentDescription = null,
-                                        tint = if (isUnfoldedActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (isUnfoldedActive) colors.primary else colors.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp),
                                     )
                                     if (isUnfoldedActive) {
                                         Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = CircleShape,
+                                            color = colors.primary,
                                         ) {
                                             Text(
                                                 text = stringResource(R.string.wp_editing),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                color = colors.onPrimary,
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                             )
                                         }
                                     }
@@ -480,9 +496,9 @@ fun WallpaperScreenResolutionsDialog(
                                         .height(54.dp)
                                         .width(unfoldedBoxW)
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(MaterialTheme.colorScheme.secondary.copy(alpha = if (isUnfoldedActive) 0.25f else 0.12f))
+                                        .background(colors.secondary.copy(alpha = if (isUnfoldedActive) 0.25f else 0.12f))
                                         .border(
-                                            BorderStroke(if (isUnfoldedActive) 2.dp else 1.dp, MaterialTheme.colorScheme.secondary),
+                                            BorderStroke(if (isUnfoldedActive) 2.dp else 1.dp, colors.secondary),
                                             RoundedCornerShape(6.dp),
                                         ),
                                 )
@@ -490,13 +506,15 @@ fun WallpaperScreenResolutionsDialog(
                                 Text(
                                     text = stringResource(R.string.wallpaper_screen_unfolded),
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isUnfoldedActive) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isUnfoldedActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isUnfoldedActive) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isUnfoldedActive) colors.onSurface else colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = "$uW × $uH px",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = colors.secondary,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -504,94 +522,103 @@ fun WallpaperScreenResolutionsDialog(
                     }
                 }
 
-                // Animowane pola wprowadzania: wyświetla TYLKO ten ekran, który jest aktualnie w fokusie
-                AnimatedContent(
-                    targetState = activeScreen,
-                    transitionSpec = {
-                        if (targetState == WallpaperPreviewScreen.UNFOLDED) {
-                            (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(220))) togetherWith
-                                (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 3 } + fadeOut(tween(180)))
-                        } else {
-                            (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 3 } + fadeIn(tween(220))) togetherWith
-                                (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 3 } + fadeOut(tween(180)))
-                        }
-                    },
-                    label = "screenFieldsAnim",
-                ) { screen ->
-                    val isFolded = screen == WallpaperPreviewScreen.FOLDED
-                    val currentW = if (isFolded) fW else uW
-                    val currentH = if (isFolded) fH else uH
-                    val currentTitle = stringResource(if (isFolded) R.string.wp_dims_folded_title else R.string.wp_dims_unfolded_title)
+                // Animated inputs for active screen inside a borderless tonal card
+                DialogCard {
+                    AnimatedContent(
+                        targetState = activeScreen,
+                        transitionSpec = {
+                            if (targetState == WallpaperPreviewScreen.UNFOLDED) {
+                                (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 3 } + fadeOut(tween(180)))
+                            } else {
+                                (slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 3 } + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 3 } + fadeOut(tween(180)))
+                            }
+                        },
+                        label = "screenFieldsAnim",
+                    ) { screen ->
+                        val isFolded = screen == WallpaperPreviewScreen.FOLDED
+                        val currentW = if (isFolded) fW else uW
+                        val currentH = if (isFolded) fH else uH
+                        val currentTitle = stringResource(if (isFolded) R.string.wp_dims_folded_title else R.string.wp_dims_unfolded_title)
 
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = currentTitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = stringResource(R.string.wp_aspect_value, formatAspect(currentW, currentH)),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = currentTitle,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    color = colors.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.surfaceContainerHigh,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.wp_aspect_value, formatAspect(currentW, currentH, squareApproxLabel)),
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = colors.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = if (isFolded) foldedWText else unfoldedWText,
+                                    onValueChange = {
+                                        isCustomMode = true
+                                        selectedPresetId = null
+                                        val clean = it.filter { ch -> ch.isDigit() }
+                                        if (isFolded) foldedWText = clean else unfoldedWText = clean
+                                    },
+                                    label = { Text(stringResource(R.string.wp_width_px)) },
+                                    placeholder = { Text(if (isFolded) "1080" else "2076") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    shape = RoundedCornerShape(14.dp),
+                                    textStyle = MaterialTheme.typography.bodyLarge.tabular(),
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                )
+                                OutlinedTextField(
+                                    value = if (isFolded) foldedHText else unfoldedHText,
+                                    onValueChange = {
+                                        isCustomMode = true
+                                        selectedPresetId = null
+                                        val clean = it.filter { ch -> ch.isDigit() }
+                                        if (isFolded) foldedHText = clean else unfoldedHText = clean
+                                    },
+                                    label = { Text(stringResource(R.string.wp_height_px)) },
+                                    placeholder = { Text(if (isFolded) "2424" else "2152") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    shape = RoundedCornerShape(14.dp),
+                                    textStyle = MaterialTheme.typography.bodyLarge.tabular(),
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
                                 )
                             }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedTextField(
-                                value = if (isFolded) foldedWText else unfoldedWText,
-                                onValueChange = {
-                                    isCustomMode = true
-                                    selectedPresetId = null
-                                    val clean = it.filter { ch -> ch.isDigit() }
-                                    if (isFolded) foldedWText = clean else unfoldedWText = clean
-                                },
-                                label = { Text(stringResource(R.string.wp_width_px)) },
-                                placeholder = { Text(if (isFolded) "1080" else "2076") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                            )
-                            OutlinedTextField(
-                                value = if (isFolded) foldedHText else unfoldedHText,
-                                onValueChange = {
-                                    isCustomMode = true
-                                    selectedPresetId = null
-                                    val clean = it.filter { ch -> ch.isDigit() }
-                                    if (isFolded) foldedHText = clean else unfoldedHText = clean
-                                },
-                                label = { Text(stringResource(R.string.wp_height_px)) },
-                                placeholder = { Text(if (isFolded) "2424" else "2152") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                            )
                         }
                     }
                 }
 
-                // Przycisk "Pobierz z obecnego ekranu" (ustawia TYLKO aktywny ekran w fokusie!)
+                // Capture from current screen pill tonal button
                 val targetScreenLabel = stringResource(if (activeScreen == WallpaperPreviewScreen.FOLDED) R.string.wp_target_folded else R.string.wp_target_unfolded)
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = {
                         val cur = currentWindowSize(activity, context)
                         if (cur != null && cur.width > 0 && cur.height > 0) {
@@ -618,6 +645,11 @@ fun WallpaperScreenResolutionsDialog(
                             Toast.makeText(context, R.string.wp_read_screen_failed, Toast.LENGTH_SHORT).show()
                         }
                     },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = colors.surfaceContainerLow,
+                        contentColor = colors.onSurface,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(
@@ -629,25 +661,37 @@ fun WallpaperScreenResolutionsDialog(
                     Text(stringResource(R.string.wp_take_from_screen, targetScreenLabel))
                 }
 
-                // Dolne przyciski akcji: Przywróć auto, Anuluj, Zapisz
+                // Bottom pill actions: Reset, Cancel, Save
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(top = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(
+                    FilledTonalButton(
                         onClick = {
                             onSave(0, 0, 0, 0)
                             onDismiss()
                         },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colors.surfaceContainerLow,
+                            contentColor = colors.onSurfaceVariant,
+                        ),
                     ) {
-                        Text(stringResource(R.string.wallpaper_res_reset_auto))
+                        Text(
+                            text = stringResource(R.string.wallpaper_res_reset_auto),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onDismiss) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = onDismiss,
+                            shape = CircleShape,
+                        ) {
                             Text(stringResource(R.string.cancel))
                         }
                         Button(
@@ -659,6 +703,7 @@ fun WallpaperScreenResolutionsDialog(
                                 }
                                 onDismiss()
                             },
+                            shape = CircleShape,
                         ) {
                             Text(stringResource(R.string.save))
                         }
@@ -669,11 +714,11 @@ fun WallpaperScreenResolutionsDialog(
     }
 }
 
-private fun formatAspect(width: Int, height: Int): String {
+private fun formatAspect(width: Int, height: Int, squareApproxLabel: String): String {
     if (width <= 0 || height <= 0) return "—"
     val ratio = width.toFloat() / height.toFloat()
     return when {
-        ratio in 0.92f..1.08f -> "1:1 (~kwadrat)"
+        ratio in 0.92f..1.08f -> squareApproxLabel
         ratio < 1f -> {
             val inv = height.toFloat() / width.toFloat()
             String.format(Locale.US, "1:%.2f (~%.2f)", inv, ratio)

@@ -1,20 +1,15 @@
 package dev.ander.alexet.ui.editor
 
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.geometry.Size
-import dev.ander.alexet.ui.components.AnimatedVisibility
-import dev.ander.alexet.ui.components.DialogCard
-import dev.ander.alexet.ui.components.DialogCardDivider
-import dev.ander.alexet.ui.components.DialogRadioRow
-import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +21,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,31 +31,30 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.RotateLeft
-import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.RotateLeft
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Diamond
-import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.FormatAlignCenter
-import androidx.compose.material.icons.rounded.FormatBold
-import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatStrikethrough
 import androidx.compose.material.icons.rounded.FormatUnderlined
+import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material3.AlertDialog
@@ -71,10 +68,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -91,20 +86,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import dev.ander.alexet.R
 import dev.ander.alexet.data.BlurConfig
 import dev.ander.alexet.data.BlurType
 import dev.ander.alexet.data.ImageEditState
+import dev.ander.alexet.ui.components.AnimatedVisibility
+import dev.ander.alexet.ui.components.DialogCard
+import dev.ander.alexet.ui.components.DialogCardDivider
+import dev.ander.alexet.ui.components.DialogIconBadge
+import dev.ander.alexet.ui.components.DialogRadioRow
+import dev.ander.alexet.ui.components.animateColorAsState
+import dev.ander.alexet.ui.theme.tabular
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -113,25 +122,55 @@ fun PhotoEditorMainTabs(
     onTabSelected: (PhotoEditorTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        modifier = modifier.height(64.dp),
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.surfaceContainerLowest,
+        modifier = modifier.fillMaxWidth(),
     ) {
-        PhotoEditorTab.entries.forEach { tab ->
-            NavigationBarItem(
-                selected = currentTab == tab,
-                onClick = { onTabSelected(tab) },
-                icon = { Icon(tab.icon, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                label = {
-                    Text(
-                        stringResource(tab.titleRes),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                },
-                alwaysShowLabel = true,
-            )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PhotoEditorTab.entries.forEach { tab ->
+                val selected = currentTab == tab
+                val containerColor by animateColorAsState(
+                    targetValue = if (selected) colors.primaryContainer else colors.surfaceContainer,
+                    label = "PhotoEditorTabBg",
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    label = "PhotoEditorTabFg",
+                )
+                Surface(
+                    onClick = { onTabSelected(tab) },
+                    shape = CircleShape,
+                    color = containerColor,
+                    contentColor = contentColor,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(tab.titleRes),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -151,6 +190,7 @@ fun AspectControlsBar(
 ) {
     var showRotationDialog by remember { mutableStateOf(false) }
     var showExactDialog by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
 
     Column(
         modifier = modifier
@@ -158,10 +198,17 @@ fun AspectControlsBar(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val canApplyCrop = onApplyCrop != null && editState.crop.isValid &&
-            (editState.crop.left > 0.005f || editState.crop.top > 0.005f || editState.crop.right < 0.995f || editState.crop.bottom < 0.995f)
+        val applyCropAction = onApplyCrop?.takeIf {
+            editState.crop.isValid &&
+                (editState.crop.left > 0.005f || editState.crop.top > 0.005f || editState.crop.right < 0.995f || editState.crop.bottom < 0.995f)
+        }
 
-        // Top row: Flip H, Flip V, Rotate Angle button + Compact Apply Button
+        val tonalBtnColors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = colors.surfaceContainerHigh,
+            contentColor = colors.onSurface,
+        )
+
+        // Top row: Flip H, Flip V, Rotate Angle pill + Apply Crop CTA
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -170,60 +217,91 @@ fun AspectControlsBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilledTonalIconButton(onClick = onFlipH) {
+                FilledTonalIconButton(
+                    onClick = onFlipH,
+                    colors = tonalBtnColors,
+                    modifier = Modifier.size(38.dp),
+                ) {
                     Icon(Icons.Rounded.Flip, contentDescription = stringResource(R.string.flip_horizontal), modifier = Modifier.size(18.dp))
                 }
-                FilledTonalIconButton(onClick = onFlipV) {
+                FilledTonalIconButton(
+                    onClick = onFlipV,
+                    colors = tonalBtnColors,
+                    modifier = Modifier.size(38.dp),
+                ) {
                     Icon(
                         Icons.Rounded.Flip,
                         contentDescription = stringResource(R.string.flip_vertical),
-                        modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = 90f },
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = 90f },
                     )
                 }
-                FilledTonalIconButton(onClick = { onRotateDelta(-90) }) {
+                FilledTonalIconButton(
+                    onClick = { onRotateDelta(-90) },
+                    colors = tonalBtnColors,
+                    modifier = Modifier.size(38.dp),
+                ) {
                     Icon(Icons.AutoMirrored.Rounded.RotateLeft, contentDescription = stringResource(R.string.rotate_left), modifier = Modifier.size(18.dp))
                 }
-                FilledTonalIconButton(onClick = { onRotateDelta(90) }) {
+                FilledTonalIconButton(
+                    onClick = { onRotateDelta(90) },
+                    colors = tonalBtnColors,
+                    modifier = Modifier.size(38.dp),
+                ) {
                     Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = stringResource(R.string.rotate_right), modifier = Modifier.size(18.dp))
                 }
                 FilledTonalButton(
                     onClick = { showRotationDialog = true },
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.height(36.dp),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = if (editState.rotation != 0) colors.primaryContainer else colors.surfaceContainerHigh,
+                        contentColor = if (editState.rotation != 0) colors.onPrimaryContainer else colors.onSurface,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.height(38.dp),
                 ) {
                     Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Text("${editState.rotation}°", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "${editState.rotation}°",
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
 
-            if (canApplyCrop && onApplyCrop != null) {
+            if (applyCropAction != null) {
                 Spacer(Modifier.width(8.dp))
                 Button(
-                    onClick = onApplyCrop,
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.height(36.dp),
+                    onClick = applyCropAction,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    modifier = Modifier.height(38.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
                     ),
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
-                        stringResource(R.string.apply_crop),
+                        text = stringResource(R.string.apply_crop),
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
 
-        // Bottom row: Scrollable Aspect Ratio Options
+        // Bottom row: Scrollable Aspect Ratio Pill Chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -232,8 +310,9 @@ fun AspectControlsBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AspectOption.entries.forEach { option ->
+                val selected = selectedOption == option
                 FilterChip(
-                    selected = selectedOption == option,
+                    selected = selected,
                     onClick = {
                         if (option == AspectOption.EXACT) {
                             showExactDialog = true
@@ -241,10 +320,26 @@ fun AspectControlsBar(
                             onOptionSelected(option)
                         }
                     },
-                    label = { Text(stringResource(option.labelRes), style = MaterialTheme.typography.labelSmall) },
+                    shape = CircleShape,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = colors.outlineVariant.copy(alpha = 0.35f),
+                        selectedBorderColor = Color.Transparent,
+                    ),
+                    label = {
+                        Text(
+                            text = stringResource(option.labelRes),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        containerColor = colors.surfaceContainer,
+                        labelColor = colors.onSurfaceVariant,
+                        selectedContainerColor = colors.primaryContainer,
+                        selectedLabelColor = colors.onPrimaryContainer,
                     ),
                 )
             }
@@ -274,6 +369,18 @@ fun AspectControlsBar(
     }
 }
 
+private fun ImageEditState.adjustValueOf(param: AdjustParam): Float = when (param) {
+    AdjustParam.BRIGHTNESS -> brightness
+    AdjustParam.CONTRAST -> contrast
+    AdjustParam.SATURATION -> saturation
+    AdjustParam.SHADOWS -> shadows
+    AdjustParam.HIGHLIGHTS -> highlights
+    AdjustParam.EXPOSURE -> exposure
+    AdjustParam.GAMMA -> gamma
+    AdjustParam.TEMPERATURE -> temperature
+    AdjustParam.SHARPNESS -> sharpness
+}
+
 @Composable
 fun AdjustControlsBar(
     editState: ImageEditState,
@@ -287,65 +394,99 @@ fun AdjustControlsBar(
     onRedo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val currentValue = when (currentParam) {
-        AdjustParam.BRIGHTNESS -> editState.brightness
-        AdjustParam.CONTRAST -> editState.contrast
-        AdjustParam.SATURATION -> editState.saturation
-        AdjustParam.SHADOWS -> editState.shadows
-        AdjustParam.HIGHLIGHTS -> editState.highlights
-        AdjustParam.EXPOSURE -> editState.exposure
-        AdjustParam.GAMMA -> editState.gamma
-        AdjustParam.TEMPERATURE -> editState.temperature
-        AdjustParam.SHARPNESS -> editState.sharpness
-    }
+    val colors = MaterialTheme.colorScheme
+    val currentValue = editState.adjustValueOf(currentParam)
     val percentValue = (currentValue * 100).roundToInt()
+    val isModified = abs(currentValue) > 0.005f
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // Top row: Parameter name, value, and Undo/Redo icons
+        // Top row: Compact Undo/Redo + parameter label & tabular % + Default tonal pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // The editor is dark whatever the system theme: the default content colour was black.
-            val arrowColors = IconButtonDefaults.iconButtonColors(
-                contentColor = Color.White,
-                disabledContentColor = Color.White.copy(alpha = 0.38f),
+            val undoRedoColors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = colors.surfaceContainerHigh,
+                contentColor = colors.onSurface,
+                disabledContainerColor = colors.surfaceContainer,
+                disabledContentColor = colors.onSurface.copy(alpha = 0.32f),
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onUndo, enabled = canUndo, colors = arrowColors) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = stringResource(R.string.undo))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FilledTonalIconButton(
+                    onClick = onUndo,
+                    enabled = canUndo,
+                    colors = undoRedoColors,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = stringResource(R.string.undo),
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
-                IconButton(onClick = onRedo, enabled = canRedo, colors = arrowColors) {
-                    Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = stringResource(R.string.redo))
+                FilledTonalIconButton(
+                    onClick = onRedo,
+                    enabled = canRedo,
+                    colors = undoRedoColors,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Redo,
+                        contentDescription = stringResource(R.string.redo),
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
-                    text = "${stringResource(currentParam.labelRes)}: ${if (percentValue > 0) "+$percentValue%" else "$percentValue%"}",
-                    style = MaterialTheme.typography.titleSmall,
+                    text = "${stringResource(currentParam.labelRes)} ${if (percentValue > 0) "+$percentValue%" else "$percentValue%"}",
+                    style = MaterialTheme.typography.titleSmall.tabular(),
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (isModified) colors.primary else colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                TextButton(
+                FilledTonalButton(
                     onClick = {
                         onParamValueChange(currentParam, 0f)
                         onParamValueChangeFinished()
                     },
                     enabled = currentValue != 0f,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.height(32.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = colors.surfaceContainerHigh,
+                        contentColor = colors.onSurface,
+                        disabledContainerColor = colors.surfaceContainer,
+                        disabledContentColor = colors.onSurface.copy(alpha = 0.35f),
+                    ),
                 ) {
-                    Text(stringResource(R.string.default_label))
+                    Text(
+                        text = stringResource(R.string.default_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
 
-        // Center slider: -------o------- (center mark at 0)
+        // Center slider: -------|------- (refined center tick at 0)
+        val tickColor = colors.onSurfaceVariant.copy(alpha = 0.55f)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -360,11 +501,10 @@ fun AdjustControlsBar(
             ) {
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                // Center neutral tick mark
                 drawLine(
-                    color = Color.White.copy(alpha = 0.5f),
-                    start = Offset(cx, cy - 8.dp.toPx()),
-                    end = Offset(cx, cy + 8.dp.toPx()),
+                    color = tickColor,
+                    start = Offset(cx, cy - 7.dp.toPx()),
+                    end = Offset(cx, cy + 7.dp.toPx()),
                     strokeWidth = 2.dp.toPx(),
                 )
             }
@@ -375,14 +515,14 @@ fun AdjustControlsBar(
                 valueRange = -1f..1f,
                 modifier = Modifier.fillMaxWidth(),
                 colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    thumbColor = colors.primary,
+                    activeTrackColor = colors.primary,
+                    inactiveTrackColor = colors.surfaceContainerHighest,
                 ),
             )
         }
 
-        // Parameter selector chips
+        // Parameter selector pill chips with active primary dot on modified parameters
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -391,10 +531,45 @@ fun AdjustControlsBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AdjustParam.entries.forEach { param ->
+                val selected = currentParam == param
+                val paramModified = abs(editState.adjustValueOf(param)) > 0.005f
                 FilterChip(
-                    selected = currentParam == param,
+                    selected = selected,
                     onClick = { onParamSelected(param) },
-                    label = { Text(stringResource(param.labelRes), style = MaterialTheme.typography.labelSmall) },
+                    shape = CircleShape,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = colors.outlineVariant.copy(alpha = 0.35f),
+                        selectedBorderColor = Color.Transparent,
+                    ),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = colors.surfaceContainer,
+                        labelColor = colors.onSurfaceVariant,
+                        selectedContainerColor = colors.primaryContainer,
+                        selectedLabelColor = colors.onPrimaryContainer,
+                    ),
+                    label = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            if (paramModified) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) colors.onPrimaryContainer else colors.primary),
+                                )
+                            }
+                            Text(
+                                text = stringResource(param.labelRes),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    },
                 )
             }
         }
@@ -408,13 +583,14 @@ fun BlurControlsBar(
     onConfigChangeFinished: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Blur Type Chips
+        // Blur Type Pill Chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -430,14 +606,35 @@ fun BlurControlsBar(
                     BlurType.LINEAR -> R.string.blur_linear
                     BlurType.GAUSSIAN -> R.string.blur_gaussian
                 }
+                val selected = config.type == type
                 FilterChip(
-                    selected = config.type == type,
+                    selected = selected,
                     onClick = {
                         val newRadius = if (type != BlurType.NONE && config.radius <= 1f) 25f else config.radius
                         onConfigChange(config.copy(type = type, radius = newRadius))
                         onConfigChangeFinished()
                     },
-                    label = { Text(stringResource(labelRes), style = MaterialTheme.typography.labelSmall) },
+                    shape = CircleShape,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = colors.outlineVariant.copy(alpha = 0.35f),
+                        selectedBorderColor = Color.Transparent,
+                    ),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = colors.surfaceContainer,
+                        labelColor = colors.onSurfaceVariant,
+                        selectedContainerColor = colors.primaryContainer,
+                        selectedLabelColor = colors.onPrimaryContainer,
+                    ),
+                    label = {
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
                 )
             }
         }
@@ -449,9 +646,15 @@ fun BlurControlsBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "${stringResource(R.string.blur_strength)}: ${config.radius.roundToInt()}%",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = stringResource(R.string.blur_strength),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                Text(
+                    text = "${config.radius.roundToInt()}%",
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.primary,
                 )
             }
             Slider(
@@ -460,20 +663,42 @@ fun BlurControlsBar(
                 onValueChangeFinished = onConfigChangeFinished,
                 valueRange = 0f..100f,
                 modifier = Modifier.fillMaxWidth(),
+                colors = SliderDefaults.colors(
+                    thumbColor = colors.primary,
+                    activeTrackColor = colors.primary,
+                    inactiveTrackColor = colors.surfaceContainerHighest,
+                ),
             )
             // Focus types only: how quickly sharp turns into full blur.
             if (config.type != BlurType.GAUSSIAN) {
-                Text(
-                    text = "${stringResource(R.string.blur_falloff)}: ${(config.falloff * 100f).roundToInt()}%",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.blur_falloff),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "${(config.falloff * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.primary,
+                    )
+                }
                 Slider(
                     value = config.falloff,
                     onValueChange = { onConfigChange(config.copy(falloff = it)) },
                     onValueChangeFinished = onConfigChangeFinished,
                     valueRange = 0f..1f,
                     modifier = Modifier.fillMaxWidth(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = colors.primary,
+                        activeTrackColor = colors.primary,
+                        inactiveTrackColor = colors.surfaceContainerHighest,
+                    ),
                 )
             }
         }
@@ -490,52 +715,64 @@ fun StickerControlsBar(
     onDeselect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val tonalBtnColors = IconButtonDefaults.filledTonalIconButtonColors(
+        containerColor = colors.surfaceContainerHigh,
+        contentColor = colors.onSurface,
+    )
     // A selected item's buttons don't all fit on a phone: the row scrolls (the last one, x, was cut off).
     Row(
         modifier = modifier
             .fillMaxWidth()
             .then(if (hasSelection) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = if (hasSelection) Arrangement.spacedBy(8.dp) else Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!hasSelection) {
-            FilledTonalButton(onClick = onAddStickerClick) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
+            FilledTonalButton(
+                onClick = onAddStickerClick,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                ),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.add_sticker))
+                Text(stringResource(R.string.add_sticker), style = MaterialTheme.typography.labelLarge)
             }
         } else {
             // Selected item options: -90°, +90°, move by 1% of the image, delete
-            FilledTonalIconButton(onClick = { onRotateStep(-90f) }) {
-                Text("-90°", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+            FilledTonalIconButton(onClick = { onRotateStep(-90f) }, colors = tonalBtnColors) {
+                Text("-90°", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall.tabular())
             }
-            FilledTonalIconButton(onClick = { onRotateStep(90f) }) {
-                Text("+90°", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+            FilledTonalIconButton(onClick = { onRotateStep(90f) }, colors = tonalBtnColors) {
+                Text("+90°", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall.tabular())
             }
-            FilledTonalIconButton(onClick = { onMoveStep(0f, -MOVE_STEP) }) {
+            FilledTonalIconButton(onClick = { onMoveStep(0f, -MOVE_STEP) }, colors = tonalBtnColors) {
                 Icon(Icons.Rounded.ArrowUpward, contentDescription = stringResource(R.string.move_up))
             }
-            FilledTonalIconButton(onClick = { onMoveStep(0f, MOVE_STEP) }) {
+            FilledTonalIconButton(onClick = { onMoveStep(0f, MOVE_STEP) }, colors = tonalBtnColors) {
                 Icon(Icons.Rounded.ArrowDownward, contentDescription = stringResource(R.string.move_down))
             }
-            FilledTonalIconButton(onClick = { onMoveStep(-MOVE_STEP, 0f) }) {
+            FilledTonalIconButton(onClick = { onMoveStep(-MOVE_STEP, 0f) }, colors = tonalBtnColors) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.move_left))
             }
-            FilledTonalIconButton(onClick = { onMoveStep(MOVE_STEP, 0f) }) {
+            FilledTonalIconButton(onClick = { onMoveStep(MOVE_STEP, 0f) }, colors = tonalBtnColors) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = stringResource(R.string.move_right))
             }
             FilledTonalIconButton(
                 onClick = onDeleteSelected,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    containerColor = colors.errorContainer,
+                    contentColor = colors.onErrorContainer,
                 ),
             ) {
                 Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.delete_clip))
             }
-            IconButton(onClick = onDeselect) {
-                Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White)
+            FilledTonalIconButton(onClick = onDeselect, colors = tonalBtnColors) {
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cancel))
             }
         }
     }
@@ -552,66 +789,78 @@ fun TextControlsBar(
     onDeselect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val tonalBtnColors = IconButtonDefaults.filledTonalIconButtonColors(
+        containerColor = colors.surfaceContainerHigh,
+        contentColor = colors.onSurface,
+    )
     // A selected item's buttons don't all fit on a phone: the row scrolls (the last one, x, was cut off).
     Row(
         modifier = modifier
             .fillMaxWidth()
             .then(if (hasSelection) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = if (hasSelection) Arrangement.spacedBy(8.dp) else Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!hasSelection) {
-            FilledTonalButton(onClick = onAddTextClick) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
+            FilledTonalButton(
+                onClick = onAddTextClick,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                ),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.add_text))
+                Text(stringResource(R.string.add_text), style = MaterialTheme.typography.labelLarge)
             }
         } else {
             FilledTonalIconButton(
                 onClick = onEditTextClick,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = Color.White.copy(alpha = 0.22f),
-                    contentColor = Color.White,
+                    containerColor = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
                 ),
             ) {
                 Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.edit))
             }
-            FilledTonalIconButton(onClick = { onRotateStep(-90f) }) {
-                Text("-90°", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+            FilledTonalIconButton(onClick = { onRotateStep(-90f) }, colors = tonalBtnColors) {
+                Text("-90°", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall.tabular())
             }
-            FilledTonalIconButton(onClick = { onRotateStep(90f) }) {
-                Text("+90°", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+            FilledTonalIconButton(onClick = { onRotateStep(90f) }, colors = tonalBtnColors) {
+                Text("+90°", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelSmall.tabular())
             }
-            FilledTonalIconButton(onClick = { onMoveStep(0f, -MOVE_STEP) }) {
+            FilledTonalIconButton(onClick = { onMoveStep(0f, -MOVE_STEP) }, colors = tonalBtnColors) {
                 Icon(Icons.Rounded.ArrowUpward, contentDescription = stringResource(R.string.move_up))
             }
-            FilledTonalIconButton(onClick = { onMoveStep(0f, MOVE_STEP) }) {
+            FilledTonalIconButton(onClick = { onMoveStep(0f, MOVE_STEP) }, colors = tonalBtnColors) {
                 Icon(Icons.Rounded.ArrowDownward, contentDescription = stringResource(R.string.move_down))
             }
-            FilledTonalIconButton(onClick = { onMoveStep(-MOVE_STEP, 0f) }) {
+            FilledTonalIconButton(onClick = { onMoveStep(-MOVE_STEP, 0f) }, colors = tonalBtnColors) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.move_left))
             }
-            FilledTonalIconButton(onClick = { onMoveStep(MOVE_STEP, 0f) }) {
+            FilledTonalIconButton(onClick = { onMoveStep(MOVE_STEP, 0f) }, colors = tonalBtnColors) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = stringResource(R.string.move_right))
             }
             FilledTonalIconButton(
                 onClick = onDeleteSelected,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    containerColor = colors.errorContainer,
+                    contentColor = colors.onErrorContainer,
                 ),
             ) {
                 Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.delete))
             }
-            IconButton(onClick = onDeselect) {
-                Icon(Icons.Rounded.Close, contentDescription = null, tint = Color.White)
+            FilledTonalIconButton(onClick = onDeselect, colors = tonalBtnColors) {
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cancel))
             }
         }
     }
 }
 
-/** Zdjęcie 5: Text Editing Panel expanding to ~60% screen with full toolbar */
+/** Text Editing Panel with full formatting toolbar, color swatches, full color picker, and pill actions. */
 @Composable
 fun TextEditExpandedPanel(
     initialText: String,
@@ -634,153 +883,156 @@ fun TextEditExpandedPanel(
     var isStrikethrough by remember { mutableStateOf(initialStrikethrough) }
     var fontSize by remember { mutableFloatStateOf(initialFontSize) }
     var color by remember { mutableIntStateOf(initialColor) }
+    var showFullColorPicker by remember { mutableStateOf(false) }
+
+    val colors = MaterialTheme.colorScheme
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.62f),
-        color = Color(0xFF1E1E1E),
-        tonalElevation = 8.dp,
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+            .imePadding(),
+        color = colors.surfaceContainerHigh,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Text Input / Preview area with bracket styling (Zdjęcie 5)
-            Box(
+            // Clean single-border filled text input area
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.text_hint),
+                        color = colors.onSurfaceVariant,
+                    )
+                },
+                shape = RoundedCornerShape(20.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.surfaceContainer,
+                    unfocusedContainerColor = colors.surfaceContainer,
+                    focusedBorderColor = colors.primary,
+                    unfocusedBorderColor = colors.outlineVariant.copy(alpha = 0.4f),
+                    cursorColor = colors.primary,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .padding(8.dp)
-                    .border(1.5.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                    .padding(8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    placeholder = { Text(stringResource(R.string.text_hint), color = Color.Gray) },
-                    modifier = Modifier.fillMaxSize(),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        color = Color(color),
-                        fontSize = fontSize.sp,
-                        fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
-                        fontStyle = if (isItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
-                        textDecoration = when {
-                            isUnderline && isStrikethrough -> androidx.compose.ui.text.style.TextDecoration.combine(
-                                listOf(androidx.compose.ui.text.style.TextDecoration.Underline, androidx.compose.ui.text.style.TextDecoration.LineThrough),
-                            )
-                            isUnderline -> androidx.compose.ui.text.style.TextDecoration.Underline
-                            isStrikethrough -> androidx.compose.ui.text.style.TextDecoration.LineThrough
-                            else -> androidx.compose.ui.text.style.TextDecoration.None
-                        },
-                        textAlign = when (alignment) {
-                            0 -> TextAlign.Left
-                            2 -> TextAlign.Right
-                            else -> TextAlign.Center
-                        },
-                    ),
-                )
-            }
+                    .heightIn(min = 120.dp, max = 210.dp),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = Color(color),
+                    fontSize = fontSize.sp,
+                    fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
+                    fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
+                    textDecoration = when {
+                        isUnderline && isStrikethrough -> TextDecoration.combine(
+                            listOf(TextDecoration.Underline, TextDecoration.LineThrough),
+                        )
+                        isUnderline -> TextDecoration.Underline
+                        isStrikethrough -> TextDecoration.LineThrough
+                        else -> TextDecoration.None
+                    },
+                    textAlign = when (alignment) {
+                        0 -> TextAlign.Left
+                        2 -> TextAlign.Right
+                        else -> TextAlign.Center
+                    },
+                ),
+            )
 
-            // Formatting toolbar (Zdjęcie 5): [L] [C] [R] [B] [I] [U] [S] [-] [15] [+]
+            // Formatting toolbar: [L] [C] [R] | [B] [I] [U] [S] | [-] [size] [+]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp)
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                @Composable
+                fun FormatToggle(
+                    active: Boolean,
+                    onClick: () -> Unit,
+                    content: @Composable () -> Unit,
+                ) {
+                    FilledTonalIconButton(
+                        onClick = onClick,
+                        modifier = Modifier.size(38.dp),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = if (active) colors.primaryContainer else colors.surfaceContainer,
+                            contentColor = if (active) colors.onPrimaryContainer else colors.onSurface,
+                        ),
+                    ) {
+                        content()
+                    }
+                }
+
                 // Alignments
-                IconButton(onClick = { alignment = 0 }) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.FormatAlignLeft,
-                        contentDescription = stringResource(R.string.align_left),
-                        tint = if (alignment == 0) MaterialTheme.colorScheme.primary else Color.White,
-                    )
+                FormatToggle(active = alignment == 0, onClick = { alignment = 0 }) {
+                    Icon(Icons.AutoMirrored.Rounded.FormatAlignLeft, contentDescription = stringResource(R.string.align_left), modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = { alignment = 1 }) {
-                    Icon(
-                        Icons.Rounded.FormatAlignCenter,
-                        contentDescription = stringResource(R.string.align_center),
-                        tint = if (alignment == 1) MaterialTheme.colorScheme.primary else Color.White,
-                    )
+                FormatToggle(active = alignment == 1, onClick = { alignment = 1 }) {
+                    Icon(Icons.Rounded.FormatAlignCenter, contentDescription = stringResource(R.string.align_center), modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = { alignment = 2 }) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.FormatAlignRight,
-                        contentDescription = stringResource(R.string.align_right),
-                        tint = if (alignment == 2) MaterialTheme.colorScheme.primary else Color.White,
-                    )
+                FormatToggle(active = alignment == 2, onClick = { alignment = 2 }) {
+                    Icon(Icons.AutoMirrored.Rounded.FormatAlignRight, contentDescription = stringResource(R.string.align_right), modifier = Modifier.size(18.dp))
                 }
 
                 Spacer(Modifier.width(4.dp))
 
                 // Styles: B, I, U, S
-                IconButton(onClick = { isBold = !isBold }) {
-                    Text(
-                        "B",
-                        fontWeight = FontWeight.Bold,
-                        color = if (isBold) MaterialTheme.colorScheme.primary else Color.White,
-                        fontSize = 18.sp,
-                    )
+                FormatToggle(active = isBold, onClick = { isBold = !isBold }) {
+                    Text("B", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
-                IconButton(onClick = { isItalic = !isItalic }) {
-                    Text(
-                        "I",
-                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                        color = if (isItalic) MaterialTheme.colorScheme.primary else Color.White,
-                        fontSize = 18.sp,
-                    )
+                FormatToggle(active = isItalic, onClick = { isItalic = !isItalic }) {
+                    Text("I", fontStyle = FontStyle.Italic, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 }
-                IconButton(onClick = { isUnderline = !isUnderline }) {
-                    Icon(
-                        Icons.Rounded.FormatUnderlined,
-                        contentDescription = stringResource(R.string.underline),
-                        tint = if (isUnderline) MaterialTheme.colorScheme.primary else Color.White,
-                    )
+                FormatToggle(active = isUnderline, onClick = { isUnderline = !isUnderline }) {
+                    Icon(Icons.Rounded.FormatUnderlined, contentDescription = stringResource(R.string.underline), modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = { isStrikethrough = !isStrikethrough }) {
-                    Icon(
-                        Icons.Rounded.FormatStrikethrough,
-                        contentDescription = stringResource(R.string.strikethrough),
-                        tint = if (isStrikethrough) MaterialTheme.colorScheme.primary else Color.White,
-                    )
+                FormatToggle(active = isStrikethrough, onClick = { isStrikethrough = !isStrikethrough }) {
+                    Icon(Icons.Rounded.FormatStrikethrough, contentDescription = stringResource(R.string.strikethrough), modifier = Modifier.size(18.dp))
                 }
 
                 Spacer(Modifier.width(4.dp))
 
-                // Font size [-] [15] [+]
-                IconButton(onClick = { fontSize = (fontSize - 2f).coerceAtLeast(8f) }) {
-                    Icon(Icons.Rounded.Remove, contentDescription = stringResource(R.string.font_smaller), tint = Color.White)
-                }
-                Text(
-                    text = "${fontSize.roundToInt()}",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                IconButton(onClick = { fontSize = (fontSize + 2f).coerceAtMost(72f) }) {
-                    Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.font_larger), tint = Color.White)
+                // Font size pill [-] [size] [+]
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceContainer,
+                    contentColor = colors.onSurface,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 2.dp),
+                    ) {
+                        IconButton(
+                            onClick = { fontSize = (fontSize - 2f).coerceAtLeast(8f) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(Icons.Rounded.Remove, contentDescription = stringResource(R.string.font_smaller), modifier = Modifier.size(18.dp))
+                        }
+                        Text(
+                            text = "${fontSize.roundToInt()}",
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        )
+                        IconButton(
+                            onClick = { fontSize = (fontSize + 2f).coerceAtMost(72f) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.font_larger), modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
             }
 
-            // Bottom action row: Close, Color palette & Confirm
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onCancel) {
-                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cancel), tint = Color.White)
-                }
-
-                // Quick Color Swatches
-                val swatches = listOf(
+            // Quick Color Swatches + Full Color Picker button
+            val swatches = remember {
+                listOf(
                     android.graphics.Color.WHITE,
                     android.graphics.Color.BLACK,
                     android.graphics.Color.YELLOW,
@@ -789,46 +1041,112 @@ fun TextEditExpandedPanel(
                     android.graphics.Color.CYAN,
                     android.graphics.Color.MAGENTA,
                 )
-                Row {
-                    swatches.forEach { c ->
-                        // 36 dp touch area around the 24 dp dot (7 swatches + 2 icons fit a folded screen).
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .clickable { color = c },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(c))
-                                    .border(
-                                        width = if (color == c) 2.dp else 1.dp,
-                                        color = if (color == c) MaterialTheme.colorScheme.primary else Color.Gray,
-                                        shape = CircleShape,
-                                    ),
-                            )
-                        }
-                    }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val isCustomColor = color !in swatches
+                FilledTonalIconButton(
+                    onClick = { showFullColorPicker = true },
+                    modifier = Modifier.size(38.dp),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = if (isCustomColor) colors.primaryContainer else colors.surfaceContainer,
+                        contentColor = if (isCustomColor) colors.onPrimaryContainer else colors.onSurface,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = stringResource(R.string.brush_color),
+                        modifier = Modifier.size(19.dp),
+                    )
                 }
 
-                IconButton(
+                swatches.forEach { c ->
+                    val isSelected = color == c
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable { color = c },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isSelected) 28.dp else 24.dp)
+                                .clip(CircleShape)
+                                .background(Color(c))
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) colors.primary else colors.outlineVariant,
+                                    shape = CircleShape,
+                                ),
+                        )
+                    }
+                }
+            }
+
+            // Bottom action bar: Pill Cancel & Filled Primary Pill Confirm
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilledTonalButton(
+                    onClick = onCancel,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = colors.surfaceContainer,
+                        contentColor = colors.onSurface,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.cancel))
+                }
+
+                Button(
                     onClick = {
                         if (text.isNotBlank()) {
                             onConfirm(text, alignment, isBold, isItalic, isUnderline, isStrikethrough, fontSize, color)
                         }
                     },
+                    enabled = text.isNotBlank(),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
                 ) {
-                    Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.edit_confirm), tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.edit_confirm))
                 }
+            }
+        }
+    }
+
+    if (showFullColorPicker) {
+        Dialog(onDismissRequest = { showFullColorPicker = false }) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = colors.surfaceContainerHigh,
+            ) {
+                AdvancedColorPickerView(
+                    initialColor = color,
+                    onColorSelected = { color = it },
+                    onOpenEyedropper = {},
+                    onClose = { showFullColorPicker = false },
+                )
             }
         }
     }
 }
 
-/** Zdjęcie 1: Brush Toolbar with X, PĘDZEL, ✓, and 3 mode icons with Slider above */
+/** Brush controls with smooth animated Size/Hardness slider and circular tonal buttons. */
 @Composable
 fun BrushControlsBar(
     activeMode: BrushToolMode,
@@ -843,29 +1161,36 @@ fun BrushControlsBar(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF141414))
-            .padding(top = 8.dp, bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(top = 8.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Slider above (adjusts size or hardness depending on activeMode)
-        if (activeMode == BrushToolMode.SIZE || activeMode == BrushToolMode.HARDNESS) {
+        // Animated slider panel when Size or Hardness is active
+        AnimatedVisibility(
+            visible = activeMode == BrushToolMode.SIZE || activeMode == BrushToolMode.HARDNESS,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = 18.dp),
             ) {
                 if (activeMode == BrushToolMode.SIZE) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Preview dot (relative, capped) and the numeric value of the current size.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                             Box(
                                 modifier = Modifier
-                                    .size((brushSize * 0.4f).coerceIn(2f, 40f).dp)
+                                    .size((brushSize * 0.4f).coerceIn(3f, 38f).dp)
                                     .clip(CircleShape)
-                                    .background(Color(brushColor)),
+                                    .background(Color(brushColor))
+                                    .border(1.dp, colors.outlineVariant.copy(alpha = 0.5f), CircleShape),
                             )
                         }
                         Slider(
@@ -874,46 +1199,65 @@ fun BrushControlsBar(
                             valueRange = 4f..100f,
                             modifier = Modifier.weight(1f),
                             colors = SliderDefaults.colors(
-                                thumbColor = Color(0xFF38BDF8),
-                                activeTrackColor = Color(0xFF38BDF8),
+                                thumbColor = colors.primary,
+                                activeTrackColor = colors.primary,
+                                inactiveTrackColor = colors.surfaceContainerHighest,
                             ),
                         )
                         Text(
                             text = "${brushSize.roundToInt()}",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.width(32.dp).padding(start = 6.dp),
+                            color = colors.onSurface,
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(34.dp),
                         )
                     }
                 } else {
-                    Slider(
-                        value = brushHardness,
-                        onValueChange = onBrushHardnessChange,
-                        valueRange = 0.05f..1.0f,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color(0xFF38BDF8),
-                            activeTrackColor = Color(0xFF38BDF8),
-                        ),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.brush_hardness),
+                            color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        Slider(
+                            value = brushHardness,
+                            onValueChange = onBrushHardnessChange,
+                            valueRange = 0.05f..1.0f,
+                            modifier = Modifier.weight(1f),
+                            colors = SliderDefaults.colors(
+                                thumbColor = colors.primary,
+                                activeTrackColor = colors.primary,
+                                inactiveTrackColor = colors.surfaceContainerHighest,
+                            ),
+                        )
+                        Text(
+                            text = "${(brushHardness * 100f).roundToInt()}%",
+                            color = colors.onSurface,
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(40.dp),
+                        )
+                    }
                 }
             }
-        } else {
-            Spacer(Modifier.height(36.dp))
         }
 
-        // 3 Circular buttons: [Kolor], [Rozmiar], [Twardość] (Zdjęcie 1)
+        // 3 Circular tonal buttons: [Color], [Size], [Hardness]
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
+            horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 1. Kolor
+            // 1. Color
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .clickable { onOpenColorPicker() },
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onOpenColorPicker() }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -921,73 +1265,95 @@ fun BrushControlsBar(
                         .clip(CircleShape)
                         .background(Color(brushColor))
                         .border(
-                            width = if (activeMode == BrushToolMode.COLOR) 2.dp else 1.dp,
-                            color = if (activeMode == BrushToolMode.COLOR) Color(0xFF38BDF8) else Color.Gray,
+                            width = if (activeMode == BrushToolMode.COLOR) 2.5.dp else 1.5.dp,
+                            color = if (activeMode == BrushToolMode.COLOR) colors.primary else colors.outlineVariant,
                             shape = CircleShape,
                         ),
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(stringResource(R.string.brush_color), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                Text(
+                    text = stringResource(R.string.brush_color),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurface,
+                )
             }
 
-            // 2. Rozmiar
+            // 2. Size
+            val sizeActive = activeMode == BrushToolMode.SIZE
+            val sizeBg by animateColorAsState(
+                targetValue = if (sizeActive) colors.primaryContainer else colors.surfaceContainerHigh,
+                label = "BrushSizeBg",
+            )
+            val sizeFg by animateColorAsState(
+                targetValue = if (sizeActive) colors.onPrimaryContainer else colors.onSurface,
+                label = "BrushSizeFg",
+            )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable {
-                        onModeSelected(if (activeMode == BrushToolMode.SIZE) BrushToolMode.NONE else BrushToolMode.SIZE)
-                    },
+                        onModeSelected(if (sizeActive) BrushToolMode.NONE else BrushToolMode.SIZE)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF2A2A2A))
-                        .border(
-                            width = if (activeMode == BrushToolMode.SIZE) 2.dp else 1.dp,
-                            color = if (activeMode == BrushToolMode.SIZE) Color(0xFF38BDF8) else Color.Gray,
-                            shape = CircleShape,
-                        ),
+                        .background(sizeBg),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.OpenInFull, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.OpenInFull, contentDescription = null, tint = sizeFg, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(stringResource(R.string.brush_size), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                Text(
+                    text = stringResource(R.string.brush_size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (sizeActive) colors.primary else colors.onSurface,
+                )
             }
 
-            // 3. Twardość (Zdjęcie 1: Diamond with dashed border)
+            // 3. Hardness
+            val hardnessActive = activeMode == BrushToolMode.HARDNESS
+            val hardnessBg by animateColorAsState(
+                targetValue = if (hardnessActive) colors.primaryContainer else colors.surfaceContainerHigh,
+                label = "BrushHardnessBg",
+            )
+            val hardnessFg by animateColorAsState(
+                targetValue = if (hardnessActive) colors.onPrimaryContainer else colors.onSurface,
+                label = "BrushHardnessFg",
+            )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable {
-                        onModeSelected(if (activeMode == BrushToolMode.HARDNESS) BrushToolMode.NONE else BrushToolMode.HARDNESS)
-                    },
+                        onModeSelected(if (hardnessActive) BrushToolMode.NONE else BrushToolMode.HARDNESS)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF2A2A2A))
-                        .border(
-                            width = if (activeMode == BrushToolMode.HARDNESS) 2.dp else 1.dp,
-                            color = if (activeMode == BrushToolMode.HARDNESS) Color(0xFF38BDF8) else Color.Gray,
-                            shape = CircleShape,
-                        ),
+                        .background(hardnessBg),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Opacity, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Opacity, contentDescription = null, tint = hardnessFg, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(stringResource(R.string.brush_hardness), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                Text(
+                    text = stringResource(R.string.brush_hardness),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (hardnessActive) colors.primary else colors.onSurface,
+                )
             }
         }
     }
 }
 
-/** Zdjęcie 2: Full Color-Picker View with Hue, 2D Sat/Val, Alpha, swatches and Eyedropper */
+/** Full HSV + Alpha Color-Picker View with preset swatches and Eyedropper. */
 @Composable
 fun AdvancedColorPickerView(
     initialColor: Int,
@@ -1010,172 +1376,216 @@ fun AdvancedColorPickerView(
     var alpha by remember(initialColor) { mutableFloatStateOf(initialAlpha) }
 
     val computedColor = remember(hue, sat, valB, alpha) {
-        val c = android.graphics.Color.HSVToColor((alpha * 255).roundToInt(), floatArrayOf(hue, sat, valB))
-        c
+        android.graphics.Color.HSVToColor((alpha * 255).roundToInt(), floatArrayOf(hue, sat, valB))
     }
+    val hexCode = remember(computedColor) {
+        String.format(Locale.US, "#%08X", computedColor)
+    }
+    val colors = MaterialTheme.colorScheme
 
-    Column(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF1E1E1E))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .imePadding(),
+        color = colors.surfaceContainerHigh,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {
-        // Upper section: Hue strip (left), Sat/Val 2D Canvas (center), Alpha strip (right)
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(180.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Left: Hue strip. Top = 360, bottom = 0 (same direction as the old rotated slider).
-            // Custom input: a Slider rotated inside a 32 dp box was clamped to ~32 dp of travel.
-            Box(
+            // Upper section: Hue strip (left), Sat/Val 2D Canvas (center), Alpha strip (right)
+            Row(
                 modifier = Modifier
-                    .width(32.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Red, Color.Magenta, Color.Blue,
-                                Color.Cyan, Color.Green, Color.Yellow, Color.Red,
+                    .fillMaxWidth()
+                    .height(180.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Left: Hue strip. Top = 360, bottom = 0 (same direction as the old rotated slider).
+                // Custom input: a Slider rotated inside a 32 dp box was clamped to ~32 dp of travel.
+                Box(
+                    modifier = Modifier
+                        .width(34.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Red, Color.Magenta, Color.Blue,
+                                    Color.Cyan, Color.Green, Color.Yellow, Color.Red,
+                                ),
                             ),
-                        ),
-                    )
-                    .fractionInput(initialColor) { _, fy -> hue = (1f - fy) * 360f },
-            ) {
-                StripThumb(fraction = 1f - hue / 360f)
-            }
+                        )
+                        .fractionInput(initialColor) { _, fy -> hue = (1f - fy) * 360f },
+                ) {
+                    StripThumb(fraction = 1f - hue / 360f)
+                }
 
-            // Center: Saturation (x) & Value (y) field, tap or drag to pick
-            val baseHueColor = remember(hue) {
-                Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f)))
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(
-                        Brush.horizontalGradient(listOf(Color.White, baseHueColor)),
-                    )
-                    .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black)),
-                    )
-                    .fractionInput(initialColor) { fx, fy ->
-                        sat = fx
-                        valB = 1f - fy
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = sat * size.width
-                    val cy = (1f - valB) * size.height
-                    drawCircle(Color.White, radius = 8.dp.toPx(), center = Offset(cx, cy), style = Stroke(2.5.dp.toPx()))
-                    drawCircle(Color.Black, radius = 6.dp.toPx(), center = Offset(cx, cy), style = Stroke(1.dp.toPx()))
+                // Center: Saturation (x) & Value (y) field, tap or drag to pick
+                val baseHueColor = remember(hue) {
+                    Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f)))
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.horizontalGradient(listOf(Color.White, baseHueColor)),
+                        )
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black)),
+                        )
+                        .fractionInput(initialColor) { fx, fy ->
+                            sat = fx
+                            valB = 1f - fy
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cx = sat * size.width
+                        val cy = (1f - valB) * size.height
+                        drawCircle(Color.White, radius = 8.dp.toPx(), center = Offset(cx, cy), style = Stroke(2.5.dp.toPx()))
+                        drawCircle(Color.Black, radius = 6.dp.toPx(), center = Offset(cx, cy), style = Stroke(1.dp.toPx()))
+                    }
+                }
+
+                // Right: Alpha strip. Top = opaque, bottom = transparent.
+                val opaqueColor = remember(hue, sat, valB) {
+                    Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, valB)))
+                }
+                Box(
+                    modifier = Modifier
+                        .width(34.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceContainerHighest)
+                        .background(Brush.verticalGradient(listOf(opaqueColor, opaqueColor.copy(alpha = 0f))))
+                        .fractionInput(initialColor) { _, fy -> alpha = 1f - fy },
+                ) {
+                    StripThumb(fraction = 1f - alpha)
                 }
             }
 
-            // Right: Alpha strip. Top = opaque, bottom = transparent.
-            val opaqueColor = remember(hue, sat, valB) {
-                Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, valB)))
-            }
-            Box(
+            // Swatches row with Eyedropper button on the left
+            Row(
                 modifier = Modifier
-                    .width(32.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color.DarkGray)
-                    .background(Brush.verticalGradient(listOf(opaqueColor, opaqueColor.copy(alpha = 0f))))
-                    .fractionInput(initialColor) { _, fy -> alpha = 1f - fy },
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                StripThumb(fraction = 1f - alpha)
-            }
-        }
-
-        // Swatches row with Eyedropper button on the left (Zdjęcie 2)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Pipette / Eyedropper button with blue outline
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFF2A2A2A))
-                    .border(2.dp, Color(0xFF38BDF8), RoundedCornerShape(4.dp))
-                    .clickable { onOpenEyedropper() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Colorize, contentDescription = stringResource(R.string.eyedropper), tint = Color.White)
-            }
-
-            // Standard Preset Swatches
-            val swatches = listOf(
-                android.graphics.Color.WHITE,
-                android.graphics.Color.GRAY,
-                android.graphics.Color.BLACK,
-                android.graphics.Color.CYAN,
-                android.graphics.Color.BLUE,
-                0xFF8A2BE2.toInt(),
-                0xFFFF69B4.toInt(),
-                android.graphics.Color.MAGENTA,
-                android.graphics.Color.RED,
-                android.graphics.Color.YELLOW,
-                android.graphics.Color.GREEN,
-            )
-            swatches.forEach { c ->
-                Box(
+                FilledTonalIconButton(
+                    onClick = onOpenEyedropper,
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(c))
-                        .border(
-                            width = if (computedColor == c) 2.dp else 0.5.dp,
-                            color = if (computedColor == c) Color(0xFF38BDF8) else Color.Black,
-                            shape = RoundedCornerShape(4.dp),
-                        )
-                        .clickable {
-                            val hsv = FloatArray(3)
-                            android.graphics.Color.colorToHSV(c, hsv)
-                            hue = hsv[0]
-                            sat = hsv[1]
-                            valB = hsv[2]
-                        },
-                )
-            }
-        }
+                        .border(1.5.dp, colors.primary, CircleShape),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = colors.surfaceContainer,
+                        contentColor = colors.primary,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.Colorize, contentDescription = stringResource(R.string.eyedropper), modifier = Modifier.size(20.dp))
+                }
 
-        // Bottom Bar: X | KOLOR PĘDZLA | ✓
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cancel), tint = Color.White)
+                val swatches = remember {
+                    listOf(
+                        android.graphics.Color.WHITE,
+                        android.graphics.Color.GRAY,
+                        android.graphics.Color.BLACK,
+                        android.graphics.Color.CYAN,
+                        android.graphics.Color.BLUE,
+                        0xFF8A2BE2.toInt(),
+                        0xFFFF69B4.toInt(),
+                        android.graphics.Color.MAGENTA,
+                        android.graphics.Color.RED,
+                        android.graphics.Color.YELLOW,
+                        android.graphics.Color.GREEN,
+                    )
+                }
+                swatches.forEach { c ->
+                    val selected = computedColor == c
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color(c))
+                            .border(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.6f),
+                                shape = CircleShape,
+                            )
+                            .clickable {
+                                val hsv = FloatArray(3)
+                                android.graphics.Color.colorToHSV(c, hsv)
+                                hue = hsv[0]
+                                sat = hsv[1]
+                                valB = hsv[2]
+                            },
+                    )
+                }
             }
-            Text(
-                text = stringResource(R.string.brush_color).uppercase(),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-            )
-            IconButton(
-                onClick = {
-                    onColorSelected(computedColor)
-                    onClose()
-                },
+
+            // Bottom Bar: Cancel pill | Color preview + hex | Confirm pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.edit_confirm), tint = Color.White)
+                FilledTonalIconButton(
+                    onClick = onClose,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = colors.surfaceContainer,
+                        contentColor = colors.onSurface,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cancel))
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Color(computedColor))
+                                .border(1.dp, colors.outlineVariant, CircleShape),
+                        )
+                        Text(
+                            text = hexCode,
+                            style = MaterialTheme.typography.labelMedium.tabular(),
+                            color = colors.onSurface,
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        onColorSelected(computedColor)
+                        onClose()
+                    },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.edit_confirm), style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }
@@ -1188,24 +1598,27 @@ private fun RotationAngleDialog(
     onDismiss: () -> Unit,
 ) {
     var angle by remember { mutableFloatStateOf(currentRotation.toFloat()) }
+    val colors = MaterialTheme.colorScheme
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null) },
+        shape = RoundedCornerShape(28.dp),
+        containerColor = colors.surfaceContainerHigh,
+        icon = { DialogIconBadge(icon = Icons.AutoMirrored.Rounded.RotateRight, highlighted = true) },
         title = { Text(stringResource(R.string.rotate_right)) },
         text = {
             DialogCard {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
                         text = "${angle.roundToInt()}°",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMedium.tabular(),
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = colors.primary,
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                     )
                     Slider(
@@ -1221,12 +1634,18 @@ private fun RotationAngleDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         listOf(0, 90, 180, 270).forEach { preset ->
+                            val selected = angle.roundToInt() == preset
                             FilledTonalButton(
                                 onClick = { angle = preset.toFloat() },
+                                shape = CircleShape,
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
+                                    contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                                ),
                             ) {
-                                Text("$preset°", maxLines = 1)
+                                Text("$preset°", style = MaterialTheme.typography.labelMedium.tabular(), maxLines = 1)
                             }
                         }
                     }
@@ -1234,7 +1653,10 @@ private fun RotationAngleDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onApply(((angle / 90f).roundToInt() * 90) % 360) }) {
+            Button(
+                onClick = { onApply(((angle / 90f).roundToInt() * 90) % 360) },
+                shape = CircleShape,
+            ) {
                 Text(stringResource(R.string.save))
             }
         },
@@ -1254,10 +1676,13 @@ private fun ExactAspectDialog(
     var isPixelMode by remember { mutableStateOf(false) }
     var valX by remember { mutableStateOf("16") }
     var valY by remember { mutableStateOf("9") }
+    val colors = MaterialTheme.colorScheme
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.AspectRatio, contentDescription = null) },
+        shape = RoundedCornerShape(28.dp),
+        containerColor = colors.surfaceContainerHigh,
+        icon = { DialogIconBadge(icon = Icons.Rounded.AspectRatio, highlighted = true) },
         title = { Text(stringResource(R.string.aspect_exact)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1296,7 +1721,8 @@ private fun ExactAspectDialog(
                             onValueChange = { valX = it.filter { ch -> ch.isDigit() } },
                             label = { Text("X") },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                             modifier = Modifier.weight(1f),
                         )
                         Text(if (isPixelMode) "×" else ":", fontWeight = FontWeight.Bold, fontSize = 20.sp)
@@ -1305,7 +1731,8 @@ private fun ExactAspectDialog(
                             onValueChange = { valY = it.filter { ch -> ch.isDigit() } },
                             label = { Text("Y") },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1318,6 +1745,7 @@ private fun ExactAspectDialog(
             Button(
                 // Empty or zero field used to become 1 silently ("16 : empty" -> 16:1).
                 enabled = x != null && y != null && x > 0f && y > 0f,
+                shape = CircleShape,
                 onClick = {
                     if (x != null && y != null && x > 0f && y > 0f) onApply(x / y)
                 },

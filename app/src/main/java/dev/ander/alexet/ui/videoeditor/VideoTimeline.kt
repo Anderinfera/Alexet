@@ -36,9 +36,10 @@ import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.ander.alexet.ui.theme.tabular
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,8 +81,16 @@ fun VideoTimeline(
     val project = state.project
     val totalDurationMs = project.totalTimelineDurationMs.coerceAtLeast(1000L)
     val density = LocalDensity.current
-    // System (Material You) accent instead of a fixed blue.
-    val accent = MaterialTheme.colorScheme.primary
+    val colors = MaterialTheme.colorScheme
+    val accent = colors.primary
+    val audioTrackBg = Color(0xFF14532D)
+    val audioTrackFg = Color(0xFFA7F3D0)
+    val textTrackBg = Color(0xFF4C1D95)
+    val textTrackFg = Color(0xFFDDD6FE)
+    val headerBtnColors = IconButtonDefaults.filledTonalIconButtonColors(
+        containerColor = colors.surfaceContainerHigh,
+        contentColor = colors.onSurface,
+    )
 
     val startMarginDp = 20.dp
     val startMarginPx = with(density) { startMarginDp.toPx() }
@@ -100,72 +109,80 @@ fun VideoTimeline(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF121214))
+            .background(colors.surfaceContainerLowest)
             .padding(vertical = 4.dp),
     ) {
         // --- Timeline Header: Timecode & Quick Action Buttons ---
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 2.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Millisecond precision timer
             PlayheadTimecode(state, totalDurationMs)
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Zoom Out / In
-                IconButton(
+                FilledTonalIconButton(
                     onClick = { state.timelineScale = (scale / 1.3f).coerceIn(zoomRange) },
-                    modifier = Modifier.size(28.dp),
+                    colors = headerBtnColors,
+                    modifier = Modifier.size(36.dp),
                 ) {
-                    Icon(Icons.Rounded.ZoomOut, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.ZoomOut, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
-                IconButton(
+                FilledTonalIconButton(
                     onClick = { state.timelineScale = (scale * 1.3f).coerceIn(zoomRange) },
-                    modifier = Modifier.size(28.dp),
+                    colors = headerBtnColors,
+                    modifier = Modifier.size(36.dp),
                 ) {
-                    Icon(Icons.Rounded.ZoomIn, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.ZoomIn, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
-
-                Spacer(Modifier.width(4.dp))
 
                 // Split Clip Button
                 FilledTonalIconButton(
                     onClick = { state.splitSelectedClipAtPlayhead() },
-                    modifier = Modifier.size(30.dp),
+                    colors = headerBtnColors,
+                    modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
                         Icons.Rounded.ContentCut,
                         contentDescription = stringResource(R.string.split_clip),
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
                 // Add Clip Button
                 FilledTonalIconButton(
                     onClick = onAddClipClick,
-                    modifier = Modifier.size(30.dp),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = colors.primaryContainer,
+                        contentColor = colors.onPrimaryContainer,
+                    ),
+                    modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
                         Icons.Rounded.Add,
                         contentDescription = stringResource(R.string.add_clip),
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
                 // Delete Clip Button
                 if (project.clips.size > 1) {
-                    IconButton(
+                    FilledTonalIconButton(
                         onClick = { state.removeSelectedClip() },
-                        modifier = Modifier.size(30.dp),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = colors.errorContainer,
+                            contentColor = colors.onErrorContainer,
+                        ),
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             Icons.Rounded.Delete,
                             contentDescription = stringResource(R.string.delete_clip),
-                            tint = Color(0xFFEF4444),
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
@@ -193,11 +210,13 @@ fun VideoTimeline(
                         .fillMaxHeight(),
                 ) {
                 // 1. Time Ruler (Top Bar)
+                val rulerTickMajor = colors.onSurfaceVariant.copy(alpha = 0.55f)
+                val rulerTickMinor = colors.onSurfaceVariant.copy(alpha = 0.25f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(24.dp)
-                        .background(Color(0xFF18181B))
+                        .background(colors.surfaceContainerLow)
                         .pointerInput(totalDurationMs, pxPerMs, startMarginPx) {
                             detectTapGestures(
                                 onPress = { offset ->
@@ -233,8 +252,8 @@ fun VideoTimeline(
                         val minorTickHeight = size.height * 0.25f
                         val strokeMajor = 1.dp.toPx()
                         val strokeMinor = 0.8.dp.toPx()
-                        val colorMajor = Color.White.copy(alpha = 0.5f)
-                        val colorMinor = Color.White.copy(alpha = 0.25f)
+                        val colorMajor = rulerTickMajor
+                        val colorMinor = rulerTickMinor
 
                         var curSec = 0L
                         while (true) {
@@ -286,12 +305,12 @@ fun VideoTimeline(
                                 .offset(x = clipLeftDp)
                                 .width(clipWidthDp)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFF1E1E24))
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.surfaceContainerHigh)
                                 .border(
                                     width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) accent else Color.White.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isSelected) colors.primaryContainer else colors.outlineVariant.copy(alpha = 0.35f),
+                                    shape = RoundedCornerShape(8.dp),
                                 )
                                 .pointerInput(clip.id) {
                                     detectTapGestures {
@@ -344,19 +363,19 @@ fun VideoTimeline(
                                 val badgeLabel = if (clipWidthDp < 75.dp) "V${index + 1}" else "V${index + 1} • ${formatDurationMs(clip.trimmedDurationMs)}"
                                 Text(
                                     text = badgeLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
-                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall.tabular().copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                    color = colors.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .padding(
                                             start = 8.dp,
-                                            top = 3.dp,
+                                            top = 4.dp,
                                             end = 8.dp,
                                         )
-                                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(2.dp))
-                                        .padding(horizontal = 3.dp, vertical = 1.dp),
+                                        .background(colors.surfaceContainerLowest.copy(alpha = 0.78f), CircleShape)
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
                                 )
                             }
                         }
@@ -457,12 +476,12 @@ fun VideoTimeline(
                                 .offset(x = audioLeftDp)
                                 .width(audioWidthDp)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF15803D))
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(audioTrackBg)
                                 .border(
                                     width = if (isSelected) 1.5.dp else 0.5.dp,
-                                    color = if (isSelected) Color.White else Color.Transparent,
-                                    shape = RoundedCornerShape(4.dp),
+                                    color = if (isSelected) audioTrackFg else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp),
                                 )
                                 .pointerInput(audio.id) {
                                     detectTapGestures { state.selectAudio(audio.id) }
@@ -482,12 +501,12 @@ fun VideoTimeline(
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-                            Spacer(Modifier.width(3.dp))
+                            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = audioTrackFg, modifier = Modifier.size(12.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 audio.displayName,
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Medium),
+                                color = audioTrackFg,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -574,12 +593,12 @@ fun VideoTimeline(
                                 .offset(x = startOffsetDp)
                                 .width(overlayWidthDp)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF8B5CF6))
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(textTrackBg)
                                 .border(
                                     width = if (isSelected) 1.5.dp else 0.5.dp,
-                                    color = if (isSelected) accent else Color.Transparent,
-                                    shape = RoundedCornerShape(4.dp),
+                                    color = if (isSelected) textTrackFg else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp),
                                 )
                                 .pointerInput(textOverlay.id) {
                                     detectTapGestures { state.selectText(textOverlay.id) }
@@ -599,12 +618,12 @@ fun VideoTimeline(
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
-                            Spacer(Modifier.width(2.dp))
+                            Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = textTrackFg, modifier = Modifier.size(12.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 textOverlay.text,
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                                color = textTrackFg,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -665,12 +684,12 @@ fun VideoTimeline(
                                 .offset(x = startOffsetDp)
                                 .width(overlayWidthDp)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MaterialTheme.colorScheme.tertiary)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.tertiaryContainer)
                                 .border(
                                     width = if (isSelected) 1.5.dp else 0.5.dp,
-                                    color = if (isSelected) Color.White else Color.Transparent,
-                                    shape = RoundedCornerShape(4.dp),
+                                    color = if (isSelected) colors.onTertiaryContainer else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp),
                                 )
                                 .pointerInput(imageOverlay.id) {
                                     detectTapGestures { state.selectImage(imageOverlay.id) }
@@ -690,12 +709,12 @@ fun VideoTimeline(
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Rounded.Image, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
-                            Spacer(Modifier.width(2.dp))
+                            Icon(Icons.Rounded.Image, contentDescription = null, tint = colors.onTertiaryContainer, modifier = Modifier.size(12.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                "Sticker",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                                text = stringResource(R.string.video_editor_track_sticker),
+                                color = colors.onTertiaryContainer,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -736,7 +755,8 @@ fun VideoTimeline(
                     }
                 }
 
-                // 6. Adobe Playhead (Red / Orange line with triangle thumb)
+                // 6. Crisp Playhead (error accent line with inverted triangle thumb)
+                val playheadColor = colors.error
                 val startMarginPx = with(density) { startMarginDp.toPx() }
                 val halfThumbPx = with(density) { 20.dp.toPx() }
 
@@ -762,23 +782,23 @@ fun VideoTimeline(
                         },
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    // Vertical red line
+                    // Vertical playhead line
                     Box(
                         modifier = Modifier
                             .width(2.dp)
                             .fillMaxHeight()
-                            .background(Color(0xFFEF4444)),
+                            .background(playheadColor),
                     )
 
-                    // Adobe Inverted Triangle Thumb Marker
-                    Canvas(modifier = Modifier.size(16.dp, 12.dp)) {
+                    // Inverted Triangle Thumb Marker
+                    Canvas(modifier = Modifier.size(14.dp, 11.dp)) {
                         val path = Path().apply {
                             moveTo(0f, 0f)
                             lineTo(size.width, 0f)
                             lineTo(size.width / 2f, size.height)
                             close()
                         }
-                        drawPath(path, Color(0xFFEF4444))
+                        drawPath(path, playheadColor)
                     }
                 }
             }
@@ -790,14 +810,19 @@ fun VideoTimeline(
 /** Its own composable: the time changes every playback frame and only this text redraws. */
 @Composable
 private fun PlayheadTimecode(state: VideoEditorStateHolder, totalDurationMs: Long) {
-    Text(
-        text = formatDurationMs(state.playheadMs) + " / " + formatDurationMs(totalDurationMs),
-        style = MaterialTheme.typography.labelMedium.copy(
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-        ),
-        color = MaterialTheme.colorScheme.primary,
-    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = formatDurationMs(state.playheadMs),
+            style = MaterialTheme.typography.labelLarge.tabular(),
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = " / ${formatDurationMs(totalDurationMs)}",
+            style = MaterialTheme.typography.labelMedium.tabular(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 fun formatDurationMs(ms: Long): String {

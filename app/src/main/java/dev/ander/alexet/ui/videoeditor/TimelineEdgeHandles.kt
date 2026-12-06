@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -83,7 +84,7 @@ internal fun EdgeHandles(
 ) {
     val density = LocalDensity.current
     val inner = minOf(innerWidth, widthDp / 3)
-    val innerColor = if (selected) color else Color.White.copy(alpha = 0.55f)
+    val innerColor = if (selected) color else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     EdgeHandle(
         key = EdgeHandleKey(itemId, pxPerMs, "inner-start"),
         modifier = Modifier.offset(x = leftDp).width(inner),
@@ -168,8 +169,8 @@ private fun EdgeHandle(
         if (grip) {
             Box(
                 modifier = Modifier
-                    .size(2.dp, 12.dp)
-                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(1.dp)),
+                    .size(2.5.dp, 14.dp)
+                    .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f), RoundedCornerShape(1.5.dp)),
             )
         }
     }

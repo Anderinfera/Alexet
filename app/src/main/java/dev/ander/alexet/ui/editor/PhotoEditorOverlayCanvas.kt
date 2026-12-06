@@ -72,6 +72,7 @@ import dev.ander.alexet.data.ImageEditEngine
 import dev.ander.alexet.data.NormPoint
 import dev.ander.alexet.data.StickerOverlay
 import dev.ander.alexet.data.TextOverlay
+import dev.ander.alexet.ui.theme.tabular
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -286,15 +287,22 @@ fun PhotoEditorOverlayCanvas(
                                 scaleX = inverseScale * (if (flipH) -1f else 1f)
                                 scaleY = inverseScale * (if (flipV) -1f else 1f)
                             }
-                            .background(Color(0xDD0F172A), RoundedCornerShape(8.dp))
-                            .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .background(
+                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                                CircleShape,
+                            )
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                CircleShape,
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
                     ) {
                         Text(
                             text = "$displayDeg°",
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }

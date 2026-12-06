@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,19 +40,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -64,9 +68,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,8 +87,11 @@ import dev.ander.alexet.R
 import dev.ander.alexet.data.AppGraph
 import dev.ander.alexet.data.NomediaScanner
 import dev.ander.alexet.data.StorageAccess
+import dev.ander.alexet.ui.components.animateDpAsState
 import dev.ander.alexet.ui.gallery.SettingsSegmentedRow
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
 import dev.ander.alexet.ui.theme.AlexetTheme
+import dev.ander.alexet.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -132,6 +142,10 @@ class SlideshowWidgetConfigActivity : ComponentActivity() {
 /** A folder with its photos, newest first ([newestMs]: the newest one's date). */
 private class PickerFolder(val id: Long, val name: String, val photos: List<Uri>, val newestMs: Long)
 
+private val FolderCardScrim = Brush.verticalGradient(
+    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.76f)),
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SlideshowPicker(
@@ -142,6 +156,7 @@ private fun SlideshowPicker(
     onOpenApp: () -> Unit,
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     val hasAccess = remember { hasPhotoAccess(context) }
     var folders by remember { mutableStateOf<List<PickerFolder>?>(null) }
     LaunchedEffect(hasAccess) {
@@ -149,81 +164,136 @@ private fun SlideshowPicker(
     }
     // In the order they were chosen: the widget shows them in that order.
     val selected = remember { mutableStateListOf<String>().apply { addAll(initialPhotos) } }
-    val selectedSet by remember { derivedStateOf { selected.toHashSet() } }
+    val selectedIndexMap by remember {
+        derivedStateOf {
+            val map = HashMap<String, Int>(selected.size)
+            selected.forEachIndexed { idx, uri -> map[uri] = idx + 1 }
+            map
+        }
+    }
     var interval by rememberSaveable { mutableStateOf(initialInterval) }
     var openFolderId by rememberSaveable { mutableStateOf<Long?>(null) }
     val openFolder = folders?.firstOrNull { it.id == openFolderId }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     BackHandler(enabled = openFolder != null) { openFolderId = null }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = colors.surface,
+                    scrolledContainerColor = colors.surfaceContainer,
+                ),
                 title = {
                     Text(
                         text = openFolder?.name ?: stringResource(R.string.slideshow_widget_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = { if (openFolder != null) openFolderId = null else onCancel() }) {
+                    FilledTonalIconButton(
+                        onClick = { if (openFolder != null) openFolderId = null else onCancel() },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = colors.surfaceContainerHigh,
+                            contentColor = colors.onSurface,
+                        ),
+                        modifier = Modifier
+                            .padding(start = 8.dp, end = 4.dp)
+                            .size(40.dp),
+                    ) {
                         Icon(
                             imageVector = if (openFolder != null) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Close,
                             contentDescription = stringResource(if (openFolder != null) R.string.navigate_up else R.string.cancel),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 },
                 actions = {
                     if (openFolder != null) {
                         val keys = openFolder.photos.map(Uri::toString)
-                        val all = keys.all { it in selectedSet }
-                        TextButton(onClick = {
-                            if (all) {
-                                val drop = keys.toHashSet()
-                                selected.removeAll { it in drop }
-                            } else {
-                                keys.filterNot { it in selectedSet }.forEach(selected::add)
-                            }
-                        }) {
-                            Text(stringResource(if (all) R.string.slideshow_widget_select_none else R.string.slideshow_widget_select_all))
+                        val all = keys.isNotEmpty() && keys.all { it in selectedIndexMap }
+                        FilledTonalButton(
+                            onClick = {
+                                if (all) {
+                                    val drop = keys.toHashSet()
+                                    selected.removeAll { it in drop }
+                                } else {
+                                    keys.filterNot { it in selectedIndexMap }.forEach(selected::add)
+                                }
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (all) colors.secondaryContainer else colors.surfaceContainerHigh,
+                                contentColor = if (all) colors.onSecondaryContainer else colors.onSurface,
+                            ),
+                            modifier = Modifier
+                                .padding(end = 10.dp)
+                                .height(36.dp),
+                        ) {
+                            Text(
+                                text = stringResource(if (all) R.string.slideshow_widget_select_none else R.string.slideshow_widget_select_all),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
                         }
                     }
                 },
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 3.dp) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.slideshow_widget_interval),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
+            Surface(color = colors.surfaceContainer) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = colors.outlineVariant.copy(alpha = 0.25f),
                     )
-                    SettingsSegmentedRow(
-                        options = SlideshowWidget.INTERVALS.map { it to intervalLabel(context, it) },
-                        selected = interval,
-                        onSelect = { interval = it },
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Text(
-                            text = stringResource(R.string.slideshow_widget_chosen, selected.size),
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f),
+                            text = stringResource(R.string.slideshow_widget_interval),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primary,
                         )
-                        Button(
-                            onClick = { onDone(selected.toList(), interval) },
-                            enabled = selected.isNotEmpty(),
-                            shape = RoundedCornerShape(12.dp),
+                        SettingsSegmentedRow(
+                            options = SlideshowWidget.INTERVALS.map { it to intervalLabel(context, it) },
+                            selected = interval,
+                            onSelect = { interval = it },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(stringResource(R.string.slideshow_widget_done))
+                            Text(
+                                text = stringResource(R.string.slideshow_widget_chosen, selected.size),
+                                style = MaterialTheme.typography.titleSmall.tabular(),
+                                color = colors.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                onClick = { onDone(selected.toList(), interval) },
+                                enabled = selected.isNotEmpty(),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.slideshow_widget_done),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
                         }
                     }
                 }
@@ -232,52 +302,67 @@ private fun SlideshowPicker(
     ) { padding ->
         val list = folders
         when {
-            list == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            list == null -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center,
+            ) {
                 CircularProgressIndicator()
             }
             !hasAccess || list.isEmpty() -> Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(32.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(32.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
                     text = stringResource(if (hasAccess) R.string.slideshow_widget_no_photos else R.string.slideshow_widget_no_access),
                     style = MaterialTheme.typography.bodyLarge,
+                    color = colors.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
                 if (!hasAccess) {
                     Spacer(Modifier.size(16.dp))
-                    Button(onClick = onOpenApp, shape = RoundedCornerShape(12.dp)) {
+                    Button(
+                        onClick = onOpenApp,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                    ) {
                         Text(stringResource(R.string.slideshow_widget_open_app))
                     }
                 }
             }
             openFolder == null -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(120.dp),
+                columns = GridCells.Adaptive(140.dp),
                 contentPadding = PaddingValues(12.dp) + padding,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(list, key = { it.id }) { folder ->
-                    val chosenHere = remember(folder, selectedSet) { folder.photos.count { it.toString() in selectedSet } }
+                    val chosenHere = remember(folder, selectedIndexMap) {
+                        folder.photos.count { it.toString() in selectedIndexMap }
+                    }
                     FolderTile(folder = folder, chosen = chosenHere, onClick = { openFolderId = folder.id })
                 }
             }
             else -> LazyVerticalGrid(
                 columns = GridCells.Adaptive(96.dp),
-                contentPadding = PaddingValues(4.dp) + padding,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                contentPadding = PaddingValues(AlexetDesignTokens.MediaGridGap) + padding,
+                horizontalArrangement = Arrangement.spacedBy(AlexetDesignTokens.MediaGridGap),
+                verticalArrangement = Arrangement.spacedBy(AlexetDesignTokens.MediaGridGap),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(openFolder.photos, key = { it.toString() }) { uri ->
                     val key = uri.toString()
-                    val chosen = key in selectedSet
+                    val selectionNumber = selectedIndexMap[key]
                     PhotoTile(
                         uri = uri,
-                        chosen = chosen,
-                        onClick = { if (chosen) selected.remove(key) else selected.add(key) },
+                        selectionNumber = selectionNumber,
+                        onClick = { if (selectionNumber != null) selected.remove(key) else selected.add(key) },
                     )
                 }
             }
@@ -287,73 +372,116 @@ private fun SlideshowPicker(
 
 @Composable
 private fun FolderTile(folder: PickerFolder, chosen: Int, onClick: () -> Unit) {
-    Column(
+    val cardShape = RoundedCornerShape(AlexetDesignTokens.FolderCardCorner)
+    val colors = MaterialTheme.colorScheme
+    Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(cardShape)
             .clickable(onClick = onClick),
     ) {
-        Box {
-            Thumbnail(
-                uri = folder.photos.first(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(12.dp)),
+        Thumbnail(
+            uri = folder.photos.first(),
+            modifier = Modifier.fillMaxSize(),
+        )
+        // Smooth bottom gradient scrim
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(74.dp)
+                .background(FolderCardScrim),
+        )
+        // Album name & count anchored cleanly over the scrim
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = folder.name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (chosen > 0) {
+            Text(
+                text = folder.photos.size.toString(),
+                style = MaterialTheme.typography.labelSmall.tabular(),
+                color = Color.White.copy(alpha = 0.82f),
+                maxLines = 1,
+            )
+        }
+        // Circular selection-count badge
+        if (chosen > 0) {
+            Surface(
+                shape = CircleShape,
+                color = colors.primary,
+                contentColor = colors.onPrimary,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+            ) {
                 Text(
                     text = chosen.toString(),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall.tabular(),
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
-        Text(
-            text = folder.name,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
-        )
-        Text(
-            text = folder.photos.size.toString(),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
-        )
     }
 }
 
 @Composable
-private fun PhotoTile(uri: Uri, chosen: Boolean, onClick: () -> Unit) {
-    val accent = MaterialTheme.colorScheme.primary
+private fun PhotoTile(uri: Uri, selectionNumber: Int?, onClick: () -> Unit) {
+    val chosen = selectionNumber != null
+    val colors = MaterialTheme.colorScheme
+    val inset by animateDpAsState(
+        targetValue = if (chosen) 9.dp else 0.dp,
+        label = "WidgetPhotoInset",
+    )
+    val corner by animateDpAsState(
+        targetValue = if (chosen) 12.dp else AlexetDesignTokens.MediaTileCorner,
+        label = "WidgetPhotoCorner",
+    )
     Box(
         modifier = Modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .then(if (chosen) Modifier.border(3.dp, accent, RoundedCornerShape(6.dp)) else Modifier),
+            .clip(RoundedCornerShape(AlexetDesignTokens.MediaTileCorner))
+            .background(if (chosen) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerHighest)
+            .clickable(onClick = onClick),
     ) {
-        Thumbnail(uri = uri, modifier = Modifier.fillMaxSize())
-        if (chosen) {
-            Box(Modifier.fillMaxSize().background(accent.copy(alpha = 0.18f)))
-            Icon(
-                imageVector = Icons.Rounded.CheckCircle,
-                contentDescription = null,
-                tint = accent,
+        Thumbnail(
+            uri = uri,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(inset)
+                .clip(RoundedCornerShape(corner)),
+        )
+        if (selectionNumber != null) {
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(5.dp)
-                    .size(22.dp)
-                    .background(Color.White, CircleShape),
-            )
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(colors.primary)
+                    .border(1.5.dp, colors.surface, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = selectionNumber.toString(),
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onPrimary,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -369,8 +497,9 @@ private fun Thumbnail(uri: Uri, modifier: Modifier) {
     )
 }
 
+@Composable
 private operator fun PaddingValues.plus(other: PaddingValues): PaddingValues {
-    val dir = androidx.compose.ui.unit.LayoutDirection.Ltr
+    val dir = LocalLayoutDirection.current
     return PaddingValues(
         start = calculateStartPadding(dir) + other.calculateStartPadding(dir),
         top = calculateTopPadding() + other.calculateTopPadding(),

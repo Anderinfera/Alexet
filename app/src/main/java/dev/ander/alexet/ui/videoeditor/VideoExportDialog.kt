@@ -3,25 +3,25 @@ package dev.ander.alexet.ui.videoeditor
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import dev.ander.alexet.ui.components.DialogCard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,17 +29,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.ander.alexet.R
 import dev.ander.alexet.data.videoeditor.ExportFormat
-import dev.ander.alexet.data.videoeditor.ExportQuality
 import dev.ander.alexet.data.videoeditor.ExportResolution
 import dev.ander.alexet.data.videoeditor.VideoExportConfig
 import dev.ander.alexet.data.videoeditor.VideoExportEngine
 import dev.ander.alexet.data.videoeditor.VideoProjectState
+import dev.ander.alexet.ui.components.DialogCard
+import dev.ander.alexet.ui.components.DialogIconBadge
 import dev.ander.alexet.ui.gallery.formatFileSize
+import dev.ander.alexet.ui.theme.tabular
 
 @Composable
 fun VideoExportDialog(
@@ -50,10 +53,13 @@ fun VideoExportDialog(
 ) {
     var config by remember { mutableStateOf(initialConfig.forFormat(initialConfig.format)) }
     val estimatedBytes = remember(config, project) { VideoExportEngine.estimatedSizeBytes(project, config) }
+    val colors = MaterialTheme.colorScheme
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+        shape = RoundedCornerShape(28.dp),
+        containerColor = colors.surfaceContainerHigh,
+        icon = { DialogIconBadge(icon = Icons.Rounded.Tune, highlighted = true) },
         title = {
             Text(stringResource(R.string.export_settings), style = MaterialTheme.typography.titleLarge)
         },
@@ -69,16 +75,34 @@ fun VideoExportDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(stringResource(R.string.format), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = stringResource(R.string.format),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(ExportFormat.entries) { fmt ->
+                                val selected = config.format == fmt
                                 FilterChip(
-                                    selected = config.format == fmt,
+                                    selected = selected,
                                     onClick = { config = config.forFormat(fmt) },
-                                    label = { Text(fmt.name) },
+                                    shape = CircleShape,
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = colors.outlineVariant.copy(alpha = 0.35f),
+                                        selectedBorderColor = Color.Transparent,
+                                    ),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = colors.surfaceContainer,
+                                        labelColor = colors.onSurfaceVariant,
+                                        selectedContainerColor = colors.primaryContainer,
+                                        selectedLabelColor = colors.onPrimaryContainer,
+                                    ),
+                                    label = { Text(fmt.name, style = MaterialTheme.typography.labelMedium) },
                                 )
                             }
                         }
@@ -91,16 +115,34 @@ fun VideoExportDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(stringResource(R.string.resolution), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = stringResource(R.string.resolution),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(resolutionsFor(config.format)) { res ->
+                                    val selected = config.resolution == res
                                     FilterChip(
-                                        selected = config.resolution == res,
+                                        selected = selected,
                                         onClick = { config = config.copy(resolution = res) },
-                                        label = { Text(res.label) },
+                                        shape = CircleShape,
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = selected,
+                                            borderColor = colors.outlineVariant.copy(alpha = 0.35f),
+                                            selectedBorderColor = Color.Transparent,
+                                        ),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = colors.surfaceContainer,
+                                            labelColor = colors.onSurfaceVariant,
+                                            selectedContainerColor = colors.primaryContainer,
+                                            selectedLabelColor = colors.onPrimaryContainer,
+                                        ),
+                                        label = { Text(res.label, style = MaterialTheme.typography.labelMedium.tabular()) },
                                     )
                                 }
                             }
@@ -114,7 +156,7 @@ fun VideoExportDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Row(
@@ -123,31 +165,36 @@ fun VideoExportDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    stringResource(R.string.quality),
+                                    text = stringResource(R.string.quality),
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    "${config.qualityPercent}%",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    text = "${config.qualityPercent}%",
+                                    style = MaterialTheme.typography.titleMedium.tabular(),
+                                    color = colors.primary,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
-                            androidx.compose.material3.Slider(
+                            Slider(
                                 value = config.qualityPercent.toFloat(),
                                 onValueChange = { config = config.copy(qualityPercent = kotlin.math.round(it).toInt()) },
                                 valueRange = 10f..100f,
                                 steps = 17, // 5% increments
+                                colors = SliderDefaults.colors(
+                                    thumbColor = colors.primary,
+                                    activeTrackColor = colors.primary,
+                                    inactiveTrackColor = colors.surfaceContainerHighest,
+                                ),
                             )
                             if (estimatedBytes != null) {
                                 Text(
-                                    stringResource(
+                                    text = stringResource(
                                         R.string.export_estimated_size,
                                         formatFileSize(estimatedBytes),
                                     ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    color = colors.onSurfaceVariant,
                                 )
                             }
                         }
@@ -156,7 +203,10 @@ fun VideoExportDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(config) }) {
+            Button(
+                onClick = { onConfirm(config) },
+                shape = CircleShape,
+            ) {
                 Text(stringResource(R.string.export))
             }
         },
