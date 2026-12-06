@@ -19,11 +19,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ander.alexet.ui.components.LocalLightMode
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -119,7 +121,7 @@ internal fun OptionPreview(
     OptionPreviewCanvas(
         kind = kind,
         active = active,
-        modifier = modifier.clip(RoundedCornerShape(8.dp)).clickable { open = true },
+        modifier = modifier.clip(RoundedCornerShape(10.dp)).clickable { open = true },
         fullDuration = fullDuration,
         linearSelect = linearSelect,
     )
@@ -151,29 +153,38 @@ internal fun PreviewInfoCard(
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
         ) {
-            Column(Modifier.padding(20.dp)) {
+            Column(Modifier.padding(24.dp)) {
                 Text(
                     text = title.trimEnd(':', ' '),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(16.dp))
-                BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    val k = minOf(maxWidth / previewWidth, 220.dp / previewHeight, 5f).coerceAtLeast(1f)
-                    Box(Modifier.size(previewWidth * k, previewHeight * k), contentAlignment = Alignment.Center) {
-                        // Moving here even in light mode: the card is opened to see what the option does
-                        // (the small pictures in the list stay still there).
-                        CompositionLocalProvider(
-                            LocalLightMode provides false,
-                            LocalPreviewScale provides k,
-                            LocalSettingsCover provides null,
-                        ) {
-                            preview(Modifier.graphicsLayer { scaleX = k; scaleY = k })
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val k = minOf(maxWidth / previewWidth, 210.dp / previewHeight, 5f).coerceAtLeast(1f)
+                        Box(Modifier.size(previewWidth * k, previewHeight * k), contentAlignment = Alignment.Center) {
+                            // Moving here even in light mode: the card is opened to see what the option does
+                            // (the small pictures in the list stay still there).
+                            CompositionLocalProvider(
+                                LocalLightMode provides false,
+                                LocalPreviewScale provides k,
+                                LocalSettingsCover provides null,
+                            ) {
+                                preview(Modifier.graphicsLayer { scaleX = k; scaleY = k })
+                            }
                         }
                     }
                 }
@@ -183,13 +194,13 @@ internal fun PreviewInfoCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(8.dp))
-                TextButton(
+                Spacer(Modifier.height(18.dp))
+                Button(
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.align(Alignment.End),
                 ) {
-                    Text(stringResource(R.string.action_ok), fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_ok))
                 }
             }
         }
@@ -315,6 +326,8 @@ private fun OptionPreviewCanvas(
     }
     val drawTime = rememberPreviewDrawTime(time, cycleMs)
     val accent = MaterialTheme.colorScheme.primary
+    val bezelColor = previewBezelColor()
+    val viewportColor = previewViewportColor()
     val texts: List<Pair<String, TextUnit>> = when (kind) {
         OptionPreviewKind.DURATION_FORMAT -> listOf((if (fullDuration) "0:12:34" else "12:34") to 7.sp)
         OptionPreviewKind.ALL_FILES -> listOf("APK" to 5.5.sp)
@@ -336,7 +349,7 @@ private fun OptionPreviewCanvas(
     } else {
         emptyList()
     }
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(10.dp)
     Canvas(
         modifier
             .size(width = 56.dp, height = 40.dp)
@@ -345,7 +358,7 @@ private fun OptionPreviewCanvas(
             .then(onScreen.modifier),
     ) {
         val t = drawTime?.value ?: stillFrame
-        drawRect(PreviewScreen)
+        drawPreviewFrame(bezelColor = bezelColor, viewportColor = viewportColor)
         when (kind) {
             OptionPreviewKind.EXTRA_VIEW -> drawExtraView(t, accent)
             OptionPreviewKind.EXTRA_VIEW_FOLDABLE -> Unit
@@ -360,13 +373,13 @@ private fun OptionPreviewCanvas(
             OptionPreviewKind.OTHER_FILE_FOLDERS -> drawOtherFolders(t, accent)
             OptionPreviewKind.HIDE_RAW -> drawHideRaw(t, accent, labels.firstOrNull())
             OptionPreviewKind.HIDE_FAVORITES -> drawHideFavorites(t, accent)
-            OptionPreviewKind.REMEMBER_SCROLL -> drawRememberScroll(t, accent)
+            OptionPreviewKind.REMEMBER_SCROLL -> drawRememberScroll(t, accent, viewportColor)
             OptionPreviewKind.NEW_CONTENT_TOP -> drawNewContentTop(t, accent)
             OptionPreviewKind.NEWPIPE -> drawNewPipe(t, accent)
             OptionPreviewKind.SELECT_STYLE -> drawSelectStyle(t, accent, linearSelect)
             OptionPreviewKind.SELECTION_ORDER -> drawSelectionOrder(t, accent, labels)
             OptionPreviewKind.SPONSORBLOCK -> drawSponsorBlock(t, accent)
-            OptionPreviewKind.SEARCH_FULLSCREEN -> drawSearchFullscreen(t, accent)
+            OptionPreviewKind.SEARCH_FULLSCREEN -> drawSearchFullscreen(t, accent, viewportColor)
             OptionPreviewKind.AI_SEARCH -> drawAiSearch(t, accent)
             OptionPreviewKind.SHOW_HIDDEN -> drawShowHidden(t, accent)
             OptionPreviewKind.RANDOM_NAMES -> drawRandomNames(t, accent, labels)
@@ -783,7 +796,7 @@ private fun DrawScope.drawHideFavorites(t: Float, accent: Color) {
 }
 
 /** Out of a folder and back in: it opens where it was left. */
-private fun DrawScope.drawRememberScroll(t: Float, accent: Color) {
+private fun DrawScope.drawRememberScroll(t: Float, accent: Color, viewportColor: Color) {
     val fade = seg(t, 0f, 0.05f) * (1f - seg(t, 0.94f, 1f))
     val area = Rect(3f * u, 3f * u, size.width - 3f * u, size.height - 3f * u)
     val folders = cells(area, 3, 2, 2.5f * u)
@@ -792,7 +805,7 @@ private fun DrawScope.drawRememberScroll(t: Float, accent: Color) {
     val away = ease(seg(t, 0.32f, 0.44f)) * (1f - ease(seg(t, 0.56f, 0.68f)))
     val dx = away * size.width
     if (away < 1f) {
-        drawRect(PreviewScreen.copy(alpha = fade), Offset(dx, 0f), size)
+        drawRect(viewportColor.copy(alpha = fade), Offset(dx, 0f), size)
         val gap = 1.5f * u
         val cell = (area.width - gap * 4f) / 5f
         clipRect(dx, 0f, size.width + dx, size.height) {
@@ -950,14 +963,14 @@ private fun DrawScope.drawSponsorBlock(t: Float, accent: Color) {
 // ----------------------------------------------------------------------------- Search
 
 /** The search results open over the whole screen instead of the left pane. */
-private fun DrawScope.drawSearchFullscreen(t: Float, accent: Color) {
+private fun DrawScope.drawSearchFullscreen(t: Float, accent: Color, viewportColor: Color) {
     val area = Rect(3f * u, 3f * u, size.width - 3f * u, size.height - 3f * u)
     val grow = ease(seg(t, 0.3f, 0.5f)) * (1f - ease(seg(t, 0.82f, 0.96f)))
     val split = area.left + area.width * lerp(0.42f, 1f, grow)
     cells(Rect(area.left + area.width * 0.42f + 1.5f * u, area.top, area.right, area.bottom), 3, 3, 1.2f * u)
         .forEach { tile(it, PreviewWhite.copy(alpha = 0.3f), 1f * u) }
     val left = Rect(area.left, area.top, split, area.bottom)
-    drawRect(PreviewScreen, Offset(0f, 0f), Size(split + 1f * u, size.height))
+    drawRect(viewportColor, Offset(0f, 0f), Size(split + 1f * u, size.height))
     drawLine(PreviewWhite.copy(alpha = 0.6f * (1f - grow)), Offset(split + 0.75f * u, area.top), Offset(split + 0.75f * u, area.bottom), strokeWidth = 0.8f * u)
     val bar = Rect(left.left, left.top, left.right - 1.5f * u, left.top + 6f * u)
     drawRoundRect(PreviewWhite.copy(alpha = 0.22f), bar.topLeft, bar.size, CornerRadius(1.5f * u))
@@ -1149,6 +1162,8 @@ private fun AnimatedDrawablePreview(drawableRes: Int, active: Boolean, modifier:
     // Like the drawn pictures: still once scrolled out of sight (it asked for frames all the time).
     val onScreen = rememberPreviewOnScreen()
     val animate = active && !LocalLightMode.current && onScreen.value
+    val bezelColor = previewBezelColor()
+    val viewportColor = previewViewportColor()
     val frame = if (k == 1f) {
         modifier.size(width = 56.dp, height = 40.dp)
     } else {
@@ -1157,8 +1172,11 @@ private fun AnimatedDrawablePreview(drawableRes: Int, active: Boolean, modifier:
     androidx.compose.foundation.layout.Box(
         frame
             .graphicsLayer { alpha = if (active) 1f else 0.45f }
-            .clip(RoundedCornerShape(8.dp * k))
-            .background(PreviewScreen)
+            .clip(RoundedCornerShape(10.dp * k))
+            .background(bezelColor)
+            .padding(1.5.dp * k)
+            .clip(RoundedCornerShape(7.dp * k))
+            .background(viewportColor)
             .then(onScreen.modifier),
     ) {
         androidx.compose.ui.viewinterop.AndroidView(

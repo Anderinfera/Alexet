@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -18,24 +19,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -57,8 +63,14 @@ import androidx.compose.ui.window.DialogProperties
 import dev.ander.alexet.R
 import dev.ander.alexet.data.AlphanumericComparator
 import dev.ander.alexet.data.ArchiveReader
+import dev.ander.alexet.ui.components.DialogIconBadge
+import dev.ander.alexet.ui.components.ExpressiveGroupCard
+import dev.ander.alexet.ui.components.LocalLightMode
 import dev.ander.alexet.ui.components.fileIconStyle
 import dev.ander.alexet.ui.components.formatBytes
+import dev.ander.alexet.ui.components.groupedItemPosition
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 
 /** One row of the archive window: a folder (derived from the paths) or a file. */
 private class ArchiveRow(
@@ -100,6 +112,7 @@ private fun rowsIn(entries: List<ArchiveReader.Entry>, dir: String): List<Archiv
  * tap (folders go in, files open in the viewer or in another app). Same size as the folder
  * picker. Back goes one folder up; a tap outside closes it.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ArchiveBrowserDialog(
     state: GalleryViewModel.ArchiveBrowserState,
@@ -119,6 +132,7 @@ fun ArchiveBrowserDialog(
         files.size to files.sumOf { it.size.coerceAtLeast(0L) }
     }
     val dateFormat = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT) }
+    val lightMode = LocalLightMode.current
     Dialog(
         // Back (the only other way this is called): one folder up, closed at the top.
         onDismissRequest = onBack,
@@ -137,7 +151,7 @@ fun ArchiveBrowserDialog(
             Surface(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
-                    .widthIn(max = 400.dp)
+                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
                     .fillMaxHeight(0.86f)
                     .clickable(
@@ -145,28 +159,26 @@ fun ArchiveBrowserDialog(
                         interactionSource = remember { MutableInteractionSource() },
                         onClick = {},
                     ),
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
             ) {
                 Column(Modifier.fillMaxSize()) {
                     // Title
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 24.dp, end = 12.dp, top = 16.dp, bottom = 4.dp),
+                            .padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.Rounded.FolderZip,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
+                        DialogIconBadge(
+                            icon = Icons.Rounded.FolderZip,
+                            highlighted = true,
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
                             text = state.name,
                             style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
@@ -182,7 +194,10 @@ fun ArchiveBrowserDialog(
                     if (listing is ArchiveReader.Listing.Ok && listing.truncated) {
                         Note(stringResource(R.string.archive_truncated, entries.size))
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(
+                        modifier = Modifier.padding(top = 6.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -198,24 +213,39 @@ fun ArchiveBrowserDialog(
                                 } else {
                                     val listState = rememberLazyListState()
                                     LaunchedEffect(state.dir) { listState.scrollToItem(0) }
-                                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                                        items(rows, key = { it.path + (if (it.entry == null) "/" else "") }) { row ->
-                                            ArchiveRowItem(
-                                                row = row,
-                                                subtitle = if (row.entry == null) {
-                                                    stringResource(R.string.archive_folder_files, row.fileCount)
-                                                } else {
-                                                    listOfNotNull(
-                                                        row.entry.size.takeIf { it >= 0 }?.let { formatBytes(it) },
-                                                        row.entry.modifiedMs.takeIf { it > 0 }?.let { dateFormat.format(java.util.Date(it)) },
-                                                    ).joinToString(" · ")
-                                                },
-                                                busy = row.entry != null && state.extracting == row.path,
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(AlexetDesignTokens.GroupItemGap),
+                                    ) {
+                                        itemsIndexed(
+                                            rows,
+                                            key = { _, it -> it.path + (if (it.entry == null) "/" else "") },
+                                        ) { index, row ->
+                                            val position = groupedItemPosition(index, rows.size)
+                                            ExpressiveGroupCard(
+                                                position = position,
+                                                outerRadius = 20.dp,
+                                                innerRadius = 6.dp,
                                                 onClick = {
-                                                    if (state.busy) return@ArchiveRowItem
+                                                    if (state.busy) return@ExpressiveGroupCard
                                                     if (row.entry == null) onNavigate(row.path) else onOpenEntry(row.entry)
                                                 },
-                                            )
+                                            ) {
+                                                ArchiveRowItem(
+                                                    row = row,
+                                                    subtitle = if (row.entry == null) {
+                                                        stringResource(R.string.archive_folder_files, row.fileCount)
+                                                    } else {
+                                                        listOfNotNull(
+                                                            row.entry.size.takeIf { it >= 0 }?.let { formatBytes(it) },
+                                                            row.entry.modifiedMs.takeIf { it > 0 }?.let { dateFormat.format(java.util.Date(it)) },
+                                                        ).joinToString(" · ")
+                                                    },
+                                                    busy = row.entry != null && state.extracting == row.path,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -224,7 +254,12 @@ fun ArchiveBrowserDialog(
                     }
                     // Unpacking a file to open it, or the whole archive
                     if (state.busy) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = when {
@@ -233,45 +268,85 @@ fun ArchiveBrowserDialog(
                                         state.progress >= 0 -> stringResource(R.string.archive_extracting_percent, state.progress)
                                         else -> stringResource(R.string.archive_extracting)
                                     },
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.tabular(),
                                     modifier = Modifier.weight(1f),
                                 )
-                                TextButton(onClick = onCancelExtract) { Text(stringResource(R.string.cancel)) }
+                                TextButton(onClick = onCancelExtract, shape = CircleShape) {
+                                    Text(stringResource(R.string.cancel))
+                                }
                             }
-                            if (state.progress >= 0) {
-                                LinearProgressIndicator(progress = { state.progress / 100f }, modifier = Modifier.fillMaxWidth())
+                            if (lightMode) {
+                                if (state.progress >= 0) {
+                                    LinearProgressIndicator(
+                                        progress = { state.progress / 100f },
+                                        strokeCap = StrokeCap.Round,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        strokeCap = StrokeCap.Round,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                if (state.progress >= 0) {
+                                    LinearWavyProgressIndicator(
+                                        progress = { state.progress / 100f },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    LinearWavyProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                     // Summary, then the whole archive in another app or unpacked into a folder
                     if (listing is ArchiveReader.Listing.Ok) {
                         Text(
                             text = stringResource(R.string.archive_summary, summary.first, formatBytes(summary.second)),
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp),
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp),
                         )
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        TextButton(onClick = onOpenOutside) {
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        FilledTonalButton(
+                            onClick = onOpenOutside,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.archive_open_in_app))
+                            Text(
+                                text = stringResource(R.string.archive_open_in_app),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         Spacer(Modifier.weight(1f))
                         if (listing is ArchiveReader.Listing.Ok && listing.canExtract && summary.first > 0) {
-                            FilledTonalButton(onClick = onUnpack, enabled = !state.busy) {
+                            Button(
+                                onClick = onUnpack,
+                                enabled = !state.busy,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            ) {
                                 Icon(Icons.Rounded.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.archive_unpack))
+                                Text(
+                                    text = stringResource(R.string.archive_unpack),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -291,16 +366,17 @@ private fun PathBar(archiveName: String, dir: String, onNavigate: (String) -> Un
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(scroll)
-            .padding(horizontal = 16.dp, vertical = 2.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         PathChip(text = archiveName, current = parts.isEmpty(), onClick = { onNavigate("") })
         parts.forEachIndexed { index, part ->
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(16.dp),
             )
             PathChip(
                 text = part,
@@ -313,19 +389,23 @@ private fun PathBar(archiveName: String, dir: String, onNavigate: (String) -> Un
 
 @Composable
 private fun PathChip(text: String, current: Boolean, onClick: () -> Unit) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-        color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .widthIn(max = 180.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-    )
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (current) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = if (current) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .widthIn(max = 180.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
 }
 
 @Composable
@@ -337,9 +417,9 @@ private fun Note(text: String) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.secondaryContainer)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     )
 }
 
@@ -350,14 +430,14 @@ private fun Message(icon: ImageVector, text: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
+        DialogIconBadge(icon = icon, highlighted = false, modifier = Modifier.size(56.dp))
         Spacer(Modifier.size(12.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun ArchiveRowItem(row: ArchiveRow, subtitle: String, busy: Boolean, onClick: () -> Unit) {
+private fun ArchiveRowItem(row: ArchiveRow, subtitle: String, busy: Boolean) {
     val (color, icon) = if (row.entry == null) {
         MaterialTheme.colorScheme.primary to Icons.Rounded.Folder
     } else {
@@ -366,36 +446,36 @@ private fun ArchiveRowItem(row: ArchiveRow, subtitle: String, busy: Boolean, onC
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .heightIn(min = 58.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(CircleShape)
                 .background(color.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
         ) {
             if (busy) {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
             } else {
-                Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
             }
         }
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = row.name,
                 style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
             )
             if (subtitle.isNotEmpty()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )

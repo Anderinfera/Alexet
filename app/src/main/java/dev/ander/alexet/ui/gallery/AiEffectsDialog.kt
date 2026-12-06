@@ -16,14 +16,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,17 +41,25 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import dev.ander.alexet.ui.components.DialogIconBadge
 import dev.ander.alexet.ui.components.DialogMessageCard
+import dev.ander.alexet.ui.components.ExpressiveGroupCard
+import dev.ander.alexet.ui.components.groupedItemPosition
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -66,8 +78,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 import dev.ander.alexet.R
 import dev.ander.alexet.data.AiCurtainEdge
 import dev.ander.alexet.data.AiEffect
@@ -135,11 +151,39 @@ fun AiEffectsDialog(
 
 @Composable
 internal fun PageBar(title: String, onBack: () -> Unit, action: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.close))
+    val inWideSlot = LocalSettingsSubPageSlot.current != null
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (inWideSlot) Modifier else Modifier.statusBarsPadding())
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        FilledTonalIconButton(
+            onClick = onBack,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+            modifier = Modifier.size(44.dp),
+        ) {
+            Icon(
+                Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.close),
+                modifier = Modifier.size(22.dp),
+            )
         }
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         action?.invoke()
     }
 }
@@ -154,50 +198,100 @@ private fun EffectsList(
 ) {
     Column(Modifier.fillMaxSize()) {
         PageBar(stringResource(R.string.ai_effects_title), onDismiss) {
-            TextButton(onClick = { onChange { it.resetCustom() } }) { Text(stringResource(R.string.ai_effects_reset)) }
+            TextButton(onClick = { onChange { it.resetCustom() } }, shape = CircleShape) {
+                Text(stringResource(R.string.ai_effects_reset))
+            }
         }
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(stringResource(R.string.ai_base_palette), style = MaterialTheme.typography.titleSmall)
-            SettingsSegmentedRow(
-                options = listOf(
-                    AiPalette.MULTI_COLOR to stringResource(R.string.ai_preset_multi),
-                    AiPalette.SYSTEM to stringResource(R.string.ai_preset_system),
-                ),
-                selected = config.customBase,
-                onSelect = { base -> onChange { it.copy(customBase = base) } },
-            )
-            Spacer(Modifier.height(6.dp))
-            for (effect in AiEffect.entries) {
-                val style = preview.style(effect)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.ai_base_palette),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 12.dp),
+                )
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { onOpen(effect) },
+                    shape = RoundedCornerShape(AlexetDesignTokens.GroupOuterCorner),
+                    color = settingsCardColor(),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(effect.titleRes), style = MaterialTheme.typography.titleMedium)
-                            Text(stringResource(effect.bodyRes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(checked = style.enabled, onCheckedChange = { on -> onChange { c -> c.withCustom(effect) { it.copy(enabled = on) } } })
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(20.dp),
+                    Box(Modifier.padding(14.dp)) {
+                        SettingsSegmentedRow(
+                            options = listOf(
+                                AiPalette.MULTI_COLOR to stringResource(R.string.ai_preset_multi),
+                                AiPalette.SYSTEM to stringResource(R.string.ai_preset_system),
+                            ),
+                            selected = config.customBase,
+                            onSelect = { base -> onChange { it.copy(customBase = base) } },
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(AlexetDesignTokens.GroupItemGap)) {
+                val entries = AiEffect.entries
+                entries.forEachIndexed { index, effect ->
+                    val style = preview.style(effect)
+                    ExpressiveGroupCard(
+                        position = groupedItemPosition(index, entries.size),
+                        containerColor = settingsCardColor(),
+                    ) {
+                        // Standard M3 two-target pattern: left area opens details, vertical divider separates trailing Switch
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 68.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onOpen(effect) }
+                                    .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        stringResource(effect.titleRes),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        stringResource(effect.bodyRes),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            VerticalDivider(
+                                modifier = Modifier.height(28.dp),
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            )
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Switch(
+                                    checked = style.enabled,
+                                    onCheckedChange = { on -> onChange { c -> c.withCustom(effect) { it.copy(enabled = on) } } },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
         }
     }
 }
@@ -238,87 +332,126 @@ private fun EffectPage(
     Column(Modifier.fillMaxSize()) {
         PageBar(stringResource(effect.titleRes), onBack)
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             EffectPreview(effect, preview)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(effect.bodyRes),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(12.dp))
-                Switch(checked = style.enabled, onCheckedChange = { on -> update { it.copy(enabled = on) } })
-            }
-            if (effect == AiEffect.LOADER) {
-                SettingsSegmentedRow(
-                    options = listOf(
-                        AiLoaderStyle.ORB to stringResource(R.string.ai_loader_orb),
-                        AiLoaderStyle.RING to stringResource(R.string.ai_loader_ring),
-                        AiLoaderStyle.DOTS to stringResource(R.string.ai_loader_dots),
-                    ),
-                    selected = config.customLoaderStyle,
-                    onSelect = { s -> onChange { it.copy(customLoaderStyle = s) } },
-                )
-            }
-            if (effect == AiEffect.SEARCH_BACKGROUND) {
-                Text(stringResource(R.string.ai_curtain_edge), style = MaterialTheme.typography.titleSmall)
-                SettingsSegmentedRow(
-                    options = listOf(
-                        AiCurtainEdge.TOP to stringResource(R.string.ai_curtain_top),
-                        AiCurtainEdge.BOTTOM to stringResource(R.string.ai_curtain_bottom),
-                        AiCurtainEdge.LEFT to stringResource(R.string.ai_curtain_left),
-                        AiCurtainEdge.RIGHT to stringResource(R.string.ai_curtain_right),
-                        AiCurtainEdge.SIDES to stringResource(R.string.ai_curtain_sides),
-                    ),
-                    selected = config.customCurtainEdge,
-                    onSelect = { e -> onChange { it.copy(customCurtainEdge = e) } },
-                )
-            }
-            if (effect.canBeBehind) {
-                SettingsSegmentedRow(
-                    options = listOf(false to stringResource(R.string.ai_layer_above), true to stringResource(R.string.ai_layer_behind)),
-                    selected = style.behind,
-                    onSelect = { b -> update { it.copy(behind = b) } },
-                )
-            }
-            if (effect.canBeTimed) {
-                Column {
-                    SettingsSegmentedRow(
-                        options = listOf(false to stringResource(R.string.ai_mode_lasting), true to stringResource(R.string.ai_mode_timed)),
-                        selected = style.timed,
-                        onSelect = { t -> update { it.copy(timed = t) } },
-                    )
-                    // Right under the switch it belongs to.
-                    AnimatedVisibility(visible = style.timed) {
-                        DurationSlider(style, update, Modifier.padding(top = 12.dp))
+            Surface(
+                shape = RoundedCornerShape(AlexetDesignTokens.GroupOuterCorner),
+                color = settingsCardColor(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(effect.bodyRes),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Switch(checked = style.enabled, onCheckedChange = { on -> update { it.copy(enabled = on) } })
+                    }
+                    if (effect == AiEffect.LOADER) {
+                        SettingsSegmentedRow(
+                            options = listOf(
+                                AiLoaderStyle.ORB to stringResource(R.string.ai_loader_orb),
+                                AiLoaderStyle.RING to stringResource(R.string.ai_loader_ring),
+                                AiLoaderStyle.DOTS to stringResource(R.string.ai_loader_dots),
+                            ),
+                            selected = config.customLoaderStyle,
+                            onSelect = { s -> onChange { it.copy(customLoaderStyle = s) } },
+                        )
+                    }
+                    if (effect == AiEffect.SEARCH_BACKGROUND) {
+                        Text(stringResource(R.string.ai_curtain_edge), style = MaterialTheme.typography.titleSmall)
+                        SettingsSegmentedRow(
+                            options = listOf(
+                                AiCurtainEdge.TOP to stringResource(R.string.ai_curtain_top),
+                                AiCurtainEdge.BOTTOM to stringResource(R.string.ai_curtain_bottom),
+                                AiCurtainEdge.LEFT to stringResource(R.string.ai_curtain_left),
+                                AiCurtainEdge.RIGHT to stringResource(R.string.ai_curtain_right),
+                                AiCurtainEdge.SIDES to stringResource(R.string.ai_curtain_sides),
+                            ),
+                            selected = config.customCurtainEdge,
+                            onSelect = { e -> onChange { it.copy(customCurtainEdge = e) } },
+                        )
+                    }
+                    if (effect.canBeBehind) {
+                        SettingsSegmentedRow(
+                            options = listOf(false to stringResource(R.string.ai_layer_above), true to stringResource(R.string.ai_layer_behind)),
+                            selected = style.behind,
+                            onSelect = { b -> update { it.copy(behind = b) } },
+                        )
+                    }
+                    if (effect.canBeTimed) {
+                        Column {
+                            SettingsSegmentedRow(
+                                options = listOf(false to stringResource(R.string.ai_mode_lasting), true to stringResource(R.string.ai_mode_timed)),
+                                selected = style.timed,
+                                onSelect = { t -> update { it.copy(timed = t) } },
+                            )
+                            // Right under the switch it belongs to.
+                            AnimatedVisibility(visible = style.timed) {
+                                DurationSlider(style, update, Modifier.padding(top = 12.dp))
+                            }
+                        }
+                    } else if (effect.alwaysTimed) {
+                        DurationSlider(style, update)
                     }
                 }
-            } else if (effect.alwaysTimed) {
-                DurationSlider(style, update)
             }
-            ColorsEditor(effect, config, preview, style, update, onChange)
-            if (effect == AiEffect.RESULTS_NEXUS) {
-                ValueSlider(
-                    R.string.ai_count,
-                    style.count.toFloat(),
-                    AiEffectStyle.MIN_COUNT.toFloat()..AiEffectStyle.MAX_COUNT.toFloat(),
-                    style.count.toString(),
-                    steps = AiEffectStyle.MAX_COUNT - AiEffectStyle.MIN_COUNT - 1,
-                ) { v -> update { it.copy(count = v.roundToInt()) } }
+            Surface(
+                shape = RoundedCornerShape(AlexetDesignTokens.GroupOuterCorner),
+                color = settingsCardColor(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ColorsEditor(effect, config, preview, style, update, onChange)
+                }
             }
-            ValueSlider(R.string.ai_brightness, style.brightness, AiEffectStyle.MIN_BRIGHTNESS..AiEffectStyle.MAX_BRIGHTNESS, percent(style.brightness)) { v ->
-                update { it.copy(brightness = v) }
+            Surface(
+                shape = RoundedCornerShape(AlexetDesignTokens.GroupOuterCorner),
+                color = settingsCardColor(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (effect == AiEffect.RESULTS_NEXUS) {
+                        ValueSlider(
+                            R.string.ai_count,
+                            style.count.toFloat(),
+                            AiEffectStyle.MIN_COUNT.toFloat()..AiEffectStyle.MAX_COUNT.toFloat(),
+                            style.count.toString(),
+                            steps = AiEffectStyle.MAX_COUNT - AiEffectStyle.MIN_COUNT - 1,
+                        ) { v -> update { it.copy(count = v.roundToInt()) } }
+                    }
+                    ValueSlider(R.string.ai_brightness, style.brightness, AiEffectStyle.MIN_BRIGHTNESS..AiEffectStyle.MAX_BRIGHTNESS, percent(style.brightness)) { v ->
+                        update { it.copy(brightness = v) }
+                    }
+                    ValueSlider(R.string.ai_speed, style.speed, AiEffectStyle.MIN_SPEED..AiEffectStyle.MAX_SPEED, "×" + String.format(Locale.ROOT, "%.2f", style.speed)) { v ->
+                        update { it.copy(speed = v) }
+                    }
+                    ValueSlider(R.string.ai_width, style.width, AiEffectStyle.MIN_WIDTH..AiEffectStyle.MAX_WIDTH, percent(style.width)) { v ->
+                        update { it.copy(width = v) }
+                    }
+                }
             }
-            ValueSlider(R.string.ai_speed, style.speed, AiEffectStyle.MIN_SPEED..AiEffectStyle.MAX_SPEED, "×" + String.format(Locale.ROOT, "%.2f", style.speed)) { v ->
-                update { it.copy(speed = v) }
-            }
-            ValueSlider(R.string.ai_width, style.width, AiEffectStyle.MIN_WIDTH..AiEffectStyle.MAX_WIDTH, percent(style.width)) { v ->
-                update { it.copy(width = v) }
-            }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
         }
     }
 }
@@ -489,6 +622,7 @@ private fun EffectPreview(effect: AiEffect, config: AiEffectsConfig) {
  * The effect's colors: the style's or its own (up to [AiEffectStyle.MAX_COLORS]), and the saved
  * palettes shared by all effects: tap one to use it here, hold it to delete it.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColorsEditor(
     effect: AiEffect,
@@ -513,34 +647,48 @@ private fun ColorsEditor(
     )
     val own = style.customColors
     if (own != null) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             own.forEachIndexed { i, argb ->
-                Box {
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color(argb))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                            .clickable { editing = i },
-                    )
-                    if (own.size > 1) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 6.dp, end = if (own.size > 1) 2.dp else 6.dp, top = 4.dp, bottom = 4.dp),
+                    ) {
                         Box(
                             Modifier
-                                .align(Alignment.TopEnd)
-                                .size(18.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                .clickable { update { s -> s.copy(customColors = own.filterIndexed { j, _ -> j != i }) } },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.ai_color_remove), modifier = Modifier.size(12.dp))
+                                .background(Color(argb))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), CircleShape)
+                                .clickable { editing = i },
+                        )
+                        if (own.size > 1) {
+                            IconButton(
+                                onClick = { update { s -> s.copy(customColors = own.filterIndexed { j, _ -> j != i }) } },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.ai_color_remove),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
             if (own.size < AiEffectStyle.MAX_COLORS) {
-                IconButton(onClick = { editing = own.size }) {
+                FilledTonalIconButton(
+                    onClick = { editing = own.size },
+                    modifier = Modifier.size(44.dp),
+                ) {
                     Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.ai_color_add))
                 }
             }
@@ -549,7 +697,7 @@ private fun ColorsEditor(
         FilledTonalButton(
             onClick = { onChange { it.withSavedPalette(own) } },
             enabled = config.canSavePalette && !saved,
-            shape = RoundedCornerShape(12.dp),
+            shape = CircleShape,
         ) {
             Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -595,11 +743,12 @@ private fun ColorsEditor(
     deleting?.let { index ->
         AlertDialog(
             onDismissRequest = { deleting = null },
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                DialogIconBadge(
+                    icon = Icons.Rounded.DeleteOutline,
+                    isDestructive = true,
                 )
             },
             text = {
@@ -609,15 +758,22 @@ private fun ColorsEditor(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    deleting = null
-                    onChange { it.withoutSavedPalette(index) }
-                }) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                Button(
+                    onClick = {
+                        deleting = null
+                        onChange { it.withoutSavedPalette(index) }
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(stringResource(R.string.delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { deleting = null }, shape = CircleShape) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -626,17 +782,13 @@ private fun ColorsEditor(
 /** A saved palette: its colors as overlapping dots on a small card. */
 @Composable
 private fun SavedPalette(colors: List<Int>, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
     Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-        ),
-        modifier = Modifier.clip(shape).combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = Modifier.clip(CircleShape).combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
-        Box(Modifier.padding(horizontal = 10.dp, vertical = 8.dp).size(width = (14 * colors.size + 10).dp, height = 24.dp)) {
+        Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).size(width = (14 * colors.size + 10).dp, height = 24.dp)) {
             colors.forEachIndexed { i, argb ->
                 Box(
                     Modifier
@@ -662,9 +814,9 @@ private fun ValueSlider(
     onChange: (Float) -> Unit,
 ) {
     Column(modifier) {
-        Row(Modifier.fillMaxWidth()) {
-            Text(stringResource(labelRes), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Text(shown, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(labelRes), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(shown, style = MaterialTheme.typography.labelLarge.tabular(), color = MaterialTheme.colorScheme.primary)
         }
         Slider(value = value.coerceIn(range), onValueChange = onChange, valueRange = range, steps = steps)
     }

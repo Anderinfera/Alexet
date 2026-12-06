@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,14 +35,15 @@ import androidx.compose.material.icons.rounded.SaveAs
 import dev.ander.alexet.ui.components.DialogActionRow
 import dev.ander.alexet.ui.components.DialogCard
 import dev.ander.alexet.ui.components.DialogCardDivider
+import dev.ander.alexet.ui.components.DialogIconBadge
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -87,11 +89,14 @@ import dev.ander.alexet.data.videoeditor.ExportResolution
 import dev.ander.alexet.data.videoeditor.VideoExportEngine
 import dev.ander.alexet.data.videoeditor.VideoProjectAspectRatio
 import dev.ander.alexet.ui.components.MediaThumbnail
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private val ButtonShape = RoundedCornerShape(12.dp)
+private val FieldShape = RoundedCornerShape(14.dp)
+private val PreviewShape = RoundedCornerShape(16.dp)
 
 /** Megabytes as the file details count them (1 MB = 1024 × 1024 bytes, see [formatFileSize]). */
 private const val BYTES_PER_MB = 1024L * 1024L
@@ -184,7 +189,7 @@ fun QuickEditDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier
                 .fillMaxWidth(0.94f)
@@ -193,7 +198,7 @@ fun QuickEditDialog(
             Column(Modifier.padding(vertical = 20.dp)) {
                 Text(
                     stringResource(R.string.quick_edit),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.padding(horizontal = 24.dp),
                 )
                 Text(
@@ -275,13 +280,13 @@ fun QuickEditDialog(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                                 keyboardActions = KeyboardActions(onDone = { fit() }),
                                 enabled = !fitting,
-                                shape = ButtonShape,
+                                shape = FieldShape,
                                 modifier = Modifier.weight(1f),
                             )
                             Button(
                                 onClick = { fit() },
                                 enabled = !fitting && targetText.isNotBlank(),
-                                shape = ButtonShape,
+                                shape = CircleShape,
                             ) {
                                 if (fitting) {
                                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -299,41 +304,45 @@ fun QuickEditDialog(
                     // Turn
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionTitle(stringResource(R.string.quick_edit_rotate), "${settings.rotation}°")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FilledTonalButton(
                                 onClick = {
                                     settings = settings.copy(rotation = Math.floorMod(settings.rotation - 90, 360), panX = 0f, panY = 0f)
                                 },
-                                shape = ButtonShape,
+                                shape = CircleShape,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.RotateLeft, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("−90°")
+                                Text("−90°", style = MaterialTheme.typography.labelLarge.tabular())
                             }
-                            OutlinedButton(
+                            FilledTonalButton(
                                 onClick = {
                                     settings = settings.copy(rotation = Math.floorMod(settings.rotation + 90, 360), panX = 0f, panY = 0f)
                                 },
-                                shape = ButtonShape,
+                                shape = CircleShape,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("+90°")
+                                Text("+90°", style = MaterialTheme.typography.labelLarge.tabular())
                             }
                         }
                     }
                     SectionDivider()
 
                     // Proportions
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         SectionTitle(stringResource(R.string.quick_edit_ratio))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             VideoProjectAspectRatio.entries.forEach { ratio ->
                                 FilterChip(
                                     selected = settings.ratio == ratio,
                                     onClick = { settings = settings.copy(ratio = ratio, panX = 0f, panY = 0f) },
+                                    shape = CircleShape,
                                     label = { Text(stringResource(ratio.labelRes)) },
                                 )
                             }
@@ -350,10 +359,10 @@ fun QuickEditDialog(
                         .padding(horizontal = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 ) {
-                    TextButton(onClick = onDismiss, shape = ButtonShape) {
+                    TextButton(onClick = onDismiss, shape = CircleShape) {
                         Text(stringResource(R.string.cancel))
                     }
-                    Button(onClick = { askSaveAs = true }, enabled = !fitting, shape = ButtonShape) {
+                    Button(onClick = { askSaveAs = true }, enabled = !fitting, shape = CircleShape) {
                         Text(stringResource(R.string.save))
                     }
                 }
@@ -364,8 +373,15 @@ fun QuickEditDialog(
     if (askSaveAs) {
         AlertDialog(
             onDismissRequest = { askSaveAs = false },
-            icon = { Icon(Icons.Rounded.Save, contentDescription = null) },
-            title = { Text(stringResource(R.string.quick_edit_save_as)) },
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = { DialogIconBadge(icon = Icons.Rounded.Save, highlighted = true) },
+            title = {
+                Text(
+                    text = stringResource(R.string.quick_edit_save_as),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
             text = {
                 DialogCard {
                     DialogActionRow(
@@ -392,7 +408,7 @@ fun QuickEditDialog(
             dismissButton = {
                 TextButton(
                     onClick = { askSaveAs = false },
-                    shape = ButtonShape,
+                    shape = CircleShape,
                 ) {
                     Text(stringResource(R.string.cancel))
                 }
@@ -492,7 +508,7 @@ private fun QuickEditPreview(
         Box(
             modifier = Modifier
                 .size(with(density) { frameW.toDp() }, with(density) { frameH.toDp() })
-                .clip(ButtonShape)
+                .clip(PreviewShape)
                 .background(Color.Black)
                 .pointerInput(roomX, roomY) {
                     if (roomX < 1f && roomY < 1f) return@pointerInput
@@ -534,11 +550,11 @@ private fun SectionTitle(text: String, value: String? = null) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         if (value != null) {
             Text(
                 value,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.tabular(),
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,
             )
@@ -548,10 +564,10 @@ private fun SectionTitle(text: String, value: String? = null) {
 
 @Composable
 private fun SectionDivider() {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
 }
 
 @Composable
 private fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(text, style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

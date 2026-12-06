@@ -50,7 +50,20 @@ class SettingsSearchEntry(
     @StringRes val titleRes: Int = key,
     val extraRes: List<Int> = emptyList(),
     val visible: (AppSettings) -> Boolean = { true },
-)
+    val requiresSmartSearch: Boolean = false,
+    val requiresSmartModelReady: Boolean = false,
+    val requiresBackground: Boolean = false,
+) {
+    fun isVisible(
+        settings: AppSettings,
+        smartSearchAvailable: Boolean = true,
+        smartModelReady: Boolean = settings.smartSearchEnabled,
+        backgroundAvailable: Boolean = true,
+    ): Boolean = visible(settings) &&
+        (!requiresSmartSearch || smartSearchAvailable) &&
+        (!requiresSmartModelReady || (smartSearchAvailable && smartModelReady)) &&
+        (!requiresBackground || backgroundAvailable)
+}
 
 /**
  * "Extra view" options (folders and contents side by side, e.g. a phone turned sideways): on a
@@ -104,6 +117,13 @@ val settingsSearchEntries: List<SettingsSearchEntry> = listOf(
         visible = { it.scrollerEnabled },
     ),
     SettingsSearchEntry(R.string.scroller_smooth_title, SettingsCategory.VIEW, R.string.scroller_smooth_body, extraRes = listOf(R.string.scroller_mode_smooth, R.string.scroller_mode_rows), visible = { it.scrollerEnabled }),
+    SettingsSearchEntry(
+        R.string.background_title,
+        SettingsCategory.VIEW,
+        R.string.background_hint,
+        extraRes = listOf(R.string.background_folders, R.string.background_content, R.string.background_blur, R.string.background_dim),
+        requiresBackground = true,
+    ),
     SettingsSearchEntry(R.string.wallpaper_resolutions_title, SettingsCategory.APP, R.string.wallpaper_resolutions_desc, visible = foldOnly),
     // Folders
     SettingsSearchEntry(R.string.multi_folder_memory_title, SettingsCategory.FOLDERS, R.string.multi_folder_memory_body, visible = extraViewOnly),
@@ -153,14 +173,26 @@ val settingsSearchEntries: List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(R.string.action_cards_order, SettingsCategory.SELECTION, R.string.action_cards_order_desc),
     // Search
     SettingsSearchEntry(R.string.show_foldable_settings_title, SettingsCategory.VIEW, R.string.show_foldable_settings_body),
-    SettingsSearchEntry(R.string.smart_search_title, SettingsCategory.SEARCH, R.string.smart_search_body),
-    SettingsSearchEntry(R.string.smart_model_import, SettingsCategory.SEARCH, R.string.smart_model_missing),
-    SettingsSearchEntry(R.string.ai_effects_title, SettingsCategory.SEARCH, R.string.ai_effects_body),
+    SettingsSearchEntry(R.string.smart_search_title, SettingsCategory.SEARCH, R.string.smart_search_body, requiresSmartSearch = true),
+    SettingsSearchEntry(R.string.smart_model_import, SettingsCategory.SEARCH, R.string.smart_model_missing, requiresSmartSearch = true),
+    SettingsSearchEntry(R.string.ai_effects_title, SettingsCategory.SEARCH, R.string.ai_effects_body, requiresSmartSearch = true),
+    SettingsSearchEntry(
+        R.string.smart_index_title,
+        SettingsCategory.SEARCH,
+        extraRes = listOf(R.string.smart_index_clear, R.string.smart_index_pause, R.string.smart_index_resume),
+        requiresSmartModelReady = true,
+    ),
     SettingsSearchEntry(
         R.string.smart_index_folders_title,
         SettingsCategory.SEARCH,
         R.string.smart_index_folders_body,
-        visible = { it.smartSearchEnabled },
+        requiresSmartModelReady = true,
+    ),
+    SettingsSearchEntry(
+        R.string.smart_licenses,
+        SettingsCategory.SEARCH,
+        R.string.smart_licenses_body,
+        requiresSmartModelReady = true,
     ),
     // App
     SettingsSearchEntry(R.string.duplicates_title, SettingsCategory.APP, R.string.duplicates_body),
@@ -228,7 +260,7 @@ fun Modifier.settingsSearchTarget(@StringRes key: Int): Modifier = composed {
     val windowY = remember { floatArrayOf(Float.NaN) }
 
     LaunchedEffect(jump) {
-        if (jump == null || controller == null) {
+        if (jump == null) {
             glow = 0f
             return@LaunchedEffect
         }

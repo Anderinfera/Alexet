@@ -3,7 +3,6 @@ package dev.ander.alexet.ui.gallery
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -56,6 +57,8 @@ import dev.ander.alexet.data.HiddenCoverConfig
 import dev.ander.alexet.data.HiddenCoverRandom
 import dev.ander.alexet.data.HiddenCoverStyle
 import dev.ander.alexet.ui.editor.AdvancedColorPickerView
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 import kotlin.math.roundToInt
 
 internal fun hiddenCoverStyleName(style: HiddenCoverStyle): Int = when (style) {
@@ -98,178 +101,225 @@ internal fun HiddenCoverSettingsPage(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
                 stringResource(R.string.hidden_cover_hint),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
-            // Large preview, as a folder tile.
-            Box(
-                Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(180.dp)
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            // Large preview inside a borderless tonal stage.
+            Surface(
+                shape = RoundedCornerShape(AlexetDesignTokens.GroupOuterCorner),
+                color = settingsCardColor(),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                if (config.style == HiddenCoverStyle.OFF) {
-                    if (previewCover != null) {
-                        dev.ander.alexet.ui.components.MediaThumbnail(
-                            media = previewCover,
-                            modifier = Modifier.fillMaxSize(),
-                            showPlayIcon = false,
-                            showDuration = false,
-                            shape = androidx.compose.ui.graphics.RectangleShape,
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Center).size(48.dp))
-                    }
-                } else {
-                    HiddenFolderCover(previewCover, config, Modifier.fillMaxSize())
-                }
                 Box(
                     Modifier
-                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(48.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))),
-                )
-                Text(
-                    previewAlbum?.name ?: stringResource(R.string.settings_category_folders),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
-                )
-            }
-
-            Text(stringResource(R.string.hidden_cover_style), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            // Rows of four of the same width (a flow row measured the square tiles too wide and
-            // left two in a row).
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HiddenCoverStyle.entries.chunked(4).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { style ->
-                            StyleTile(
-                                style = style,
-                                selected = config.style == style,
-                                previewConfig = config.copy(style = style),
-                                cover = previewCover,
-                                onClick = { onUpdate { it.copy(style = style) } },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        // Empty places keep the last row's tiles as wide as the others.
-                        repeat(4 - row.size) { Box(Modifier.weight(1f)) }
-                    }
-                }
-            }
-
-            when (config.style) {
-                HiddenCoverStyle.OFF -> Unit
-                HiddenCoverStyle.PIXELATE -> IntSlider(
-                    label = stringResource(R.string.hidden_cover_pixels),
-                    value = config.pixels,
-                    range = HiddenCoverConfig.MIN_PIXELS..HiddenCoverConfig.MAX_PIXELS,
-                    shown = "${config.pixels}×${config.pixels}",
-                ) { v -> onUpdate { it.copy(pixels = v) } }
-                HiddenCoverStyle.BLUR -> IntSlider(
-                    label = stringResource(R.string.hidden_cover_blur_strength),
-                    value = config.blur,
-                    range = HiddenCoverConfig.MIN_BLUR..HiddenCoverConfig.MAX_BLUR,
-                    shown = config.blur.toString(),
-                ) { v -> onUpdate { it.copy(blur = v) } }
-                HiddenCoverStyle.IMAGE -> FilledTonalButton(
-                    onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    shape = RoundedCornerShape(12.dp),
+                        .padding(vertical = 20.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Image, null, modifier = Modifier.size(18.dp))
-                    Text(
-                        stringResource(if (config.imagePath == null) R.string.hidden_cover_pick_image else R.string.hidden_cover_change_image),
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-                HiddenCoverStyle.COLOR -> ColorRow(stringResource(R.string.hidden_cover_color), config.color) { picking = HiddenCoverColorSlot.PLAIN }
-                HiddenCoverStyle.STRIPES, HiddenCoverStyle.CHECKER -> {
-                    val stripes = config.style == HiddenCoverStyle.STRIPES
-                    if (stripes) {
-                        IntSlider(
-                            label = stringResource(R.string.hidden_cover_stripe_count),
-                            value = config.stripeCount,
-                            range = HiddenCoverConfig.MIN_STRIPES..HiddenCoverConfig.MAX_STRIPES,
-                            shown = config.stripeCount.toString(),
-                        ) { v -> onUpdate { it.copy(stripeCount = v) } }
-                        IntSlider(
-                            label = stringResource(R.string.hidden_cover_stripe_width),
-                            value = config.stripeWidth,
-                            range = HiddenCoverConfig.MIN_STRIPE_WIDTH..HiddenCoverConfig.MAX_STRIPE_WIDTH,
-                            shown = "${config.stripeWidth}%",
-                        ) { v -> onUpdate { it.copy(stripeWidth = v) } }
-                    } else {
-                        // Further right: bigger squares, so fewer along a side.
-                        val min = HiddenCoverConfig.MIN_CELLS
-                        val max = HiddenCoverConfig.MAX_CELLS
-                        IntSlider(
-                            label = stringResource(R.string.hidden_cover_cells),
-                            value = min + max - config.checkerCells,
-                            range = min..max,
-                            shown = "${config.checkerCells}×${config.checkerCells}",
-                        ) { v -> onUpdate { it.copy(checkerCells = min + max - v) } }
-                    }
-                    IntSlider(
-                        label = stringResource(R.string.hidden_cover_angle),
-                        value = config.angle,
-                        range = 0..179,
-                        shown = if (config.randomOrientation) stringResource(R.string.hidden_cover_random_value) else "${config.angle}°",
-                        enabled = !config.randomOrientation,
-                    ) { v -> onUpdate { it.copy(angle = v) } }
-                    ColorRow(
-                        stringResource(if (stripes) R.string.hidden_cover_color_stripes else R.string.hidden_cover_color_squares),
-                        config.colorA,
-                        enabled = !config.randomColors,
-                    ) { picking = HiddenCoverColorSlot.A }
-
-                    SettingsItemDivider()
-                    Text(stringResource(R.string.hidden_cover_random), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    SettingsSegmentedRow(
-                        options = listOf(
-                            HiddenCoverRandom.NONE to stringResource(R.string.hidden_cover_random_none),
-                            HiddenCoverRandom.ORIENTATION to stringResource(R.string.hidden_cover_random_orientation),
-                            HiddenCoverRandom.COLOR to stringResource(R.string.hidden_cover_random_color),
-                            HiddenCoverRandom.ALL to stringResource(R.string.hidden_cover_random_all),
-                        ),
-                        selected = config.random,
-                        onSelect = { r -> onUpdate { it.copy(random = r) } },
-                    )
-                    if (config.randomColors) {
-                        Text(stringResource(R.string.hidden_cover_limit), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        SettingsSegmentedRow(
-                            options = listOf(
-                                HiddenCoverColorLimit.NONE to stringResource(R.string.hidden_cover_limit_none),
-                                HiddenCoverColorLimit.RANGE to stringResource(R.string.hidden_cover_limit_range),
-                                HiddenCoverColorLimit.PALETTE to stringResource(R.string.hidden_cover_limit_palette),
-                            ),
-                            selected = config.colorLimit,
-                            onSelect = { l -> onUpdate { it.copy(colorLimit = l) } },
-                        )
-                        when (config.colorLimit) {
-                            HiddenCoverColorLimit.NONE -> Unit
-                            HiddenCoverColorLimit.RANGE -> HueRange(config.hueFrom, config.hueTo) { from, to ->
-                                onUpdate { it.copy(hueFrom = from, hueTo = to) }
+                    Box(
+                        Modifier
+                            .width(180.dp)
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(AlexetDesignTokens.FolderCardCorner))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    ) {
+                        if (config.style == HiddenCoverStyle.OFF) {
+                            if (previewCover != null) {
+                                dev.ander.alexet.ui.components.MediaThumbnail(
+                                    media = previewCover,
+                                    modifier = Modifier.fillMaxSize(),
+                                    showPlayIcon = false,
+                                    showDuration = false,
+                                    shape = androidx.compose.ui.graphics.RectangleShape,
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Center).size(48.dp))
                             }
-                            HiddenCoverColorLimit.PALETTE -> PaletteEditor(
-                                palette = config.palette,
-                                onRemove = { i -> onUpdate { it.copy(palette = it.palette.filterIndexed { j, _ -> j != i }) } },
-                                onAdd = { picking = HiddenCoverColorSlot.PALETTE_NEW },
-                            )
+                        } else {
+                            HiddenFolderCover(previewCover, config, Modifier.fillMaxSize())
+                        }
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))),
+                        )
+                        Text(
+                            previewAlbum?.name ?: stringResource(R.string.settings_category_folders),
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.hidden_cover_style),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 12.dp),
+                )
+                Surface(
+                    shape = RoundedCornerShape(AlexetDesignTokens.GroupOuterCorner),
+                    color = settingsCardColor(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    // Rows of four of the same width (a flow row measured the square tiles too wide and
+                    // left two in a row).
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        HiddenCoverStyle.entries.chunked(4).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { style ->
+                                    StyleTile(
+                                        style = style,
+                                        selected = config.style == style,
+                                        previewConfig = config.copy(style = style),
+                                        cover = previewCover,
+                                        onClick = { onUpdate { it.copy(style = style) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                // Empty places keep the last row's tiles as wide as the others.
+                                repeat(4 - row.size) { Box(Modifier.weight(1f)) }
+                            }
                         }
                     }
                 }
             }
+
+            if (config.style != HiddenCoverStyle.OFF) {
+                Surface(
+                    shape = RoundedCornerShape(AlexetDesignTokens.GroupOuterCorner),
+                    color = settingsCardColor(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        when (config.style) {
+                            HiddenCoverStyle.OFF -> Unit
+                            HiddenCoverStyle.PIXELATE -> IntSlider(
+                                label = stringResource(R.string.hidden_cover_pixels),
+                                value = config.pixels,
+                                range = HiddenCoverConfig.MIN_PIXELS..HiddenCoverConfig.MAX_PIXELS,
+                                shown = "${config.pixels}×${config.pixels}",
+                            ) { v -> onUpdate { it.copy(pixels = v) } }
+                            HiddenCoverStyle.BLUR -> IntSlider(
+                                label = stringResource(R.string.hidden_cover_blur_strength),
+                                value = config.blur,
+                                range = HiddenCoverConfig.MIN_BLUR..HiddenCoverConfig.MAX_BLUR,
+                                shown = config.blur.toString(),
+                            ) { v -> onUpdate { it.copy(blur = v) } }
+                            HiddenCoverStyle.IMAGE -> FilledTonalButton(
+                                onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Rounded.Image, null, modifier = Modifier.size(18.dp))
+                                Text(
+                                    stringResource(if (config.imagePath == null) R.string.hidden_cover_pick_image else R.string.hidden_cover_change_image),
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
+                            HiddenCoverStyle.COLOR -> ColorRow(stringResource(R.string.hidden_cover_color), config.color) { picking = HiddenCoverColorSlot.PLAIN }
+                            HiddenCoverStyle.STRIPES, HiddenCoverStyle.CHECKER -> {
+                                val stripes = config.style == HiddenCoverStyle.STRIPES
+                                if (stripes) {
+                                    IntSlider(
+                                        label = stringResource(R.string.hidden_cover_stripe_count),
+                                        value = config.stripeCount,
+                                        range = HiddenCoverConfig.MIN_STRIPES..HiddenCoverConfig.MAX_STRIPES,
+                                        shown = config.stripeCount.toString(),
+                                    ) { v -> onUpdate { it.copy(stripeCount = v) } }
+                                    IntSlider(
+                                        label = stringResource(R.string.hidden_cover_stripe_width),
+                                        value = config.stripeWidth,
+                                        range = HiddenCoverConfig.MIN_STRIPE_WIDTH..HiddenCoverConfig.MAX_STRIPE_WIDTH,
+                                        shown = "${config.stripeWidth}%",
+                                    ) { v -> onUpdate { it.copy(stripeWidth = v) } }
+                                } else {
+                                    // Further right: bigger squares, so fewer along a side.
+                                    val min = HiddenCoverConfig.MIN_CELLS
+                                    val max = HiddenCoverConfig.MAX_CELLS
+                                    IntSlider(
+                                        label = stringResource(R.string.hidden_cover_cells),
+                                        value = min + max - config.checkerCells,
+                                        range = min..max,
+                                        shown = "${config.checkerCells}×${config.checkerCells}",
+                                    ) { v -> onUpdate { it.copy(checkerCells = min + max - v) } }
+                                }
+                                IntSlider(
+                                    label = stringResource(R.string.hidden_cover_angle),
+                                    value = config.angle,
+                                    range = 0..179,
+                                    shown = if (config.randomOrientation) stringResource(R.string.hidden_cover_random_value) else "${config.angle}°",
+                                    enabled = !config.randomOrientation,
+                                ) { v -> onUpdate { it.copy(angle = v) } }
+                                ColorRow(
+                                    stringResource(if (stripes) R.string.hidden_cover_color_stripes else R.string.hidden_cover_color_squares),
+                                    config.colorA,
+                                    enabled = !config.randomColors,
+                                ) { picking = HiddenCoverColorSlot.A }
+
+                                SettingsItemDivider(startIndent = 0.dp)
+                                Text(stringResource(R.string.hidden_cover_random), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                SettingsSegmentedRow(
+                                    options = listOf(
+                                        HiddenCoverRandom.NONE to stringResource(R.string.hidden_cover_random_none),
+                                        HiddenCoverRandom.ORIENTATION to stringResource(R.string.hidden_cover_random_orientation),
+                                        HiddenCoverRandom.COLOR to stringResource(R.string.hidden_cover_random_color),
+                                        HiddenCoverRandom.ALL to stringResource(R.string.hidden_cover_random_all),
+                                    ),
+                                    selected = config.random,
+                                    onSelect = { r -> onUpdate { it.copy(random = r) } },
+                                )
+                                if (config.randomColors) {
+                                    Text(stringResource(R.string.hidden_cover_limit), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    SettingsSegmentedRow(
+                                        options = listOf(
+                                            HiddenCoverColorLimit.NONE to stringResource(R.string.hidden_cover_limit_none),
+                                            HiddenCoverColorLimit.RANGE to stringResource(R.string.hidden_cover_limit_range),
+                                            HiddenCoverColorLimit.PALETTE to stringResource(R.string.hidden_cover_limit_palette),
+                                        ),
+                                        selected = config.colorLimit,
+                                        onSelect = { l -> onUpdate { it.copy(colorLimit = l) } },
+                                    )
+                                    when (config.colorLimit) {
+                                        HiddenCoverColorLimit.NONE -> Unit
+                                        HiddenCoverColorLimit.RANGE -> HueRange(config.hueFrom, config.hueTo) { from, to ->
+                                            onUpdate { it.copy(hueFrom = from, hueTo = to) }
+                                        }
+                                        HiddenCoverColorLimit.PALETTE -> PaletteEditor(
+                                            palette = config.palette,
+                                            onRemove = { i -> onUpdate { it.copy(palette = it.palette.filterIndexed { j, _ -> j != i }) } },
+                                            onAdd = { picking = HiddenCoverColorSlot.PALETTE_NEW },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -316,48 +366,51 @@ private fun StyleTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        modifier = modifier,
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(10.dp),
-                ),
+        Column(
+            modifier = Modifier.padding(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            if (style == HiddenCoverStyle.OFF) {
-                if (cover != null) {
-                    dev.ander.alexet.ui.components.MediaThumbnail(
-                        media = cover,
-                        modifier = Modifier.fillMaxSize(),
-                        showPlayIcon = false,
-                        showDuration = false,
-                        shape = androidx.compose.ui.graphics.RectangleShape,
-                    )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .then(
+                        if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(11.dp))
+                        else Modifier,
+                    ),
+            ) {
+                if (style == HiddenCoverStyle.OFF) {
+                    if (cover != null) {
+                        dev.ander.alexet.ui.components.MediaThumbnail(
+                            media = cover,
+                            modifier = Modifier.fillMaxSize(),
+                            showPlayIcon = false,
+                            showDuration = false,
+                            shape = androidx.compose.ui.graphics.RectangleShape,
+                        )
+                    }
+                } else {
+                    HiddenFolderCover(cover, previewConfig, Modifier.fillMaxSize())
                 }
-            } else {
-                HiddenFolderCover(cover, previewConfig, Modifier.fillMaxSize())
             }
+            Text(
+                stringResource(hiddenCoverStyleName(style)),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(
-            stringResource(hiddenCoverStyleName(style)),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -371,9 +424,19 @@ private fun IntSlider(
     onChange: (Int) -> Unit,
 ) {
     Column {
-        Row(Modifier.fillMaxWidth()) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Text(shown, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                shown,
+                style = MaterialTheme.typography.labelLarge.tabular(),
+                color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            )
         }
         Slider(
             value = value.coerceIn(range).toFloat(),
@@ -389,21 +452,22 @@ private fun ColorRow(label: String, color: Int, enabled: Boolean = true, onClick
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 4.dp),
+            .padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             label,
             style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
             modifier = Modifier.weight(1f),
         )
         if (enabled) {
-            ColorSwatch(color, Modifier.size(32.dp))
+            ColorSwatch(color, Modifier.size(34.dp))
         } else {
-            Text(stringResource(R.string.hidden_cover_random_value), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Text(stringResource(R.string.hidden_cover_random_value), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -412,9 +476,9 @@ private fun ColorRow(label: String, color: Int, enabled: Boolean = true, onClick
 private fun ColorSwatch(color: Int, modifier: Modifier = Modifier) {
     Box(
         modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(CircleShape)
             .background(Color(color))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), CircleShape),
     )
 }
 
@@ -422,12 +486,12 @@ private fun ColorSwatch(color: Int, modifier: Modifier = Modifier) {
 @Composable
 private fun HueRange(from: Int, to: Int, onChange: (Int, Int) -> Unit) {
     val spectrum = remember { List(13) { i -> Color.hsv(i * 30f % 360f, 0.8f, 0.9f) } }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(14.dp)
-                .clip(RoundedCornerShape(7.dp))
+                .clip(CircleShape)
                 .background(Brush.horizontalGradient(spectrum)),
         )
         // The chosen range, from its first hue to its last (round through red when from > to).
@@ -437,7 +501,7 @@ private fun HueRange(from: Int, to: Int, onChange: (Int, Int) -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .height(28.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(Brush.horizontalGradient(rangeColors)),
         )
         IntSlider(stringResource(R.string.hidden_cover_hue_from), from, 0..359, "$from°") { v -> onChange(v, to) }
@@ -448,29 +512,35 @@ private fun HueRange(from: Int, to: Int, onChange: (Int, Int) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PaletteEditor(palette: List<Int>, onRemove: (Int) -> Unit, onAdd: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             palette.forEachIndexed { i, color ->
-                Box(Modifier.size(40.dp).clickable { onRemove(i) }) {
+                Box(Modifier.size(44.dp).clip(CircleShape).clickable { onRemove(i) }) {
                     ColorSwatch(color, Modifier.fillMaxSize())
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = null,
-                        tint = Color.White,
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(2.dp)
-                            .size(14.dp)
-                            .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(4.dp)),
-                    )
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.6f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
                 }
             }
             if (palette.size < HiddenCoverConfig.MAX_PALETTE) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    onClick = onAdd,
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onAdd),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.hidden_cover_palette_add), tint = MaterialTheme.colorScheme.primary)

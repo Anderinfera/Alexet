@@ -1,7 +1,9 @@
 package dev.ander.alexet.ui.gallery
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.shape.CircleShape
 import dev.ander.alexet.ui.components.LocalLightMode
 import dev.ander.alexet.ui.components.AnimatedVisibility
 import dev.ander.alexet.ui.components.DialogActionRow
@@ -13,7 +15,6 @@ import dev.ander.alexet.ui.components.DialogRadioRow
 import androidx.compose.animation.core.Spring
 import dev.ander.alexet.ui.components.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
@@ -43,13 +44,15 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DataUsage
@@ -65,12 +68,10 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -91,10 +92,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -105,7 +106,7 @@ import dev.ander.alexet.data.RenameRequest
 import dev.ander.alexet.data.SortField
 import dev.ander.alexet.data.SortOrder
 import dev.ander.alexet.data.SortSpec
-import androidx.compose.material3.Checkbox
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
 
 enum class AlbumPickMode { COPY, MOVE, RESTORE, EXTRACT }
 
@@ -148,19 +149,22 @@ fun DeleteConfirmDialog(
         }
     }
 
+    val isDestructive = inTrash || skipTrash
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         icon = {
-            Icon(
-                imageVector = if (inTrash) Icons.Rounded.DeleteForever else Icons.Rounded.DeleteOutline,
-                contentDescription = null,
-                tint = if (inTrash) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+            DialogIconBadge(
+                icon = if (inTrash) Icons.Rounded.DeleteForever else Icons.Rounded.DeleteOutline,
+                isDestructive = isDestructive,
+                highlighted = !isDestructive,
             )
         },
         title = {
             Text(
                 text = titleText,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
             )
         },
         text = if (!inTrash) {
@@ -181,15 +185,23 @@ fun DeleteConfirmDialog(
             }
         } else null,
         confirmButton = {
-            TextButton(onClick = { onConfirm(dontAskSession, skipTrash) }) {
-                Text(
-                    text = stringResource(R.string.action_yes),
-                    color = if (inTrash || skipTrash) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                )
+            Button(
+                onClick = { onConfirm(dontAskSession, skipTrash) },
+                shape = CircleShape,
+                colors = if (isDestructive) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    )
+                } else {
+                    ButtonDefaults.buttonColors()
+                },
+            ) {
+                Text(text = stringResource(R.string.action_yes))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
                 Text(stringResource(R.string.action_no))
             }
         },
@@ -216,199 +228,178 @@ fun RenameDialog(
     val canSwap = selectionCount == 2
     val canReverseOrder = selectionCount >= 2
 
+    val fieldShape = RoundedCornerShape(14.dp)
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 400.dp),
+                .widthIn(max = 420.dp),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                    .padding(horizontal = 24.dp, vertical = 22.dp),
             ) {
-                // Header Tabs
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Tab 0: Zwykła zmiana
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { selectedTab = 0 },
-                    ) {
-                        Text(
-                            text = stringResource(R.string.rename_simple_tab),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selectedTab == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(1.5.dp))
-                                .background(if (selectedTab == 0) MaterialTheme.colorScheme.primary else Color.Transparent),
-                        )
-                    }
-
-                    // Tab 1: Wzorcowa
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { selectedTab = 1 },
-                    ) {
-                        Text(
-                            text = stringResource(R.string.rename_pattern_tab),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selectedTab == 1) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(1.5.dp))
-                                .background(if (selectedTab == 1) MaterialTheme.colorScheme.primary else Color.Transparent),
-                        )
-                    }
+                    DialogIconBadge(
+                        icon = Icons.Rounded.Edit,
+                        highlighted = true,
+                    )
+                    Text(
+                        text = stringResource(R.string.rename),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
 
-                if (selectedTab == 0) {
-                    // Simple rename text fields depending on mode
-                    if (simpleMode == 0 || simpleMode == 1) {
-                        OutlinedTextField(
-                            value = simpleText,
-                            onValueChange = { simpleText = it },
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.rename_string_to_add),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                )
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(16.dp))
-                    } else if (simpleMode == 2) {
-                        if (selectionCount > 1) {
+                // M3 Expressive pill segmented tab switcher with ripple
+                SettingsSegmentedRow(
+                    options = listOf(
+                        0 to stringResource(R.string.rename_simple_tab),
+                        1 to stringResource(R.string.rename_pattern_tab),
+                    ),
+                    selected = selectedTab,
+                    onSelect = { selectedTab = it },
+                )
+
+                Spacer(Modifier.height(16.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (selectedTab == 0) {
+                        // Simple rename text fields depending on mode
+                        if (simpleMode == 0 || simpleMode == 1) {
                             OutlinedTextField(
-                                value = replaceFindText,
-                                onValueChange = { replaceFindText = it },
+                                value = simpleText,
+                                onValueChange = { simpleText = it },
                                 placeholder = {
                                     Text(
-                                        text = stringResource(R.string.rename_find_text),
+                                        text = stringResource(R.string.rename_string_to_add),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                     )
                                 },
                                 singleLine = true,
-                                shape = RoundedCornerShape(8.dp),
+                                shape = fieldShape,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(14.dp))
+                        } else if (simpleMode == 2) {
+                            if (selectionCount > 1) {
+                                OutlinedTextField(
+                                    value = replaceFindText,
+                                    onValueChange = { replaceFindText = it },
+                                    placeholder = {
+                                        Text(
+                                            text = stringResource(R.string.rename_find_text),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = fieldShape,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            OutlinedTextField(
+                                value = replaceNewText,
+                                onValueChange = { replaceNewText = it },
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(R.string.rename_replace_text),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    )
+                                },
+                                singleLine = true,
+                                shape = fieldShape,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(14.dp))
                         }
+
+                        DialogCard {
+                            DialogRadioRow(
+                                selected = simpleMode == 2,
+                                title = stringResource(R.string.rename_replace),
+                                subtitle = stringResource(R.string.rename_replace_hint),
+                                onClick = { simpleMode = 2 },
+                            )
+                            DialogCardDivider()
+                            DialogRadioRow(
+                                selected = simpleMode == 0,
+                                title = stringResource(R.string.rename_append),
+                                subtitle = stringResource(R.string.rename_append_hint),
+                                onClick = { simpleMode = 0 },
+                            )
+                            DialogCardDivider()
+                            DialogRadioRow(
+                                selected = simpleMode == 1,
+                                title = stringResource(R.string.rename_prepend),
+                                subtitle = stringResource(R.string.rename_prepend_hint),
+                                onClick = { simpleMode = 1 },
+                            )
+                            if (canSwap) {
+                                DialogCardDivider()
+                                DialogRadioRow(
+                                    selected = simpleMode == 3,
+                                    title = stringResource(R.string.rename_swap),
+                                    onClick = { simpleMode = 3 },
+                                )
+                            }
+                            if (canReverseOrder) {
+                                DialogCardDivider()
+                                DialogRadioRow(
+                                    selected = simpleMode == 4,
+                                    title = stringResource(R.string.rename_reverse_order),
+                                    subtitle = stringResource(R.string.rename_reverse_order_hint),
+                                    onClick = { simpleMode = 4 },
+                                )
+                            }
+                        }
+                    } else {
+                        // Pattern rename
                         OutlinedTextField(
-                            value = replaceNewText,
-                            onValueChange = { replaceNewText = it },
+                            value = patternText,
+                            onValueChange = { patternText = it },
                             placeholder = {
                                 Text(
-                                    text = stringResource(R.string.rename_replace_text),
+                                    text = "IMG_%Y%M%D_%h%m%s.jpg",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 )
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = fieldShape,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Spacer(Modifier.height(16.dp))
-                    }
 
-                    DialogCard {
-                        DialogRadioRow(
-                            selected = simpleMode == 2,
-                            title = stringResource(R.string.rename_replace),
-                            subtitle = stringResource(R.string.rename_replace_hint),
-                            onClick = { simpleMode = 2 },
-                        )
-                        DialogCardDivider()
-                        DialogRadioRow(
-                            selected = simpleMode == 0,
-                            title = stringResource(R.string.rename_append),
-                            subtitle = stringResource(R.string.rename_append_hint),
-                            onClick = { simpleMode = 0 },
-                        )
-                        DialogCardDivider()
-                        DialogRadioRow(
-                            selected = simpleMode == 1,
-                            title = stringResource(R.string.rename_prepend),
-                            subtitle = stringResource(R.string.rename_prepend_hint),
-                            onClick = { simpleMode = 1 },
-                        )
-                        if (canSwap) {
-                            DialogCardDivider()
-                            DialogRadioRow(
-                                selected = simpleMode == 3,
-                                title = stringResource(R.string.rename_swap),
-                                onClick = { simpleMode = 3 },
-                            )
-                        }
-                        if (canReverseOrder) {
-                            DialogCardDivider()
-                            DialogRadioRow(
-                                selected = simpleMode == 4,
-                                title = stringResource(R.string.rename_reverse_order),
-                                subtitle = stringResource(R.string.rename_reverse_order_hint),
-                                onClick = { simpleMode = 4 },
-                            )
-                        }
-                    }
-                } else {
-                    // Pattern rename
-                    OutlinedTextField(
-                        value = patternText,
-                        onValueChange = { patternText = it },
-                        placeholder = {
-                            Text(
-                                text = "IMG_%Y%M%D_%h%m%s.jpg",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                        Spacer(Modifier.height(14.dp))
 
-                    Spacer(Modifier.height(14.dp))
-
-                    DialogCard {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(stringResource(R.string.rename_pattern_legend_y), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(stringResource(R.string.rename_pattern_legend_m_cap), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(stringResource(R.string.rename_pattern_legend_d), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(stringResource(R.string.rename_pattern_legend_h), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(stringResource(R.string.rename_pattern_legend_m), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(stringResource(R.string.rename_pattern_legend_s), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(stringResource(R.string.rename_pattern_legend_i), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        DialogCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(stringResource(R.string.rename_pattern_legend_y), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.rename_pattern_legend_m_cap), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.rename_pattern_legend_d), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.rename_pattern_legend_h), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.rename_pattern_legend_m), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.rename_pattern_legend_s), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.rename_pattern_legend_i), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
@@ -418,18 +409,14 @@ fun RenameDialog(
                 // Bottom actions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(
-                            text = stringResource(R.string.cancel),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    TextButton(onClick = onDismiss, shape = CircleShape) {
+                        Text(text = stringResource(R.string.cancel))
                     }
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(
+                    Button(
+                        shape = CircleShape,
                         onClick = {
                             if (selectedTab == 0) {
                                 when (simpleMode) {
@@ -463,11 +450,7 @@ fun RenameDialog(
                             }
                         },
                     ) {
-                        Text(
-                            text = stringResource(R.string.action_ok),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                        Text(text = stringResource(R.string.action_ok))
                     }
                 }
             }
@@ -514,17 +497,16 @@ fun RenameFolderDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 400.dp),
+                .widthIn(max = 420.dp),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                    .padding(horizontal = 24.dp, vertical = 22.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -536,7 +518,7 @@ fun RenameFolderDialog(
                     )
                     Text(
                         text = title ?: stringResource(R.string.rename_folder_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -545,7 +527,7 @@ fun RenameFolderDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedTextField(
@@ -553,7 +535,7 @@ fun RenameFolderDialog(
                             onValueChange = { textValue = it },
                             label = { Text(stringResource(R.string.folder_name)) },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(focusRequester),
@@ -570,16 +552,16 @@ fun RenameFolderDialog(
                 Spacer(Modifier.height(20.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(onClick = onDismiss, shape = CircleShape) {
                         Text(stringResource(R.string.cancel))
                     }
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(
+                    Button(
                         onClick = { if (isValid) onConfirm(trimmed) },
                         enabled = isValid,
+                        shape = CircleShape,
                     ) {
                         Text(confirmLabel ?: stringResource(R.string.rename))
                     }
@@ -625,7 +607,7 @@ fun AlbumPickerDialog(
         Surface(
             modifier = Modifier
                 .padding(horizontal = 16.dp)
-                .widthIn(max = 400.dp)
+                .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .fillMaxHeight(0.86f)
                 .clickable(
@@ -633,21 +615,22 @@ fun AlbumPickerDialog(
                     interactionSource = remember { MutableInteractionSource() },
                     onClick = {},
                 ),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
         ) {
             Column(Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                        .padding(start = 24.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = stringResource(R.string.choose_destination),
                         style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     if (showHiddenToggle) {
@@ -672,16 +655,66 @@ fun AlbumPickerDialog(
                         }
                     }
                 }
+                // Dedicated tonal pill action strip cleanly separated from Cancel / OK
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(
+                        onClick = onOtherFolder,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.other_folder),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (onNewFolder != null) {
+                        FilledTonalButton(
+                            onClick = onNewFolder,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CreateNewFolder,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.new_folder),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
+                    val tileShape = RoundedCornerShape(AlexetDesignTokens.FolderCardCorner)
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(1.dp),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(AlexetDesignTokens.FolderGridGap),
+                        verticalArrangement = Arrangement.spacedBy(AlexetDesignTokens.FolderGridGap),
                     ) {
                         items(displayed, key = { it.id }) { album ->
                             val isSelected = album.id == selectedId
@@ -701,6 +734,7 @@ fun AlbumPickerDialog(
                                         scaleX = itemScale
                                         scaleY = itemScale
                                     }
+                                    .clip(tileShape)
                                     .clickable { selectedId = if (isSelected) null else album.id },
                             ) {
                                 FolderCover(
@@ -715,26 +749,17 @@ fun AlbumPickerDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onOtherFolder) {
-                        Text(stringResource(R.string.other_folder))
-                    }
-                    if (onNewFolder != null) {
-                        TextButton(onClick = onNewFolder) {
-                            Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.new_folder))
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) {
+                    TextButton(onClick = onDismiss, shape = CircleShape) {
                         Text(stringResource(R.string.cancel))
                     }
-                    TextButton(
+                    Button(
                         onClick = { selectedId?.let(onPick) },
                         enabled = selectedId != null,
+                        shape = CircleShape,
                     ) {
                         Text(stringResource(R.string.action_ok))
                     }
@@ -764,8 +789,10 @@ fun SortDialog(
         onDismissRequest = {
             if (showingExtras) showingExtras = false else onDismiss()
         },
+        shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         icon = if (!showingExtras) {
-            { Icon(Icons.Rounded.SwapVert, contentDescription = null) }
+            { DialogIconBadge(icon = Icons.Rounded.SwapVert, highlighted = true) }
         } else null,
         title = {
             if (!showingExtras) {
@@ -794,7 +821,7 @@ fun SortDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (!showingExtras) {
                     DialogCard {
@@ -810,21 +837,14 @@ fun SortDialog(
                     }
 
                     if (draft.field != SortField.RANDOM) {
-                        DialogCard {
-                            DialogRadioRow(
-                                selected = draft.order == SortOrder.ASCENDING,
-                                title = stringResource(R.string.sort_asc),
-                                icon = Icons.Rounded.ArrowUpward,
-                                onClick = { draft = draft.copy(order = SortOrder.ASCENDING) },
-                            )
-                            DialogCardDivider()
-                            DialogRadioRow(
-                                selected = draft.order == SortOrder.DESCENDING,
-                                title = stringResource(R.string.sort_desc),
-                                icon = Icons.Rounded.ArrowDownward,
-                                onClick = { draft = draft.copy(order = SortOrder.DESCENDING) },
-                            )
-                        }
+                        SettingsSegmentedRow(
+                            options = listOf(
+                                SortOrder.ASCENDING to stringResource(R.string.sort_asc),
+                                SortOrder.DESCENDING to stringResource(R.string.sort_desc),
+                            ),
+                            selected = draft.order,
+                            onSelect = { draft = draft.copy(order = it) },
+                        )
                     }
 
                     DialogCard(highlighted = draftOnly) {
@@ -868,25 +888,27 @@ fun SortDialog(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (!showingExtras) {
-                    TextButton(onClick = { showingExtras = true }) {
+                    TextButton(onClick = { showingExtras = true }, shape = CircleShape) {
                         Text(stringResource(R.string.sort_extras))
                     }
                 } else {
-                    TextButton(onClick = { showingExtras = false }) {
+                    TextButton(onClick = { showingExtras = false }, shape = CircleShape) {
                         Text(stringResource(R.string.back))
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) {
+                TextButton(onClick = onDismiss, shape = CircleShape) {
                     Text(stringResource(R.string.cancel))
                 }
-                TextButton(
+                Button(
                     onClick = {
                         onApply(draft, draftOnly, forceSort)
                         onActionCompleted()
                     },
+                    shape = CircleShape,
                 ) {
                     Text(stringResource(R.string.action_ok))
                 }
@@ -926,12 +948,13 @@ fun SetAsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
+        shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        icon = { DialogIconBadge(icon = Icons.Rounded.Wallpaper, highlighted = true) },
         title = {
             Text(
                 text = stringResource(R.string.set_as_dialog_title),
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
             )
         },
         text = {
@@ -992,7 +1015,7 @@ fun SetAsDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
                 Text(stringResource(R.string.cancel))
             }
         },
@@ -1043,11 +1066,13 @@ fun SetPrivateFolderDialog(
         }
     }
 
+    val fieldShape = RoundedCornerShape(14.dp)
+
     // A full-window dialog laid out above the keyboard: an AlertDialog stays centred on the whole
     // screen, so the keyboard covered its buttons.
-    androidx.compose.ui.window.Dialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(
+        properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
         ),
@@ -1057,158 +1082,177 @@ fun SetPrivateFolderDialog(
                 .fillMaxSize()
                 .systemBarsPadding()
                 .imePadding()
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-        androidx.compose.material3.Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-        ) {
-        Column(modifier = Modifier.padding(24.dp)) {
-            Text(
-                text = stringResource(R.string.set_private_dialog_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(12.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            Surface(
+                shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
             ) {
-                Text(
-                    text = folderName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = {
-                        password = it
-                        errorText = null
-                    },
-                    label = { Text(stringResource(R.string.password_label)) },
-                    singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    keyboardActions = KeyboardActions(onNext = { repeatFocus.requestFocus() }),
-                    trailingIcon = {
-                        IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(
-                                if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = null,
+                Column(modifier = Modifier.padding(24.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        DialogIconBadge(
+                            icon = Icons.Rounded.Lock,
+                            highlighted = true,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.set_private_dialog_title),
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = folderName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth().focusRequester(passwordFocus),
-                )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        DialogCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = password,
+                                    onValueChange = {
+                                        password = it
+                                        errorText = null
+                                    },
+                                    label = { Text(stringResource(R.string.password_label)) },
+                                    singleLine = true,
+                                    shape = fieldShape,
+                                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                    keyboardActions = KeyboardActions(onNext = { repeatFocus.requestFocus() }),
+                                    trailingIcon = {
+                                        IconButton(onClick = { showPassword = !showPassword }) {
+                                            Icon(
+                                                if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = null,
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().focusRequester(passwordFocus),
+                                )
 
-                OutlinedTextField(
-                    value = repeatPassword,
-                    onValueChange = {
-                        repeatPassword = it
-                        errorText = null
-                    },
-                    label = { Text(stringResource(R.string.repeat_password_label)) },
-                    singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    keyboardActions = KeyboardActions(onNext = { hintFocus.requestFocus() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(repeatFocus),
-                )
+                                OutlinedTextField(
+                                    value = repeatPassword,
+                                    onValueChange = {
+                                        repeatPassword = it
+                                        errorText = null
+                                    },
+                                    label = { Text(stringResource(R.string.repeat_password_label)) },
+                                    singleLine = true,
+                                    shape = fieldShape,
+                                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                    keyboardActions = KeyboardActions(onNext = { hintFocus.requestFocus() }),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(repeatFocus),
+                                )
 
-                OutlinedTextField(
-                    value = hint,
-                    onValueChange = { hint = it },
-                    label = { Text(stringResource(R.string.password_hint_label)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = if (hasBackupPassword) ImeAction.Next else ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onNext = { if (hasBackupPassword) backupFocus.requestFocus() },
-                    ),
-                    modifier = Modifier.fillMaxWidth().focusRequester(hintFocus),
-                )
+                                OutlinedTextField(
+                                    value = hint,
+                                    onValueChange = { hint = it },
+                                    label = { Text(stringResource(R.string.password_hint_label)) },
+                                    singleLine = true,
+                                    shape = fieldShape,
+                                    keyboardOptions = KeyboardOptions(imeAction = if (hasBackupPassword) ImeAction.Next else ImeAction.Done),
+                                    keyboardActions = KeyboardActions(
+                                        onNext = { if (hasBackupPassword) backupFocus.requestFocus() },
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(hintFocus),
+                                )
+                            }
+                        }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { hasBackupPassword = !hasBackupPassword }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        checked = hasBackupPassword,
-                        onCheckedChange = { hasBackupPassword = it },
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.add_backup_password),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                        DialogCard(highlighted = hasBackupPassword) {
+                            DialogCheckRow(
+                                checked = hasBackupPassword,
+                                title = stringResource(R.string.add_backup_password),
+                                onCheckedChange = { hasBackupPassword = it },
+                            )
+                            AnimatedVisibility(visible = hasBackupPassword) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = backupPassword,
+                                        onValueChange = {
+                                            backupPassword = it
+                                            errorText = null
+                                        },
+                                        label = { Text(stringResource(R.string.backup_password_label)) },
+                                        singleLine = true,
+                                        shape = fieldShape,
+                                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                        keyboardActions = KeyboardActions(onNext = { repeatBackupFocus.requestFocus() }),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(backupFocus),
+                                    )
+                                    OutlinedTextField(
+                                        value = repeatBackupPassword,
+                                        onValueChange = {
+                                            repeatBackupPassword = it
+                                            errorText = null
+                                        },
+                                        label = { Text(stringResource(R.string.repeat_backup_password_label)) },
+                                        singleLine = true,
+                                        shape = fieldShape,
+                                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = { confirm() }),
+                                        modifier = Modifier.fillMaxWidth().focusRequester(repeatBackupFocus),
+                                    )
+                                }
+                            }
+                        }
 
-                AnimatedVisibility(visible = hasBackupPassword) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = backupPassword,
-                            onValueChange = {
-                                backupPassword = it
-                                errorText = null
-                            },
-                            label = { Text(stringResource(R.string.backup_password_label)) },
-                            singleLine = true,
-                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                            keyboardActions = KeyboardActions(onNext = { repeatBackupFocus.requestFocus() }),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .focusRequester(backupFocus),
-                        )
-                        OutlinedTextField(
-                            value = repeatBackupPassword,
-                            onValueChange = {
-                                repeatBackupPassword = it
-                                errorText = null
-                            },
-                            label = { Text(stringResource(R.string.repeat_backup_password_label)) },
-                            singleLine = true,
-                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { confirm() }),
-                            modifier = Modifier.fillMaxWidth().focusRequester(repeatBackupFocus),
-                        )
+                        if (errorText != null) {
+                            Text(
+                                text = errorText.orEmpty(),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = onDismiss, shape = CircleShape) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                        Button(onClick = { confirm() }, shape = CircleShape) {
+                            Text(stringResource(R.string.encrypt_and_hide))
+                        }
                     }
                 }
-
-                if (errorText != null) {
-                    Text(
-                        text = errorText.orEmpty(),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
             }
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.cancel))
-                }
-                TextButton(onClick = { confirm() }) {
-                    Text(stringResource(R.string.encrypt_and_hide))
-                }
-            }
-        }
-        }
         }
     }
 }
@@ -1221,12 +1265,13 @@ fun DecryptFolderDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.LockOpen, contentDescription = null) },
+        shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        icon = { DialogIconBadge(icon = Icons.Rounded.LockOpen, highlighted = true) },
         title = {
             Text(
                 text = stringResource(R.string.decrypt_folder_dialog_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.headlineSmall,
             )
         },
         text = {
@@ -1234,12 +1279,12 @@ fun DecryptFolderDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         DialogIconBadge(icon = Icons.Rounded.Folder, highlighted = true)
                         Text(
@@ -1258,12 +1303,12 @@ fun DecryptFolderDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
+            Button(onClick = onConfirm, shape = CircleShape) {
                 Text(stringResource(R.string.decrypt_action))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
                 Text(stringResource(R.string.cancel))
             }
         },

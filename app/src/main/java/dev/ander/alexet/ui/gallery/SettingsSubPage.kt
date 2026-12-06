@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -16,8 +15,31 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+
+/**
+ * Contrasting Pixel Settings canvas: soft tonal `surfaceContainer` in Light mode
+ * and deep `surface` in Dark mode so borderless tonal cards lift cleanly off the canvas.
+ */
+@Composable
+internal fun settingsCanvasColor(): Color {
+    val scheme = MaterialTheme.colorScheme
+    return if (scheme.surface.luminance() < 0.5f) scheme.surface else scheme.surfaceContainer
+}
+
+/** Optional override for borderless grouped settings cards inside a `surface` detail pane. */
+internal val LocalSettingsCardColor = staticCompositionLocalOf<Color?> { null }
+
+/** Borderless elevated tonal card color paired with [settingsCanvasColor]. */
+@Composable
+internal fun settingsCardColor(): Color {
+    LocalSettingsCardColor.current?.let { return it }
+    val scheme = MaterialTheme.colorScheme
+    return if (scheme.surface.luminance() < 0.5f) scheme.surfaceContainer else scheme.surfaceContainerLowest
+}
 
 /** Tracks whether a full-screen settings sub-page (wide overlay or phone Dialog) currently covers the settings list. */
 class SettingsCoverState {
@@ -66,8 +88,8 @@ fun SettingsSubPage(
         }
     } else {
         Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Surface(color = settingsCanvasColor(), modifier = Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().navigationBarsPadding()) {
                     latestContent.value { latestClose.value() }
                 }
             }

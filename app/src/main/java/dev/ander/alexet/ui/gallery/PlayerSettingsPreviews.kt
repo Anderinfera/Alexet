@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -64,6 +65,36 @@ internal enum class PlayerPreviewKind {
 internal val PreviewScreen = Color(0xFF1C1D20)
 internal val PreviewWhite = Color.White
 
+/** Theme-adaptive M3 outer bezel framing option and player previews. */
+@Composable
+internal fun previewBezelColor(): Color = MaterialTheme.colorScheme.surfaceContainerHighest
+
+/**
+ * Theme-adaptive dark viewport inside option and player previews so white strokes and
+ * video playback diagrams stay high-contrast while harmonizing with Light/Dark dynamic color.
+ */
+@Composable
+internal fun previewViewportColor(): Color {
+    val scheme = MaterialTheme.colorScheme
+    return if (scheme.surface.luminance() < 0.5f) {
+        scheme.surfaceContainerLowest
+    } else {
+        scheme.inverseSurface
+    }
+}
+
+/** Draws the theme-adaptive M3 bezel around the inner dark media viewport. */
+internal fun DrawScope.drawPreviewFrame(bezelColor: Color, viewportColor: Color) {
+    val inset = 1.5.dp.toPx()
+    drawRect(bezelColor)
+    drawRoundRect(
+        color = viewportColor,
+        topLeft = Offset(inset, inset),
+        size = Size(size.width - inset * 2f, size.height - inset * 2f),
+        cornerRadius = CornerRadius(7.dp.toPx()),
+    )
+}
+
 /**
  * A small player screen acting out its option in a loop: the gesture and what it does, with the
  * current values (speed, seek step, hide time). An option that is off stands dimmed and still;
@@ -79,7 +110,7 @@ internal fun PlayerOptionPreview(
     hideSeconds: Int = 4,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
-    PlayerPreviewCanvas(kind, active, modifier.clip(RoundedCornerShape(8.dp)).clickable { open = true }, speed, seekSeconds, hideSeconds)
+    PlayerPreviewCanvas(kind, active, modifier.clip(RoundedCornerShape(10.dp)).clickable { open = true }, speed, seekSeconds, hideSeconds)
     if (open) {
         val (title, info) = playerPreviewInfo(kind)
         PreviewInfoCard(
@@ -152,6 +183,8 @@ private fun PlayerPreviewCanvas(
     }
     val drawTime = rememberPreviewDrawTime(time, cycleMs)
     val accent = MaterialTheme.colorScheme.primary
+    val bezelColor = previewBezelColor()
+    val viewportColor = previewViewportColor()
     val labelText = when (kind) {
         PlayerPreviewKind.LONG_PRESS -> String.format(Locale.US, "%.1fx", speed)
         PlayerPreviewKind.DOUBLE_TAP -> "+${seekSeconds}s"
@@ -167,7 +200,7 @@ private fun PlayerPreviewCanvas(
     } else {
         null
     }
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(10.dp)
     Canvas(
         modifier
             .size(width = 56.dp, height = 40.dp)
@@ -176,7 +209,7 @@ private fun PlayerPreviewCanvas(
             .then(onScreen.modifier),
     ) {
         val t = drawTime?.value ?: stillFrame
-        drawRect(PreviewScreen)
+        drawPreviewFrame(bezelColor = bezelColor, viewportColor = viewportColor)
         when (kind) {
             PlayerPreviewKind.VOLUME -> drawSideSwipe(t, rightSide = true, accent = accent)
             PlayerPreviewKind.BRIGHTNESS -> drawSideSwipe(t, rightSide = false, accent = accent)

@@ -1,6 +1,7 @@
 package dev.ander.alexet.ui.gallery
 
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Headphones
@@ -34,7 +35,12 @@ import dev.ander.alexet.ui.components.AnimatedVisibility
 import dev.ander.alexet.ui.components.Crossfade
 import dev.ander.alexet.ui.components.DialogIconBadge
 import dev.ander.alexet.ui.components.DialogMessageCard
+import dev.ander.alexet.ui.components.ExpressiveGroupCard
+import dev.ander.alexet.ui.components.animateColorAsState
 import dev.ander.alexet.ui.components.animateContentSize
+import dev.ander.alexet.ui.components.groupedItemPosition
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -126,7 +132,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
@@ -152,27 +157,28 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.TabletAndroid
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.BrightnessMedium
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -181,7 +187,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -205,6 +210,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.graphicsLayer
@@ -654,10 +663,13 @@ private fun MasterDetailSettingsLayout(
     onDraggingChanged: (Boolean) -> Unit,
 ) {
     val masterScrollState = listScrollState
+    val smartSearchAvailable = smartSearch != null
+    val smartModelReady = smartSearch?.status?.model is SmartSearch.ModelState.Ready
+    val backgroundAvailable = LocalBackgroundSettings.current != null
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Row(
             modifier = Modifier
@@ -665,7 +677,7 @@ private fun MasterDetailSettingsLayout(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
-            // LEWY PANEL: MASTER
+            // LEWY PANEL: MASTER (borderless tonal navigation rail/pane with full-pill selection)
             val jumpController = LocalSettingsJump.current
             SettingsCategoryList(
                 selectedCategory = selectedCategory,
@@ -675,6 +687,10 @@ private fun MasterDetailSettingsLayout(
                 onBack = onBack,
                 scrollState = masterScrollState,
                 settings = settings,
+                smartSearchAvailable = smartSearchAvailable,
+                smartModelReady = smartModelReady,
+                backgroundAvailable = backgroundAvailable,
+                isWidePane = true,
                 onOpenOption = { entry ->
                     onSelectCategory(entry.category)
                     jumpController?.jumpTo(entry.key)
@@ -682,193 +698,303 @@ private fun MasterDetailSettingsLayout(
                 modifier = Modifier
                     .width(340.dp)
                     .fillMaxHeight()
-                    .padding(start = 16.dp, top = 8.dp, end = 12.dp, bottom = 12.dp),
+                    .padding(start = 16.dp, top = 10.dp, end = 12.dp, bottom = 12.dp),
             )
 
-        // Subtelny pionowy separator
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .fillMaxHeight()
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        )
-
-        // PRAWY PANEL: DETAIL
-        // A page opened from a card (e.g. "Customize") covers only this pane.
-        val subPageSlot = remember { SettingsSubPageSlot() }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-        ) {
-        CompositionLocalProvider(LocalSettingsSubPageSlot provides subPageSlot) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 16.dp, top = 8.dp, end = 20.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Nagłówek kategorii po prawej stronie
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AnimatedContent(
-                    targetState = selectedCategory,
-                    transitionSpec = {
-                        if (targetState.ordinal > initialState.ordinal) {
-                            (slideInVertically(animationSpec = tween(220, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(animationSpec = tween(200))) togetherWith
-                                (slideOutVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)) { -it / 2 } + fadeOut(animationSpec = tween(150)))
-                        } else {
-                            (slideInVertically(animationSpec = tween(220, easing = FastOutSlowInEasing)) { -it / 2 } + fadeIn(animationSpec = tween(200))) togetherWith
-                                (slideOutVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(animationSpec = tween(150)))
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = "SettingsDetailTitleAnim",
-                ) { cat ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = stringResource(cat.titleRes),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            // Zawartość wybranej kategorii z płynną animacją przesunięcia góra/dół i niezależnym scrollem
-            AnimatedContent(
-                targetState = selectedCategory,
-                transitionSpec = {
-                    if (targetState.ordinal > initialState.ordinal) {
-                        (slideInVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(animationSpec = tween(220))) togetherWith
-                            (slideOutVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) { -it / 4 } + fadeOut(animationSpec = tween(160)))
-                    } else {
-                        (slideInVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { -it / 4 } + fadeIn(animationSpec = tween(220))) togetherWith
-                            (slideOutVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(animationSpec = tween(160)))
-                    }
-                },
+            // PRAWY PANEL: DETAIL inside a clean 28.dp rounded surface container (no 1.dp divider!)
+            val subPageSlot = remember { SettingsSubPageSlot() }
+            Surface(
+                shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                label = "SettingsDetailContentAnim",
-            ) { cat ->
-                val activeScroll = detailScrollStates[cat] ?: rememberScrollState()
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(activeScroll, enabled = !isDraggingActionCard)
-                        .padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    when (cat) {
-                        SettingsCategory.VIEW -> ViewSettingsSectionContent(
-                            settings = settings,
-                            foldable = foldable,
-                            showHeader = false,
-                            onContentViewMode = onContentViewMode,
-                            onExpandGrid = onExpandGrid,
-                            onFoldableFileColumns = onFoldableFileColumns,
-                            onPanelSplitPercent = onPanelSplitPercent,
-                            onAutoFoldSplitEnabled = onAutoFoldSplitEnabled,
-                            onFoldShowsFolders = onFoldShowsFolders,
-                            onDynamicSplit = onDynamicSplit,
-                            onFoldSplitAngleThreshold = onFoldSplitAngleThreshold,
-                            onShowFoldableSettings = onShowFoldableSettings,
-                            onShowFileNames = onShowFileNames,
-                            onGridColumns = onGridColumns,
-                            onFileColumns = onFileColumns,
-                            onVideoDurationFormat = onVideoDurationFormat,
-                            onScrollerEnabled = onScrollerEnabled,
-                            onScrollerOnRight = onScrollerOnRight,
-                            onScrollerSmooth = onScrollerSmooth,
-                            onShowPaneSplitHelp = onShowPaneSplitHelp,
-                        )
-                        SettingsCategory.FOLDERS -> FoldersSettingsSectionContent(
-                            settings = settings,
-                            albums = albums,
-                            allAlbums = allAlbums,
-                            showHeader = false,
-                            onShowAllFiles = onShowAllFiles,
-                            onShowOtherFileFolders = onShowOtherFileFolders,
-                            onHideRawFiles = onHideRawFiles,
-                            onHideFavoritesFolder = onHideFavoritesFolder,
-                            onMultiFolderMemory = onMultiFolderMemory,
-                            onRememberFolderScrollAcrossSessions = onRememberFolderScrollAcrossSessions,
-                            onNewContentScrollsToTop = onNewContentScrollsToTop,
-                            onShowNewpipeFolderDialog = onShowNewpipeFolderDialog,
-                            onShowFolderHelp = onShowFolderHelp,
-                        )
-                        SettingsCategory.SELECTION -> SelectionSettingsSectionContent(
-                            settings = settings,
-                            onFileSelectMode = onFileSelectMode,
-                            onOperationsFollowSelectionOrder = onOperationsFollowSelectionOrder,
-                            onSaveSelectionActionsConfig = onSaveSelectionActionsConfig,
-                            onToggleSelectionActionVisibility = onToggleSelectionActionVisibility,
-                            onDraggingChanged = onDraggingChanged,
-                        )
-                        SettingsCategory.VIEWING -> PlayerSettingsSectionContent(
-                            settings = settings,
-                            showHeader = false,
-                            onVideoDoubleClickToGallery = onVideoDoubleClickToGallery,
-                            onVideosOnlyInAlexet = onVideosOnlyInAlexet,
-                            onPlayerLikeExternal = onPlayerLikeExternal,
-                            onUpdatePlayerConfig = onUpdatePlayerConfig,
-                            onAutoplayGifs = onAutoplayGifs,
-                            onShowNavArrows = onShowNavArrows,
-                        )
-                        SettingsCategory.SEARCH -> SearchSettingsSectionContent(
-                            settings = settings,
-                            onSearchFilesFullScreen = onSearchFilesFullScreen,
-                            smartSearch = smartSearch,
-                        )
-                        SettingsCategory.PRIVACY -> PrivacySettingsSectionContent(
-                            settings = settings,
-                            albums = allAlbums,
-                            showHeader = false,
-                            onShowHidden = onShowHidden,
-                            onShowFolderHelp = onShowFolderHelp,
-                            onUpdateHiddenCover = onUpdateHiddenCover,
-                            onPickHiddenCoverImage = onPickHiddenCoverImage,
-                            onRandomizeFileNamesInPrivateFolders = onRandomizeFileNamesInPrivateFolders,
-                            onStripExifInPrivateFolders = onStripExifInPrivateFolders,
-                            onStripExifOnShare = onStripExifOnShare,
-                            onShowPrivatizedFoldersDialog = onShowPrivatizedFoldersDialog,
-                            onShowPrivacyHelp = onShowPrivacyHelp,
-                        )
-                        SettingsCategory.APP -> SystemSettingsSectionContent(
-                            settings = settings,
-                            debugLogging = settings.debugLogging,
-                            showHeader = false,
-                            onLightMode = onLightMode,
-                            onHighResThumbnails = onHighResThumbnails,
-                            onShowWallpaperResolutionsDialog = onShowWallpaperResolutionsDialog,
-                            onExportConfig = onExportConfig,
-                            onDebugLoggingChange = onDebugLoggingChange,
-                            onClearDebugLog = onClearDebugLog,
-                            onImportConfig = onImportConfig,
-                            onResetThumbnails = onResetThumbnails,
-                        )
+                    .fillMaxHeight()
+                    .padding(top = 12.dp, end = 16.dp, bottom = 12.dp),
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(
+                        LocalSettingsSubPageSlot provides subPageSlot,
+                        LocalSettingsCardColor provides MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            // Nagłówek kategorii po prawej stronie
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AnimatedContent(
+                                    targetState = selectedCategory,
+                                    transitionSpec = {
+                                        if (targetState.ordinal > initialState.ordinal) {
+                                            (slideInVertically(animationSpec = tween(220, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(animationSpec = tween(200))) togetherWith
+                                                (slideOutVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)) { -it / 2 } + fadeOut(animationSpec = tween(150)))
+                                        } else {
+                                            (slideInVertically(animationSpec = tween(220, easing = FastOutSlowInEasing)) { -it / 2 } + fadeIn(animationSpec = tween(200))) togetherWith
+                                                (slideOutVertically(animationSpec = tween(180, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(animationSpec = tween(150)))
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    label = "SettingsDetailTitleAnim",
+                                ) { cat ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        SettingsCategoryIconBadge(category = cat, size = 38.dp, iconSize = 20.dp)
+                                        Text(
+                                            text = stringResource(cat.titleRes),
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Zawartość wybranej kategorii z płynną animacją przesunięcia góra/dół i niezależnym scrollem
+                            AnimatedContent(
+                                targetState = selectedCategory,
+                                transitionSpec = {
+                                    if (targetState.ordinal > initialState.ordinal) {
+                                        (slideInVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(animationSpec = tween(220))) togetherWith
+                                            (slideOutVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) { -it / 4 } + fadeOut(animationSpec = tween(160)))
+                                    } else {
+                                        (slideInVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { -it / 4 } + fadeIn(animationSpec = tween(220))) togetherWith
+                                            (slideOutVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(animationSpec = tween(160)))
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                label = "SettingsDetailContentAnim",
+                            ) { cat ->
+                                val activeScroll = detailScrollStates[cat] ?: rememberScrollState()
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(activeScroll, enabled = !isDraggingActionCard)
+                                        .padding(vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    when (cat) {
+                                        SettingsCategory.VIEW -> ViewSettingsSectionContent(
+                                            settings = settings,
+                                            foldable = foldable,
+                                            showHeader = false,
+                                            onContentViewMode = onContentViewMode,
+                                            onExpandGrid = onExpandGrid,
+                                            onFoldableFileColumns = onFoldableFileColumns,
+                                            onPanelSplitPercent = onPanelSplitPercent,
+                                            onAutoFoldSplitEnabled = onAutoFoldSplitEnabled,
+                                            onFoldShowsFolders = onFoldShowsFolders,
+                                            onDynamicSplit = onDynamicSplit,
+                                            onFoldSplitAngleThreshold = onFoldSplitAngleThreshold,
+                                            onShowFoldableSettings = onShowFoldableSettings,
+                                            onShowFileNames = onShowFileNames,
+                                            onGridColumns = onGridColumns,
+                                            onFileColumns = onFileColumns,
+                                            onVideoDurationFormat = onVideoDurationFormat,
+                                            onScrollerEnabled = onScrollerEnabled,
+                                            onScrollerOnRight = onScrollerOnRight,
+                                            onScrollerSmooth = onScrollerSmooth,
+                                            onShowPaneSplitHelp = onShowPaneSplitHelp,
+                                        )
+                                        SettingsCategory.FOLDERS -> FoldersSettingsSectionContent(
+                                            settings = settings,
+                                            albums = albums,
+                                            allAlbums = allAlbums,
+                                            showHeader = false,
+                                            onShowAllFiles = onShowAllFiles,
+                                            onShowOtherFileFolders = onShowOtherFileFolders,
+                                            onHideRawFiles = onHideRawFiles,
+                                            onHideFavoritesFolder = onHideFavoritesFolder,
+                                            onMultiFolderMemory = onMultiFolderMemory,
+                                            onRememberFolderScrollAcrossSessions = onRememberFolderScrollAcrossSessions,
+                                            onNewContentScrollsToTop = onNewContentScrollsToTop,
+                                            onShowNewpipeFolderDialog = onShowNewpipeFolderDialog,
+                                            onShowFolderHelp = onShowFolderHelp,
+                                        )
+                                        SettingsCategory.SELECTION -> SelectionSettingsSectionContent(
+                                            settings = settings,
+                                            onFileSelectMode = onFileSelectMode,
+                                            onOperationsFollowSelectionOrder = onOperationsFollowSelectionOrder,
+                                            onSaveSelectionActionsConfig = onSaveSelectionActionsConfig,
+                                            onToggleSelectionActionVisibility = onToggleSelectionActionVisibility,
+                                            onDraggingChanged = onDraggingChanged,
+                                        )
+                                        SettingsCategory.VIEWING -> PlayerSettingsSectionContent(
+                                            settings = settings,
+                                            showHeader = false,
+                                            onVideoDoubleClickToGallery = onVideoDoubleClickToGallery,
+                                            onVideosOnlyInAlexet = onVideosOnlyInAlexet,
+                                            onPlayerLikeExternal = onPlayerLikeExternal,
+                                            onUpdatePlayerConfig = onUpdatePlayerConfig,
+                                            onAutoplayGifs = onAutoplayGifs,
+                                            onShowNavArrows = onShowNavArrows,
+                                        )
+                                        SettingsCategory.SEARCH -> SearchSettingsSectionContent(
+                                            settings = settings,
+                                            onSearchFilesFullScreen = onSearchFilesFullScreen,
+                                            smartSearch = smartSearch,
+                                        )
+                                        SettingsCategory.PRIVACY -> PrivacySettingsSectionContent(
+                                            settings = settings,
+                                            albums = allAlbums,
+                                            showHeader = false,
+                                            onShowHidden = onShowHidden,
+                                            onShowFolderHelp = onShowFolderHelp,
+                                            onUpdateHiddenCover = onUpdateHiddenCover,
+                                            onPickHiddenCoverImage = onPickHiddenCoverImage,
+                                            onRandomizeFileNamesInPrivateFolders = onRandomizeFileNamesInPrivateFolders,
+                                            onStripExifInPrivateFolders = onStripExifInPrivateFolders,
+                                            onStripExifOnShare = onStripExifOnShare,
+                                            onShowPrivatizedFoldersDialog = onShowPrivatizedFoldersDialog,
+                                            onShowPrivacyHelp = onShowPrivacyHelp,
+                                        )
+                                        SettingsCategory.APP -> SystemSettingsSectionContent(
+                                            settings = settings,
+                                            debugLogging = settings.debugLogging,
+                                            showHeader = false,
+                                            onLightMode = onLightMode,
+                                            onHighResThumbnails = onHighResThumbnails,
+                                            onShowWallpaperResolutionsDialog = onShowWallpaperResolutionsDialog,
+                                            onExportConfig = onExportConfig,
+                                            onDebugLoggingChange = onDebugLoggingChange,
+                                            onClearDebugLog = onClearDebugLog,
+                                            onImportConfig = onImportConfig,
+                                            onResetThumbnails = onResetThumbnails,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                }
+                            }
+                        }
+                        subPageSlot.page?.invoke()
                     }
                 }
             }
-        }
-        }
-        subPageSlot.page?.invoke()
         }
     }
 }
+
+/** Distinct, harmonious M3 tonal icon circle per Settings category (Dynamic Color safe). */
+@Composable
+private fun SettingsCategoryIconBadge(
+    category: SettingsCategory,
+    selected: Boolean = false,
+    size: Dp = 44.dp,
+    iconSize: Dp = 22.dp,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val (container, tint) = if (selected) {
+        scheme.primary to scheme.onPrimary
+    } else {
+        when (category) {
+            SettingsCategory.VIEW -> scheme.primaryContainer to scheme.onPrimaryContainer
+            SettingsCategory.FOLDERS -> scheme.secondaryContainer to scheme.onSecondaryContainer
+            SettingsCategory.SELECTION -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+            SettingsCategory.VIEWING -> scheme.primary.copy(alpha = 0.16f) to scheme.primary
+            SettingsCategory.SEARCH -> scheme.tertiary.copy(alpha = 0.18f) to scheme.tertiary
+            SettingsCategory.PRIVACY -> scheme.secondary.copy(alpha = 0.18f) to scheme.secondary
+            SettingsCategory.APP -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+        }
+    }
+    Surface(
+        shape = CircleShape,
+        color = container,
+        modifier = Modifier.size(size),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = category.icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(iconSize),
+            )
+        }
+    }
+}
+
+/** Full pill M3 Expressive search bar with visible theme-colored cursor in Light and Dark mode. */
+@Composable
+private fun SettingsSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 18.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = stringResource(R.string.search),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.settings_search_hint),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.settings_clear_search),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**
- * Settings categories with search, as cards: the left pane of the wide layout, and the first
- * screen on a phone (a category opens on its own screen there).
+ * Settings categories with search, as borderless M3 Expressive grouped cards: the left pane
+ * of the wide layout (full-pill active selection), and the main scrolling list on a phone.
  */
 @Composable
 private fun SettingsCategoryList(
@@ -879,178 +1005,141 @@ private fun SettingsCategoryList(
     onBack: () -> Unit,
     scrollState: ScrollState,
     settings: AppSettings,
+    smartSearchAvailable: Boolean,
+    smartModelReady: Boolean,
+    backgroundAvailable: Boolean,
+    isWidePane: Boolean,
     onOpenOption: (SettingsSearchEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val masterScrollState = scrollState
-            Column(
-                modifier = modifier,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // Nagłówek panelu lewego
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.navigate_up),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.settings),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-
-            // Pigułka wyszukiwania
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = stringResource(R.string.search),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.settings_search_hint),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchQueryChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onSearchQueryChange("") },
-                            modifier = Modifier.size(24.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.settings_clear_search),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
+    val query = normalizeForSearch(searchQuery.trim())
+    // Every option's words, read and normalized once per language, not on each keystroke.
+    val searchContext = LocalContext.current
+    val searchConfiguration = LocalConfiguration.current
+    val searchTexts = remember(searchConfiguration) {
+        settingsSearchEntries.associateWith { entry -> settingsSearchText(searchContext, entry) }
+    }
+    val visibleEntries = buildList {
+        for (cat in SettingsCategory.values()) {
+            val options = if (query.isEmpty()) {
+                emptyList()
+            } else {
+                settingsSearchEntries.filter { entry ->
+                    entry.category == cat &&
+                        entry.isVisible(settings, smartSearchAvailable, smartModelReady, backgroundAvailable) &&
+                        searchTexts.getValue(entry).contains(query)
                 }
             }
+            val categoryFits = query.isEmpty() ||
+                normalizeForSearch(stringResource(cat.titleRes)).contains(query) ||
+                normalizeForSearch(stringResource(cat.subtitleFor(settings))).contains(query)
+            if (categoryFits || options.isNotEmpty()) {
+                add(cat to options)
+            }
+        }
+    }
 
-            // Lista kategorii (zaokrąglone pigułki z aktywnym stanem)
-            Column(
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (isWidePane) {
+            // Wide master pane header
+            Row(
                 modifier = Modifier
-                    .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(masterScrollState),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .heightIn(min = 52.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val query = normalizeForSearch(searchQuery.trim())
-                // Every option's words, read and normalized once per language, not on each keystroke.
-                val searchContext = LocalContext.current
-                val searchConfiguration = LocalConfiguration.current
-                val searchTexts = remember(searchConfiguration) {
-                    settingsSearchEntries.associateWith { entry -> settingsSearchText(searchContext, entry) }
+                FilledTonalIconButton(
+                    onClick = onBack,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.navigate_up),
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
-                var shownCategories = 0
-                for (cat in SettingsCategory.values()) {
-                    // While searching: categories whose name fits or that have options that fit,
-                    // with those options under the category card.
-                    val options = if (query.isEmpty()) {
-                        emptyList()
-                    } else {
-                        settingsSearchEntries.filter { entry ->
-                            entry.category == cat && entry.visible(settings) && searchTexts.getValue(entry).contains(query)
-                        }
-                    }
-                    val categoryFits = query.isEmpty() ||
-                        normalizeForSearch(stringResource(cat.titleRes)).contains(query) ||
-                        normalizeForSearch(stringResource(cat.subtitleFor(settings))).contains(query)
-                    if (categoryFits || options.isNotEmpty()) {
-                        shownCategories++
+                Text(
+                    text = stringResource(R.string.settings),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            SettingsSearchBar(query = searchQuery, onQueryChange = onSearchQueryChange)
+        }
+
+        val listContent: @Composable ColumnScope.() -> Unit = {
+            if (!isWidePane) {
+                SettingsSearchBar(
+                    query = searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    modifier = Modifier.padding(bottom = 14.dp),
+                )
+            }
+
+            if (visibleEntries.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    DialogIconBadge(icon = Icons.Rounded.SearchOff, highlighted = false, modifier = Modifier.size(56.dp))
+                    Text(
+                        text = stringResource(R.string.settings_search_no_results),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if (isWidePane) {
+                // Wide master pane: full-pill secondaryContainer active selection on surfaceContainer
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    visibleEntries.forEach { (cat, options) ->
                         val isSelected = cat == selectedCategory
+                        val pillColor by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                            label = "wideCategoryPillColor",
+                        )
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            tonalElevation = if (isSelected) 3.dp else 1.dp,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable { onSelectCategory(cat) },
+                            onClick = { onSelectCategory(cat) },
+                            shape = CircleShape,
+                            color = pillColor,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.size(42.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = cat.icon,
-                                            contentDescription = null,
-                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                            else MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                    }
-                                }
+                                SettingsCategoryIconBadge(category = cat, selected = isSelected, size = 42.dp, iconSize = 20.dp)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = stringResource(cat.titleRes),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = stringResource(cat.subtitleFor(settings)),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
@@ -1060,65 +1149,125 @@ private fun SettingsCategoryList(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 24.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    .padding(start = 20.dp, top = 4.dp, bottom = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(AlexetDesignTokens.GroupItemGap),
                             ) {
-                                for (entry in options) {
-                                    SettingsSearchResult(entry = entry, onClick = { onOpenOption(entry) })
+                                options.forEachIndexed { idx, entry ->
+                                    SettingsSearchResult(
+                                        entry = entry,
+                                        position = groupedItemPosition(idx, options.size),
+                                        onClick = { onOpenOption(entry) },
+                                    )
                                 }
                             }
                         }
                     }
                 }
-                if (shownCategories == 0) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SearchOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(36.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_search_no_results),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            } else {
+                // Phone Pixel Settings grouped card stack: 24.dp outer / 6.dp inner, 2.dp gap, borderless
+                val useUnifiedStack = query.isEmpty()
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(if (useUnifiedStack) AlexetDesignTokens.GroupItemGap else 10.dp),
+                ) {
+                    visibleEntries.forEachIndexed { index, (cat, options) ->
+                        val cardPosition = if (useUnifiedStack) {
+                            groupedItemPosition(index, visibleEntries.size)
+                        } else {
+                            dev.ander.alexet.ui.components.GroupedItemPosition.SOLO
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ExpressiveGroupCard(
+                                position = cardPosition,
+                                containerColor = settingsCardColor(),
+                                onClick = { onSelectCategory(cat) },
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 74.dp)
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    SettingsCategoryIconBadge(category = cat, size = 44.dp, iconSize = 22.dp)
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(cat.titleRes),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = stringResource(cat.subtitleFor(settings)),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            if (options.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(AlexetDesignTokens.GroupItemGap),
+                                ) {
+                                    options.forEachIndexed { optIdx, entry ->
+                                        SettingsSearchResult(
+                                            entry = entry,
+                                            position = groupedItemPosition(optIdx, options.size),
+                                            onClick = { onOpenOption(entry) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Stopka panelu Master
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxWidth(),
+            // App footer
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = "Alexet Gallery",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_version_full, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(R.string.settings_version_full, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(scrollState),
+            content = listContent,
+        )
+    }
 }
 
 /** Words the search compares with: the option's name, description and extra words. */
@@ -1129,24 +1278,27 @@ private fun settingsSearchText(context: android.content.Context, entry: Settings
     return normalizeForSearch(parts.joinToString(" "))
 }
 
-/** A found option under its category card: name and a short description; tap opens it. */
+/** A found option under its category card: borderless grouped card; tap opens it. */
 @Composable
-private fun SettingsSearchResult(entry: SettingsSearchEntry, onClick: () -> Unit) {
+private fun SettingsSearchResult(
+    entry: SettingsSearchEntry,
+    position: dev.ander.alexet.ui.components.GroupedItemPosition,
+    onClick: () -> Unit,
+) {
     val summary = entry.summaryRes?.let { stringResource(it) }
         ?: entry.extraRes.map { stringResource(it) }.joinToString(" · ").ifEmpty { null }
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+    ExpressiveGroupCard(
+        position = position,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        outerRadius = 18.dp,
+        innerRadius = 6.dp,
+        onClick = onClick,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .heightIn(min = 54.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1267,11 +1419,50 @@ private fun PhoneSettingsLayout(
         openCategory = null
     }
 
+    val canvasColor = settingsCanvasColor()
+    val smartSearchAvailable = smartSearch != null
+    val smartModelReady = smartSearch?.status?.model is SmartSearch.ModelState.Ready
+    val backgroundAvailable = LocalBackgroundSettings.current != null
+
     val categoryList: @Composable () -> Unit = {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.surface,
-        ) {
+        val listBarBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(listBarBehavior.nestedScrollConnection),
+            containerColor = canvasColor,
+            topBar = {
+                LargeTopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.settings),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
+                    navigationIcon = {
+                        FilledTonalIconButton(
+                            onClick = onBack,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            modifier = Modifier.padding(start = 8.dp).size(42.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.navigate_up),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    },
+                    scrollBehavior = listBarBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = canvasColor,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
+                )
+            },
+        ) { padding ->
             SettingsCategoryList(
                 // Nothing is "selected" on a phone list: a category opens on its own screen. The
                 // choice is still kept, so the unfolded layout shows that category.
@@ -1285,6 +1476,10 @@ private fun PhoneSettingsLayout(
                 onBack = onBack,
                 scrollState = listScrollState,
                 settings = settings,
+                smartSearchAvailable = smartSearchAvailable,
+                smartModelReady = smartModelReady,
+                backgroundAvailable = backgroundAvailable,
+                isWidePane = false,
                 onOpenOption = { entry ->
                     onSelectCategory(entry.category)
                     openCategoryScreen(entry.category)
@@ -1292,9 +1487,8 @@ private fun PhoneSettingsLayout(
                 },
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 12.dp),
+                    .padding(padding)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
     }
@@ -1328,138 +1522,154 @@ private fun PhoneSettingsLayout(
         // through while both screens are faded during the switch.
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+            .background(canvasColor),
         label = "PhoneSettingsScreenAnim",
     ) { open ->
         if (open == null) {
             categoryList()
         } else {
+            val detailBarBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
             Box(modifier = Modifier.fillMaxSize()) {
-                    Scaffold(
-                        topBar = {
-                            TopAppBar(
-                                title = {
-                                    Text(
-                                        text = stringResource(open.titleRes),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
+                Scaffold(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(detailBarBehavior.nestedScrollConnection),
+                    topBar = {
+                        MediumTopAppBar(
+                            title = {
+                                Text(
+                                    text = stringResource(open.titleRes),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            navigationIcon = {
+                                FilledTonalIconButton(
+                                    onClick = { openCategory = null },
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    modifier = Modifier.padding(start = 8.dp).size(42.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = stringResource(R.string.navigate_up),
+                                        modifier = Modifier.size(22.dp),
                                     )
-                                },
-                                navigationIcon = {
-                                    IconButton(onClick = { openCategory = null }) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                            contentDescription = stringResource(R.string.navigate_up),
-                                        )
-                                    }
-                                },
-                                colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                ),
+                                }
+                            },
+                            scrollBehavior = detailBarBehavior,
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = canvasColor,
+                                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                        )
+                    },
+                    containerColor = canvasColor,
+                ) { padding ->
+                    val cat = open
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                            .verticalScroll(scrollStates.getValue(cat), enabled = !isDraggingActionCard)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        when (cat) {
+                            SettingsCategory.VIEW -> ViewSettingsSectionContent(
+                                settings = settings,
+                                foldable = foldable,
+                                showHeader = false,
+                                onContentViewMode = onContentViewMode,
+                                onExpandGrid = onExpandGrid,
+                                onFoldableFileColumns = onFoldableFileColumns,
+                                onPanelSplitPercent = onPanelSplitPercent,
+                                onAutoFoldSplitEnabled = onAutoFoldSplitEnabled,
+                                onFoldShowsFolders = onFoldShowsFolders,
+                                onDynamicSplit = onDynamicSplit,
+                                onFoldSplitAngleThreshold = onFoldSplitAngleThreshold,
+                                onShowFoldableSettings = onShowFoldableSettings,
+                                onShowFileNames = onShowFileNames,
+                                onGridColumns = onGridColumns,
+                                onFileColumns = onFileColumns,
+                                onVideoDurationFormat = onVideoDurationFormat,
+                                onScrollerEnabled = onScrollerEnabled,
+                                onScrollerOnRight = onScrollerOnRight,
+                                onScrollerSmooth = onScrollerSmooth,
+                                onShowPaneSplitHelp = onShowPaneSplitHelp,
                             )
-                        },
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ) { padding ->
-                        val cat = open
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(padding)
-                                .verticalScroll(scrollStates.getValue(cat), enabled = !isDraggingActionCard)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            when (cat) {
-                                SettingsCategory.VIEW -> ViewSettingsSectionContent(
-                                    settings = settings,
-                                    foldable = foldable,
-                                    showHeader = false,
-                                    onContentViewMode = onContentViewMode,
-                                    onExpandGrid = onExpandGrid,
-                                    onFoldableFileColumns = onFoldableFileColumns,
-                                    onPanelSplitPercent = onPanelSplitPercent,
-                                    onAutoFoldSplitEnabled = onAutoFoldSplitEnabled,
-                                    onFoldShowsFolders = onFoldShowsFolders,
-                                    onDynamicSplit = onDynamicSplit,
-                                    onFoldSplitAngleThreshold = onFoldSplitAngleThreshold,
-                                    onShowFoldableSettings = onShowFoldableSettings,
-                                    onShowFileNames = onShowFileNames,
-                                    onGridColumns = onGridColumns,
-                                    onFileColumns = onFileColumns,
-                                    onVideoDurationFormat = onVideoDurationFormat,
-                                    onScrollerEnabled = onScrollerEnabled,
-                                    onScrollerOnRight = onScrollerOnRight,
-                                    onScrollerSmooth = onScrollerSmooth,
-                                    onShowPaneSplitHelp = onShowPaneSplitHelp,
-                                )
-                                SettingsCategory.FOLDERS -> FoldersSettingsSectionContent(
-                                    settings = settings,
-                                    albums = albums,
-                                    allAlbums = allAlbums,
-                                    showHeader = false,
-                                    onShowAllFiles = onShowAllFiles,
-                                    onShowOtherFileFolders = onShowOtherFileFolders,
-                                    onHideRawFiles = onHideRawFiles,
-                                    onHideFavoritesFolder = onHideFavoritesFolder,
-                                    onMultiFolderMemory = onMultiFolderMemory,
-                                    onRememberFolderScrollAcrossSessions = onRememberFolderScrollAcrossSessions,
-                                    onNewContentScrollsToTop = onNewContentScrollsToTop,
-                                    onShowNewpipeFolderDialog = onShowNewpipeFolderDialog,
-                                    onShowFolderHelp = onShowFolderHelp,
-                                )
-                                SettingsCategory.SELECTION -> SelectionSettingsSectionContent(
-                                    settings = settings,
-                                    onFileSelectMode = onFileSelectMode,
-                                    onOperationsFollowSelectionOrder = onOperationsFollowSelectionOrder,
-                                    onSaveSelectionActionsConfig = onSaveSelectionActionsConfig,
-                                    onToggleSelectionActionVisibility = onToggleSelectionActionVisibility,
-                                    onDraggingChanged = onDraggingChanged,
-                                )
-                                SettingsCategory.VIEWING -> PlayerSettingsSectionContent(
-                                    settings = settings,
-                                    showHeader = false,
-                                    onVideoDoubleClickToGallery = onVideoDoubleClickToGallery,
-                                    onVideosOnlyInAlexet = onVideosOnlyInAlexet,
-                                    onPlayerLikeExternal = onPlayerLikeExternal,
-                                    onUpdatePlayerConfig = onUpdatePlayerConfig,
-                                    onAutoplayGifs = onAutoplayGifs,
-                                    onShowNavArrows = onShowNavArrows,
-                                )
-                                SettingsCategory.SEARCH -> SearchSettingsSectionContent(
-                                    settings = settings,
-                                    onSearchFilesFullScreen = onSearchFilesFullScreen,
-                                    smartSearch = smartSearch,
-                                )
-                                SettingsCategory.PRIVACY -> PrivacySettingsSectionContent(
-                                    settings = settings,
-                                    albums = allAlbums,
-                                    showHeader = false,
-                                    onShowHidden = onShowHidden,
-                                    onShowFolderHelp = onShowFolderHelp,
-                                    onUpdateHiddenCover = onUpdateHiddenCover,
-                                    onPickHiddenCoverImage = onPickHiddenCoverImage,
-                                    onRandomizeFileNamesInPrivateFolders = onRandomizeFileNamesInPrivateFolders,
-                                    onStripExifInPrivateFolders = onStripExifInPrivateFolders,
-                                    onStripExifOnShare = onStripExifOnShare,
-                                    onShowPrivatizedFoldersDialog = onShowPrivatizedFoldersDialog,
-                                    onShowPrivacyHelp = onShowPrivacyHelp,
-                                )
-                                SettingsCategory.APP -> SystemSettingsSectionContent(
-                                    settings = settings,
-                                    debugLogging = settings.debugLogging,
-                                    showHeader = false,
-                                    onLightMode = onLightMode,
-                                    onHighResThumbnails = onHighResThumbnails,
-                                    onShowWallpaperResolutionsDialog = onShowWallpaperResolutionsDialog,
-                                    onExportConfig = onExportConfig,
-                                    onDebugLoggingChange = onDebugLoggingChange,
-                                    onClearDebugLog = onClearDebugLog,
-                                    onImportConfig = onImportConfig,
-                                    onResetThumbnails = onResetThumbnails,
-                                )
-                            }
+                            SettingsCategory.FOLDERS -> FoldersSettingsSectionContent(
+                                settings = settings,
+                                albums = albums,
+                                allAlbums = allAlbums,
+                                showHeader = false,
+                                onShowAllFiles = onShowAllFiles,
+                                onShowOtherFileFolders = onShowOtherFileFolders,
+                                onHideRawFiles = onHideRawFiles,
+                                onHideFavoritesFolder = onHideFavoritesFolder,
+                                onMultiFolderMemory = onMultiFolderMemory,
+                                onRememberFolderScrollAcrossSessions = onRememberFolderScrollAcrossSessions,
+                                onNewContentScrollsToTop = onNewContentScrollsToTop,
+                                onShowNewpipeFolderDialog = onShowNewpipeFolderDialog,
+                                onShowFolderHelp = onShowFolderHelp,
+                            )
+                            SettingsCategory.SELECTION -> SelectionSettingsSectionContent(
+                                settings = settings,
+                                onFileSelectMode = onFileSelectMode,
+                                onOperationsFollowSelectionOrder = onOperationsFollowSelectionOrder,
+                                onSaveSelectionActionsConfig = onSaveSelectionActionsConfig,
+                                onToggleSelectionActionVisibility = onToggleSelectionActionVisibility,
+                                onDraggingChanged = onDraggingChanged,
+                            )
+                            SettingsCategory.VIEWING -> PlayerSettingsSectionContent(
+                                settings = settings,
+                                showHeader = false,
+                                onVideoDoubleClickToGallery = onVideoDoubleClickToGallery,
+                                onVideosOnlyInAlexet = onVideosOnlyInAlexet,
+                                onPlayerLikeExternal = onPlayerLikeExternal,
+                                onUpdatePlayerConfig = onUpdatePlayerConfig,
+                                onAutoplayGifs = onAutoplayGifs,
+                                onShowNavArrows = onShowNavArrows,
+                            )
+                            SettingsCategory.SEARCH -> SearchSettingsSectionContent(
+                                settings = settings,
+                                onSearchFilesFullScreen = onSearchFilesFullScreen,
+                                smartSearch = smartSearch,
+                            )
+                            SettingsCategory.PRIVACY -> PrivacySettingsSectionContent(
+                                settings = settings,
+                                albums = allAlbums,
+                                showHeader = false,
+                                onShowHidden = onShowHidden,
+                                onShowFolderHelp = onShowFolderHelp,
+                                onUpdateHiddenCover = onUpdateHiddenCover,
+                                onPickHiddenCoverImage = onPickHiddenCoverImage,
+                                onRandomizeFileNamesInPrivateFolders = onRandomizeFileNamesInPrivateFolders,
+                                onStripExifInPrivateFolders = onStripExifInPrivateFolders,
+                                onStripExifOnShare = onStripExifOnShare,
+                                onShowPrivatizedFoldersDialog = onShowPrivatizedFoldersDialog,
+                                onShowPrivacyHelp = onShowPrivacyHelp,
+                            )
+                            SettingsCategory.APP -> SystemSettingsSectionContent(
+                                settings = settings,
+                                debugLogging = settings.debugLogging,
+                                showHeader = false,
+                                onLightMode = onLightMode,
+                                onHighResThumbnails = onHighResThumbnails,
+                                onShowWallpaperResolutionsDialog = onShowWallpaperResolutionsDialog,
+                                onExportConfig = onExportConfig,
+                                onDebugLoggingChange = onDebugLoggingChange,
+                                onClearDebugLog = onClearDebugLog,
+                                onImportConfig = onImportConfig,
+                                onResetThumbnails = onResetThumbnails,
+                            )
                         }
+                        Spacer(Modifier.height(16.dp))
                     }
+                }
             }
         }
     }
@@ -1476,6 +1686,7 @@ private val TabletViewOptionKeys = setOf(
     R.string.settings_file_columns_label,
     R.string.pane_split_title,
     R.string.dynamic_split_title,
+    R.string.fold_shows_folders_title,
     R.string.auto_fold_split_title,
     R.string.fold_split_angle_title,
 )
@@ -1510,37 +1721,38 @@ private fun ViewSettingsSectionContent(
             icon = Icons.Rounded.GridView,
         )
     }
-    SettingsCardContainer {
-        // Phone and tablet tabs (this device first), each with its own options and the shared ones.
-        // Without the two-panel options (no foldable, switch below off) there is only the phone.
-        val wideNow = foldable.showListDetail || LocalConfiguration.current.screenWidthDp >= 600
-        var chosenDevice by rememberSaveable { mutableStateOf(if (wideNow) PreviewDevice.TABLET else PreviewDevice.PHONE) }
-        val previewDevice = if (settings.extraViewSettingsShown) chosenDevice else PreviewDevice.PHONE
-        // A search result in the other tab opens that tab.
-        val jumpKey = LocalSettingsJump.current?.target?.key
-        LaunchedEffect(jumpKey) {
-            if (jumpKey == null) return@LaunchedEffect
-            if (jumpKey in TabletViewOptionKeys) {
-                chosenDevice = PreviewDevice.TABLET
-            } else if (jumpKey in PhoneViewOptionKeys) {
-                chosenDevice = PreviewDevice.PHONE
-            }
+    // Phone and tablet tabs (this device first): without two-panel options there is only the phone.
+    val wideNow = foldable.showListDetail || LocalConfiguration.current.screenWidthDp >= 600
+    var chosenDevice by rememberSaveable { mutableStateOf(if (wideNow) PreviewDevice.TABLET else PreviewDevice.PHONE) }
+    val previewDevice = if (settings.extraViewSettingsShown) chosenDevice else PreviewDevice.PHONE
+    // A search result in the other tab opens that tab.
+    val jumpKey = LocalSettingsJump.current?.target?.key
+    LaunchedEffect(jumpKey) {
+        if (jumpKey == null) return@LaunchedEffect
+        if (jumpKey in TabletViewOptionKeys) {
+            chosenDevice = PreviewDevice.TABLET
+        } else if (jumpKey in PhoneViewOptionKeys) {
+            chosenDevice = PreviewDevice.PHONE
         }
-        // Files' columns as that device shows them.
-        val previewFileColumns = if (previewDevice == PreviewDevice.TABLET) settings.foldableFileColumns else settings.fileColumns
-        val modePhonePreview: @Composable (ContentViewMode) -> Unit = { mode ->
-            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                PhoneFlowPreview(
-                    folderColumns = settings.gridColumns,
-                    fileColumns = settings.fileColumns,
-                    mode = mode,
-                    expandColumns = settings.expandColumns,
-                    expandRows = settings.expandRows,
-                    width = maxHeight * 0.56f,
-                    height = maxHeight,
-                )
-            }
+    }
+    // Files' columns as that device shows them.
+    val previewFileColumns = if (previewDevice == PreviewDevice.TABLET) settings.foldableFileColumns else settings.fileColumns
+    val modePhonePreview: @Composable (ContentViewMode) -> Unit = { mode ->
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            PhoneFlowPreview(
+                folderColumns = settings.gridColumns,
+                fileColumns = settings.fileColumns,
+                mode = mode,
+                expandColumns = settings.expandColumns,
+                expandRows = settings.expandRows,
+                width = maxHeight * 0.56f,
+                height = maxHeight,
+            )
         }
+    }
+
+    // 1. Layout & device
+    SettingsGroupSection(R.string.settings_section_layout) {
         SettingsSwitchRow(
             title = stringResource(R.string.show_foldable_settings_title),
             modifier = Modifier.settingsSearchTarget(R.string.show_foldable_settings_title),
@@ -1562,64 +1774,90 @@ private fun ViewSettingsSectionContent(
             },
         )
         val tabbed = settings.extraViewSettingsShown
-        if (tabbed) Spacer(Modifier.height(12.dp)) else SettingsItemDivider(startIndent = 0.dp)
-        // One frame holds the tabs and every option they switch, so it shows where those start and end.
-        val frameShape = RoundedCornerShape(16.dp)
-        Column(
-            modifier = if (!tabbed) Modifier.fillMaxWidth() else Modifier
-                .fillMaxWidth()
-                .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), frameShape)
-                .clip(frameShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerLow),
-        ) {
         if (tabbed) {
-            // Tabs, not an option: the phone's and the tablet's settings are two pages of this card.
+            Spacer(Modifier.height(10.dp))
+            // Sleek borderless M3 Expressive pill segmented device switcher (replaces heavy PrimaryTabRow frame)
             val devices = listOf(
                 Triple(PreviewDevice.PHONE, R.string.view_preview_phone, Icons.Rounded.PhoneAndroid),
                 Triple(PreviewDevice.TABLET, R.string.view_preview_tablet, Icons.Rounded.TabletAndroid),
             )
             val deviceLabel = stringResource(R.string.view_preview_device)
-            androidx.compose.material3.PrimaryTabRow(
-                selectedTabIndex = devices.indexOfFirst { it.first == chosenDevice }.coerceAtLeast(0),
-                // A tinted strip: the frame's header.
-                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                modifier = Modifier.semantics { contentDescription = deviceLabel },
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(horizontal = 4.dp)
+                    .semantics { contentDescription = deviceLabel },
             ) {
-                devices.forEach { (device, label, icon) ->
-                    androidx.compose.material3.Tab(
-                        selected = chosenDevice == device,
-                        onClick = { chosenDevice = device },
-                        text = { Text(stringResource(label), fontWeight = FontWeight.SemiBold) },
-                        icon = { Icon(icon, contentDescription = null) },
-                        selectedContentColor = MaterialTheme.colorScheme.primary,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        Column(if (tabbed) Modifier.padding(horizontal = 10.dp, vertical = 12.dp) else Modifier) {
-        // Two-panel options: the tablet tab.
-        if (previewDevice == PreviewDevice.TABLET) {
-            Column(modifier = Modifier.settingsSearchTarget(R.string.content_view_title)) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .fillMaxSize()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.content_view_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f),
-                    )
+                    devices.forEach { (device, label, icon) ->
+                        val isSelected = chosenDevice == device
+                        val pillBg by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            label = "deviceTabBg",
+                        )
+                        val pillFg by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            label = "deviceTabFg",
+                        )
+                        Surface(
+                            onClick = { chosenDevice = device },
+                            shape = CircleShape,
+                            color = pillBg,
+                            contentColor = pillFg,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = stringResource(label),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
+            }
+            Spacer(Modifier.height(10.dp))
+        } else {
+            SettingsItemDivider()
+        }
+
+        // Two-panel options: the tablet tab.
+        if (previewDevice == PreviewDevice.TABLET) {
+            Column(
+                modifier = Modifier
+                    .settingsSearchTarget(R.string.content_view_title)
+                    .padding(horizontal = 4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.content_view_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
                 // 3 Tryby widoku składaka jako Kafelki (Tiles)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     // 1. Ostatnio otwarte
@@ -1703,7 +1941,7 @@ private fun ViewSettingsSectionContent(
                     FoldableModeTile(
                         selected = settings.contentViewMode == ContentViewMode.CLICK_DRAG,
                         title = stringResource(R.string.content_view_click_drag),
-                        badge = "Multi",
+                        badge = stringResource(R.string.settings_preview_multi),
                         onClick = { onContentViewMode(ContentViewMode.CLICK_DRAG) },
                         modifier = Modifier
                             .weight(1f)
@@ -1757,16 +1995,17 @@ private fun ViewSettingsSectionContent(
                 exit = fadeOut(animationSpec = tween(150)) + shrinkVertically(animationSpec = tween(150)),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
-                    modifier = Modifier.settingsSearchTarget(R.string.expand_grid_size)
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .settingsSearchTarget(R.string.expand_grid_size)
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 4.dp),
+                        .padding(top = 10.dp, bottom = 4.dp),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(
@@ -1788,32 +2027,32 @@ private fun ViewSettingsSectionContent(
                                 )
                             }
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primaryContainer,
                                 modifier = Modifier.padding(start = 8.dp),
                             ) {
                                 Text(
                                     text = "${settings.expandColumns} ${stringResource(R.string.grid_size_times)} ${settings.expandRows}",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.tabular(),
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                 )
                             }
                         }
                         HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            thickness = 1.dp,
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
                                     text = stringResource(R.string.settings_columns_label),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
@@ -1834,10 +2073,10 @@ private fun ViewSettingsSectionContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
                                     text = stringResource(R.string.settings_rows_label),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
@@ -1863,20 +2102,21 @@ private fun ViewSettingsSectionContent(
                 exit = fadeOut(animationSpec = tween(150)) + shrinkVertically(animationSpec = tween(150)),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
-                    modifier = Modifier.settingsSearchTarget(R.string.settings_file_columns_label)
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .settingsSearchTarget(R.string.settings_file_columns_label)
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 4.dp),
+                        .padding(top = 10.dp, bottom = 4.dp),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
                                 text = stringResource(R.string.settings_file_columns_label),
                                 style = MaterialTheme.typography.titleSmall,
@@ -1904,44 +2144,46 @@ private fun ViewSettingsSectionContent(
                 enter = fadeIn(animationSpec = tween(220)) + expandVertically(animationSpec = tween(220)),
                 exit = fadeOut(animationSpec = tween(150)) + shrinkVertically(animationSpec = tween(150)),
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    SettingsItemDivider(startIndent = 0.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsItemDivider()
 
                     // Changes only when the yes/no answer changes, not on every degree of the hinge.
                     val threshold = settings.foldSplitAngleThreshold
                     val isBook by remember(foldable, threshold) {
                         androidx.compose.runtime.derivedStateOf { foldable.isBentBook(threshold) }
                     }
-                    Column(modifier = Modifier.settingsSearchTarget(R.string.pane_split_title)) {
+                    Column(
+                        modifier = Modifier
+                            .settingsSearchTarget(R.string.pane_split_title)
+                            .padding(horizontal = 4.dp),
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 2.dp),
+                                .padding(top = 2.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = stringResource(R.string.pane_split_title),
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f),
                             )
                             IconButton(
                                 onClick = onShowPaneSplitHelp,
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Info,
                                     contentDescription = stringResource(R.string.pane_split_title),
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
 
-                        // R1: Rich PanelSplitPreviewTile styled identically to FoldableModeTile
+                        // R1: Rich PanelSplitPreviewTile styled cohesively with FoldableModeTile
                         PanelSplitPreviewTile(
                             panelSplitPercent = settings.panelSplitPercent,
                             isBookMode = isBook && settings.autoFoldSplitEnabled,
@@ -1959,14 +2201,14 @@ private fun ViewSettingsSectionContent(
                             contentAlignment = Alignment.Center,
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                                modifier = Modifier.height(48.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp),
                                 ) {
                                     IconButton(
                                         onClick = {
@@ -1975,7 +2217,7 @@ private fun ViewSettingsSectionContent(
                                             onPanelSplitPercent(next)
                                         },
                                         enabled = settings.panelSplitPercent > 10,
-                                        modifier = Modifier.size(38.dp),
+                                        modifier = Modifier.size(40.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Remove,
@@ -1989,12 +2231,12 @@ private fun ViewSettingsSectionContent(
                                         } else {
                                             "${settings.panelSplitPercent}% / ${100 - settings.panelSplitPercent}%"
                                         },
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleMedium.tabular(),
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary,
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier
-                                            .widthIn(min = 96.dp)
+                                            .widthIn(min = 100.dp)
                                             .padding(horizontal = 8.dp),
                                     )
                                     IconButton(
@@ -2004,7 +2246,7 @@ private fun ViewSettingsSectionContent(
                                             onPanelSplitPercent(next)
                                         },
                                         enabled = settings.panelSplitPercent < 90,
-                                        modifier = Modifier.size(38.dp),
+                                        modifier = Modifier.size(40.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Add,
@@ -2016,6 +2258,8 @@ private fun ViewSettingsSectionContent(
                             }
                         }
                     }
+
+                    SettingsItemDivider()
 
                     // 50/50 until a folder opens on the right; an animation, so light mode turns it off.
                     SettingsSwitchRow(
@@ -2030,6 +2274,7 @@ private fun ViewSettingsSectionContent(
 
                     // Fold options: only on a foldable (they never apply elsewhere).
                     if (settings.foldOnlySettingsShown) {
+                        SettingsItemDivider()
                         // Folding with a folder open: the outer screen shows the folders.
                         SettingsSwitchRow(
                             title = stringResource(R.string.fold_shows_folders_title),
@@ -2040,6 +2285,7 @@ private fun ViewSettingsSectionContent(
                             icon = Icons.Rounded.GridView,
                             preview = { OptionPreview(OptionPreviewKind.FOLD_SHOWS_FOLDERS, active = settings.foldShowsFolders) },
                         )
+                        SettingsItemDivider()
                         // R13 controls:
                         SettingsSwitchRow(
                             title = stringResource(R.string.auto_fold_split_title),
@@ -2052,16 +2298,17 @@ private fun ViewSettingsSectionContent(
                         )
                         AnimatedVisibility(visible = settings.autoFoldSplitEnabled) {
                             Row(
-                                modifier = Modifier.settingsSearchTarget(R.string.fold_split_angle_title)
+                                modifier = Modifier
+                                    .settingsSearchTarget(R.string.fold_split_angle_title)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                     Text(
                                         text = stringResource(R.string.fold_split_angle_title),
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = FontWeight.Medium,
                                     )
                                     Text(
@@ -2081,87 +2328,32 @@ private fun ViewSettingsSectionContent(
                     }
                 }
             }
-
-            SettingsItemDivider(startIndent = 0.dp)
-        }
-
-        // Siatka miniatur i etykiety
-        // The picture on the left shows the chosen look: tiles with or without their names.
-        SettingsSwitchRow(
-            title = stringResource(R.string.show_file_names),
-            body = stringResource(R.string.show_file_names_body),
-            checked = settings.showFileNames,
-            onCheckedChange = onShowFileNames,
-            modifier = Modifier.settingsSearchTarget(R.string.show_file_names),
-            preview = { OptionPreview(OptionPreviewKind.FILE_NAMES, active = settings.showFileNames) },
-        )
-        SettingsItemDivider()
-        Row(
-            modifier = Modifier.settingsSearchTarget(R.string.grid_columns)
-                .fillMaxWidth()
-                .padding(vertical = 6.dp, horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        } else {
+            // The phone tab only: a tablet uses the file pane's columns.
             Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                MiniLayoutPreview(
-                    device = previewDevice,
-                    folderColumns = settings.gridColumns,
-                    fileColumns = previewFileColumns,
-                    focus = PreviewFocus.FOLDERS,
-                    showNames = settings.showFileNames,
-                    infoTitle = R.string.grid_columns,
-                    infoBody = R.string.preview_info_grid_columns,
-                )
-                Column {
-                    Text(
-                        text = stringResource(R.string.grid_columns),
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = stringResource(R.string.grid_columns_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            SettingsCompactStepper(
-                value = settings.gridColumns,
-                range = 1..30,
-                onValueChange = onGridColumns,
-            )
-        }
-        // The phone tab only: a tablet uses the file pane's columns.
-        if (previewDevice == PreviewDevice.PHONE) {
-            SettingsItemDivider()
-            Row(
-                modifier = Modifier.settingsSearchTarget(R.string.file_columns_title)
+                modifier = Modifier
+                    .settingsSearchTarget(R.string.file_columns_title)
                     .fillMaxWidth()
-                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                    .padding(vertical = 8.dp, horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    // On a tablet the foldable count is used: this one stands dimmed there.
-                    MiniLayoutPreview(
-                        device = previewDevice,
-                        folderColumns = settings.gridColumns,
-                        fileColumns = if (previewDevice == PreviewDevice.TABLET) settings.foldableFileColumns else settings.fileColumns,
-                        focus = PreviewFocus.FILES,
-                        showNames = settings.showFileNames,
-                        infoTitle = R.string.file_columns_title,
-                        infoBody = R.string.preview_info_file_columns,
-                        dimFocus = previewDevice == PreviewDevice.TABLET,
-                    )
+                    Box(modifier = Modifier.width(56.dp), contentAlignment = Alignment.Center) {
+                        MiniLayoutPreview(
+                            device = previewDevice,
+                            folderColumns = settings.gridColumns,
+                            fileColumns = settings.fileColumns,
+                            focus = PreviewFocus.FILES,
+                            showNames = settings.showFileNames,
+                            infoTitle = R.string.file_columns_title,
+                            infoBody = R.string.preview_info_file_columns,
+                        )
+                    }
                     Column {
                         Text(
                             text = stringResource(R.string.file_columns_title),
@@ -2182,14 +2374,68 @@ private fun ViewSettingsSectionContent(
                 )
             }
         }
-        }
-        }
-        // End of the tabs' frame: below are the options shared by both.
-        if (tabbed) Spacer(Modifier.height(12.dp)) else SettingsItemDivider()
-        Column(
-            modifier = Modifier.settingsSearchTarget(R.string.video_duration_format_title)
+    }
+
+    // 2. Grid & labels (shared across both Phone and Tablet!)
+    SettingsGroupSection(R.string.settings_section_grid_labels) {
+        SettingsSwitchRow(
+            title = stringResource(R.string.show_file_names),
+            body = stringResource(R.string.show_file_names_body),
+            checked = settings.showFileNames,
+            onCheckedChange = onShowFileNames,
+            modifier = Modifier.settingsSearchTarget(R.string.show_file_names),
+            preview = { OptionPreview(OptionPreviewKind.FILE_NAMES, active = settings.showFileNames) },
+        )
+        SettingsItemDivider()
+        Row(
+            modifier = Modifier
+                .settingsSearchTarget(R.string.grid_columns)
                 .fillMaxWidth()
-                .padding(vertical = 6.dp, horizontal = 4.dp),
+                .padding(vertical = 8.dp, horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(modifier = Modifier.width(56.dp), contentAlignment = Alignment.Center) {
+                    MiniLayoutPreview(
+                        device = previewDevice,
+                        folderColumns = settings.gridColumns,
+                        fileColumns = previewFileColumns,
+                        focus = PreviewFocus.FOLDERS,
+                        showNames = settings.showFileNames,
+                        infoTitle = R.string.grid_columns,
+                        infoBody = R.string.preview_info_grid_columns,
+                    )
+                }
+                Column {
+                    Text(
+                        text = stringResource(R.string.grid_columns),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = stringResource(R.string.grid_columns_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            SettingsCompactStepper(
+                value = settings.gridColumns,
+                range = 1..30,
+                onValueChange = onGridColumns,
+            )
+        }
+        SettingsItemDivider()
+        Column(
+            modifier = Modifier
+                .settingsSearchTarget(R.string.video_duration_format_title)
+                .fillMaxWidth()
+                .padding(vertical = 8.dp, horizontal = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -2226,9 +2472,10 @@ private fun ViewSettingsSectionContent(
                 onSelect = onVideoDurationFormat,
             )
         }
-        SettingsItemDivider()
+    }
 
-        // Przewijanie (Scroller):
+    // 3. Fast scroller
+    SettingsGroupSection(R.string.settings_section_scroller) {
         SettingsSwitchRow(
             title = stringResource(R.string.scroller_enabled_title),
             modifier = Modifier.settingsSearchTarget(R.string.scroller_enabled_title),
@@ -2244,26 +2491,24 @@ private fun ViewSettingsSectionContent(
             exit = fadeOut(animationSpec = tween(150)) + shrinkVertically(animationSpec = tween(150)),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                SettingsItemDivider()
                 Column(
-                    modifier = Modifier.settingsSearchTarget(R.string.scroller_position_title),
+                    modifier = Modifier
+                        .settingsSearchTarget(R.string.scroller_position_title)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.scroller_position_title),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(bottom = 2.dp, start = 4.dp),
                     )
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         ScrollerPreviewTile(
@@ -2284,11 +2529,13 @@ private fun ViewSettingsSectionContent(
                         )
                     }
                 }
+                SettingsItemDivider()
                 // How the grid follows the handle: smoothly or a whole row at a time.
                 Column(
-                    modifier = Modifier.settingsSearchTarget(R.string.scroller_smooth_title)
+                    modifier = Modifier
+                        .settingsSearchTarget(R.string.scroller_smooth_title)
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                        .padding(vertical = 8.dp, horizontal = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
@@ -2326,10 +2573,11 @@ private fun ViewSettingsSectionContent(
                 }
             }
         }
+    }
 
-        // Tło: zdjęcie zamiast koloru pod folderami i plikami.
-        LocalBackgroundSettings.current?.let { backgroundUi ->
-            SettingsItemDivider()
+    // 4. Appearance (Background sub-page)
+    LocalBackgroundSettings.current?.let { backgroundUi ->
+        SettingsGroupSection(R.string.settings_section_appearance) {
             var showBackground by rememberSaveable { mutableStateOf(false) }
             SettingsActionRow(
                 title = stringResource(R.string.background_title),
@@ -2348,7 +2596,6 @@ private fun ViewSettingsSectionContent(
 /** "AI search": the switch, the model file, the photo index and the model's licenses. */
 @Composable
 private fun SmartSearchSettingsCard(settings: AppSettings, ui: SmartSearchSettingsUi) {
-    val context = LocalContext.current
     val status = ui.status
     val model = status.model
     val scope = rememberCoroutineScope()
@@ -2365,7 +2612,7 @@ private fun SmartSearchSettingsCard(settings: AppSettings, ui: SmartSearchSettin
     val ringStyle = aiEffects.style(AiEffect.SETTINGS_RING)
     val ringStrength = rememberTimedGlow(ringTrigger, ringStyle.durationMs)
     val ringShown by remember(ringStrength) { androidx.compose.runtime.derivedStateOf { ringStrength.value > 0f } }
-    SettingsCardContainer {
+    SettingsGroupSection(R.string.smart_search_title) {
         SettingsSwitchRow(
             title = stringResource(R.string.smart_search_title),
             modifier = Modifier
@@ -2375,7 +2622,7 @@ private fun SmartSearchSettingsCard(settings: AppSettings, ui: SmartSearchSettin
                         Modifier.aiGlowHalo(
                             colors = aiColors(aiEffects, AiEffect.SETTINGS_RING),
                             style = ringStyle,
-                            cornerRadius = 12.dp,
+                            cornerRadius = 16.dp,
                             phase = rememberAiPhase(ringStyle.speed, periodMs = 2_000),
                             strength = { ringStrength.value },
                             glow = 10.dp,
@@ -2411,7 +2658,7 @@ private fun SmartSearchSettingsCard(settings: AppSettings, ui: SmartSearchSettin
                 ui.onAiEffects { it.copy(preset = preset) }
                 if (preset == AiEffectsPreset.CUSTOM) showAiEffects = true
             },
-            modifier = Modifier.padding(start = 52.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
         )
         if (aiEffects.preset == AiEffectsPreset.CUSTOM) {
             SettingsActionRow(
@@ -2488,7 +2735,7 @@ private fun SmartSearchSettingsCard(settings: AppSettings, ui: SmartSearchSettin
                 ),
                 selected = settings.smartIndexScope,
                 onSelect = ui.onIndexScope,
-                modifier = Modifier.padding(start = 52.dp, top = 4.dp, bottom = 4.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
             )
             if (settings.smartIndexScope != SmartIndexScope.ALL) {
                 val exclude = settings.smartIndexScope == SmartIndexScope.ALL_EXCEPT
@@ -2527,11 +2774,12 @@ private fun SmartSearchSettingsCard(settings: AppSettings, ui: SmartSearchSettin
     confirmRes?.let { res ->
         AlertDialog(
             onDismissRequest = { confirmRes = null },
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteForever,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                DialogIconBadge(
+                    icon = Icons.Rounded.DeleteForever,
+                    isDestructive = true,
                 )
             },
             text = {
@@ -2541,15 +2789,22 @@ private fun SmartSearchSettingsCard(settings: AppSettings, ui: SmartSearchSettin
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmRes = null
-                    if (res == R.string.smart_model_remove_confirm) ui.onRemoveModel() else ui.onClearIndex()
-                }) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                Button(
+                    onClick = {
+                        confirmRes = null
+                        if (res == R.string.smart_model_remove_confirm) ui.onRemoveModel() else ui.onClearIndex()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(stringResource(R.string.delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmRes = null }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { confirmRes = null }, shape = CircleShape) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -2597,17 +2852,18 @@ private fun FoldersSettingsSectionContent(
             icon = Icons.Rounded.Folder,
         )
     }
-    SettingsCardContainer {
-        // Pliki inne niż zdjęcia i filmy
+    // 1. File filtering
+    SettingsGroupSection(R.string.settings_section_file_filtering) {
         SettingsSwitchRow(
             title = stringResource(R.string.show_all_files_title),
             modifier = Modifier.settingsSearchTarget(R.string.show_all_files_title),
             body = stringResource(R.string.show_all_files_body),
             checked = settings.showAllFiles,
             onCheckedChange = onShowAllFiles,
-            icon = Icons.Rounded.InsertDriveFile,
+            icon = Icons.AutoMirrored.Rounded.InsertDriveFile,
             preview = { OptionPreview(OptionPreviewKind.ALL_FILES, active = settings.showAllFiles) },
         )
+        SettingsItemDivider()
         SettingsSwitchRow(
             title = stringResource(R.string.show_other_file_folders_title),
             modifier = Modifier.settingsSearchTarget(R.string.show_other_file_folders_title),
@@ -2617,6 +2873,7 @@ private fun FoldersSettingsSectionContent(
             icon = Icons.Rounded.FolderOpen,
             preview = { OptionPreview(OptionPreviewKind.OTHER_FILE_FOLDERS, active = settings.showOtherFileFolders) },
         )
+        SettingsItemDivider()
         SettingsSwitchRow(
             title = stringResource(R.string.hide_raw_files_title),
             modifier = Modifier.settingsSearchTarget(R.string.hide_raw_files_title),
@@ -2626,10 +2883,10 @@ private fun FoldersSettingsSectionContent(
             icon = Icons.Rounded.HideImage,
             preview = { OptionPreview(OptionPreviewKind.HIDE_RAW, active = settings.hideRawFiles) },
         )
+    }
 
-        SettingsItemDivider()
-
-        // Ukrywanie folderu Ulubione
+    // 2. Visibility & scrolling
+    SettingsGroupSection(R.string.settings_section_folder_behavior) {
         SettingsSwitchRow(
             title = stringResource(R.string.hide_favorites_folder),
             modifier = Modifier.settingsSearchTarget(R.string.hide_favorites_folder),
@@ -2640,34 +2897,23 @@ private fun FoldersSettingsSectionContent(
             preview = { OptionPreview(OptionPreviewKind.HIDE_FAVORITES, active = settings.hideFavoritesFolder) },
         )
 
-        SettingsItemDivider()
-
         if (settings.extraViewSettingsShown) {
+            SettingsItemDivider()
             // Pamięć otwartych paneli (multiFolderMemory)
             Column(
-                modifier = Modifier.settingsSearchTarget(R.string.multi_folder_memory_title)
+                modifier = Modifier
+                    .settingsSearchTarget(R.string.multi_folder_memory_title)
                     .fillMaxWidth()
-                    .padding(vertical = 6.dp, horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(38.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Dashboard,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                    Box(modifier = Modifier.width(56.dp), contentAlignment = Alignment.Center) {
+                        DialogIconBadge(icon = Icons.Rounded.Dashboard, highlighted = true)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -2692,11 +2938,9 @@ private fun FoldersSettingsSectionContent(
                     onSelect = onMultiFolderMemory,
                 )
             }
-
-            SettingsItemDivider()
         }
 
-        // Zapamiętywanie pozycji przewijania w folderach
+        SettingsItemDivider()
         SettingsSwitchRow(
             title = stringResource(R.string.remember_folder_scroll),
             modifier = Modifier.settingsSearchTarget(R.string.remember_folder_scroll),
@@ -2708,8 +2952,6 @@ private fun FoldersSettingsSectionContent(
         )
 
         SettingsItemDivider()
-
-        // Nowa zawartość przenosi na górę widoku
         SettingsSwitchRow(
             title = stringResource(R.string.new_content_scrolls_to_top),
             modifier = Modifier.settingsSearchTarget(R.string.new_content_scrolls_to_top),
@@ -2719,10 +2961,10 @@ private fun FoldersSettingsSectionContent(
             icon = Icons.Rounded.ArrowUpward,
             preview = { OptionPreview(OptionPreviewKind.NEW_CONTENT_TOP, active = settings.newContentScrollsToTop) },
         )
+    }
 
-        SettingsItemDivider()
-
-        // Folder pobrań NewPipe: nowe pliki widać od razu
+    // 3. Downloads
+    SettingsGroupSection(R.string.settings_section_downloads) {
         val newpipePath = settings.newpipeFolderRelativePath.trim().trim('/')
         val newpipeAlbum = (albums + allAlbums).firstOrNull { album ->
             album.relativePath.trim().trim('/').equals(newpipePath, ignoreCase = true)
@@ -2763,7 +3005,8 @@ private fun PrivacySettingsSectionContent(
             icon = Icons.Rounded.Security,
         )
     }
-    SettingsCardContainer {
+    // 1. Vault & hidden folders
+    SettingsGroupSection(R.string.settings_section_vault_hidden) {
         // Skarbiec AES-GCM (.enc): the private folders, by name only (nothing of their contents).
         val privateNames = remember(albums) { albums.filter { it.isSecure }.map { it.name }.distinct().sortedBy { it.lowercase() } }
         SettingsActionRow(
@@ -2807,9 +3050,10 @@ private fun PrivacySettingsSectionContent(
                 onBack = onBack,
             )
         }
+    }
 
-        SettingsItemDivider()
-
+    // 2. Privacy & metadata (Name mixer & EXIF)
+    SettingsGroupSection(R.string.settings_section_anonymize_exif) {
         // Mikser nazw (lista wybranych folderów)
         SettingsActionRow(
             title = stringResource(R.string.privatized_folders_title),
@@ -2881,8 +3125,8 @@ private fun PlayerSettingsSectionContent(
             icon = Icons.Rounded.PlayCircle,
         )
     }
-    SettingsCardContainer {
-        // Autoodtwarzanie GIF
+    // 1. Media & playback
+    SettingsGroupSection(R.string.settings_section_playback) {
         SettingsSwitchRow(
             title = stringResource(R.string.autoplay_gifs),
             modifier = Modifier.settingsSearchTarget(R.string.autoplay_gifs),
@@ -2895,7 +3139,6 @@ private fun PlayerSettingsSectionContent(
 
         SettingsItemDivider()
 
-        // Strzałki nawigacyjne
         SettingsSwitchRow(
             title = stringResource(R.string.nav_arrows_title),
             modifier = Modifier.settingsSearchTarget(R.string.nav_arrows_title),
@@ -2908,7 +3151,6 @@ private fun PlayerSettingsSectionContent(
 
         SettingsItemDivider()
 
-        // Filmy tylko w Alexecie: a tapped video never goes to another app.
         SettingsSwitchRow(
             title = stringResource(R.string.videos_only_in_alexet),
             modifier = Modifier.settingsSearchTarget(R.string.videos_only_in_alexet),
@@ -2920,7 +3162,6 @@ private fun PlayerSettingsSectionContent(
 
         SettingsItemDivider()
 
-        // Odtwarzacz jak zewnetrzny: plays at once, a sideways swipe seeks, settings kept.
         SettingsSwitchRow(
             title = stringResource(R.string.player_like_external),
             modifier = Modifier.settingsSearchTarget(R.string.player_like_external),
@@ -2930,10 +3171,8 @@ private fun PlayerSettingsSectionContent(
             icon = Icons.Rounded.SmartDisplay,
         )
 
-        SettingsItemDivider()
-
-        // Podwójne kliknięcie -> odtwarzacz Alexet (nothing to choose while every tap opens it)
         if (!settings.videosOnlyInAlexet) {
+            SettingsItemDivider()
             SettingsSwitchRow(
                 title = stringResource(R.string.video_double_click_gallery),
                 modifier = Modifier.settingsSearchTarget(R.string.video_double_click_gallery),
@@ -2943,11 +3182,10 @@ private fun PlayerSettingsSectionContent(
                 icon = Icons.Rounded.PlayCircle,
                 preview = { PlayerOptionPreview(PlayerPreviewKind.DOUBLE_CLICK_PLAYER, active = settings.videoDoubleClickToGallery) },
             )
-
-            SettingsItemDivider()
         }
 
-        // Obraz w obrazie (przycisk w odtwarzaczu)
+        SettingsItemDivider()
+
         SettingsSwitchRow(
             title = stringResource(R.string.pip_title),
             modifier = Modifier.settingsSearchTarget(R.string.pip_title),
@@ -2962,7 +3200,6 @@ private fun PlayerSettingsSectionContent(
 
         SettingsItemDivider()
 
-        // Odtwarzanie w tle
         SettingsSwitchRow(
             title = stringResource(R.string.background_play_title),
             modifier = Modifier.settingsSearchTarget(R.string.background_play_title),
@@ -2974,18 +3211,10 @@ private fun PlayerSettingsSectionContent(
             icon = Icons.Rounded.Headphones,
             preview = { PlayerOptionPreview(PlayerPreviewKind.BACKGROUND_PLAY, active = settings.playerConfig.autoBackgroundPlay) },
         )
+    }
 
-        SettingsItemDivider()
-
-        Text(
-            text = stringResource(R.string.player_gestures_section_title),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
-        )
-
-        // Gesty głośności
+    // 2. Player gestures
+    SettingsGroupSection(R.string.player_gestures_section_title) {
         SettingsSwitchRow(
             title = stringResource(R.string.player_volume_gesture_title),
             modifier = Modifier.settingsSearchTarget(R.string.player_volume_gesture_title),
@@ -3000,7 +3229,6 @@ private fun PlayerSettingsSectionContent(
 
         SettingsItemDivider()
 
-        // Gesty jasności
         SettingsSwitchRow(
             title = stringResource(R.string.player_brightness_gesture_title),
             modifier = Modifier.settingsSearchTarget(R.string.player_brightness_gesture_title),
@@ -3015,7 +3243,6 @@ private fun PlayerSettingsSectionContent(
 
         SettingsItemDivider()
 
-        // Przyspieszenie przytrzymaniem
         SettingsSwitchRow(
             title = stringResource(R.string.player_long_press_speed_title),
             modifier = Modifier.settingsSearchTarget(R.string.player_long_press_speed_title),
@@ -3042,13 +3269,14 @@ private fun PlayerSettingsSectionContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = stringResource(R.string.player_long_press_speed_selector),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 SettingsSegmentedRow(
                     options = listOf(
@@ -3069,7 +3297,6 @@ private fun PlayerSettingsSectionContent(
 
         SettingsItemDivider()
 
-        // Przewijanie dwukrotnym stuknięciem
         SettingsSwitchRow(
             title = stringResource(R.string.player_double_tap_seek_title),
             modifier = Modifier.settingsSearchTarget(R.string.player_double_tap_seek_title),
@@ -3096,13 +3323,14 @@ private fun PlayerSettingsSectionContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = stringResource(R.string.player_double_tap_seek_selector),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 SettingsSegmentedRow(
                     options = listOf(
@@ -3120,19 +3348,19 @@ private fun PlayerSettingsSectionContent(
                 )
             }
         }
+    }
 
-        SettingsItemDivider()
-
-        // Czas ukrywania kontrolek
+    // 3. Controls & SponsorBlock
+    SettingsGroupSection(R.string.settings_section_controls_skip) {
         Column(
-            modifier = Modifier.settingsSearchTarget(R.string.player_auto_hide_selector)
+            modifier = Modifier
+                .settingsSearchTarget(R.string.player_auto_hide_selector)
                 .fillMaxWidth()
-                .padding(vertical = 4.dp),
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 4.dp, bottom = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -3143,7 +3371,7 @@ private fun PlayerSettingsSectionContent(
                 )
                 Text(
                     text = stringResource(R.string.player_auto_hide_selector),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -3202,26 +3430,28 @@ private fun SelectionSettingsSectionContent(
     onToggleSelectionActionVisibility: (SelectionAction) -> Unit,
     onDraggingChanged: (Boolean) -> Unit,
 ) {
-    SettingsCardContainer {
-        // Styl zaznaczania na siatce (Prostokąt / Liniowy)
+    // 1. Selection behavior
+    SettingsGroupSection(R.string.settings_section_selection_behavior) {
         Column(
-            modifier = Modifier.settingsSearchTarget(R.string.settings_select_style_label)
+            modifier = Modifier
+                .settingsSearchTarget(R.string.settings_select_style_label)
                 .fillMaxWidth()
-                .padding(vertical = 4.dp),
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 OptionPreview(
                     OptionPreviewKind.SELECT_STYLE,
                     active = true,
                     linearSelect = settings.fileSelectMode == FileSelectMode.LINEAR,
                 )
-                Spacer(Modifier.width(14.dp))
                 Text(
                     text = stringResource(R.string.settings_select_style_label),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -3239,7 +3469,6 @@ private fun SelectionSettingsSectionContent(
 
         SettingsItemDivider()
 
-        // Kolejność operacji wg zaznaczenia
         SettingsSwitchRow(
             title = stringResource(R.string.operations_follow_selection_order),
             modifier = Modifier.settingsSearchTarget(R.string.operations_follow_selection_order),
@@ -3250,27 +3479,27 @@ private fun SelectionSettingsSectionContent(
             icon = Icons.AutoMirrored.Rounded.Sort,
             preview = { OptionPreview(OptionPreviewKind.SELECTION_ORDER, active = settings.operationsFollowSelectionOrder) },
         )
+    }
 
-        SettingsItemDivider()
-
-        // Karty akcji paska (Drag & Drop)
-        Row(
-            modifier = Modifier.settingsSearchTarget(R.string.action_cards_order).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+    // 2. Action bar & menu
+    SettingsGroupSection(R.string.settings_section_action_bar) {
+        Column(
+            modifier = Modifier
+                .settingsSearchTarget(R.string.action_cards_order)
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.action_cards_order),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = stringResource(R.string.action_cards_order_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = stringResource(R.string.action_cards_order),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.action_cards_order_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         ActionCardsConfigSection(
             barSlots = settings.barActionSlots,
@@ -3291,8 +3520,7 @@ private fun SearchSettingsSectionContent(
     onSearchFilesFullScreen: (Boolean) -> Unit,
     smartSearch: SmartSearchSettingsUi?,
 ) {
-    SettingsCardContainer {
-        // Pełnoekranowe wyszukiwanie plików
+    SettingsGroupSection(R.string.settings_section_file_search) {
         SettingsSwitchRow(
             title = stringResource(R.string.search_files_fullscreen),
             modifier = Modifier.settingsSearchTarget(R.string.search_files_fullscreen),
@@ -3304,7 +3532,6 @@ private fun SearchSettingsSectionContent(
         )
     }
     if (smartSearch != null) {
-        Spacer(Modifier.height(12.dp))
         SmartSearchSettingsCard(settings, smartSearch)
     }
 }
@@ -3329,8 +3556,8 @@ private fun SystemSettingsSectionContent(
             icon = Icons.Rounded.SaveAlt,
         )
     }
-    SettingsCardContainer {
-        // Tryb lekki
+    // 1. Performance & display
+    SettingsGroupSection(R.string.settings_section_performance) {
         SettingsSwitchRow(
             title = stringResource(R.string.light_mode_title),
             modifier = Modifier.settingsSearchTarget(R.string.light_mode_title),
@@ -3340,7 +3567,6 @@ private fun SystemSettingsSectionContent(
             icon = Icons.Rounded.Speed,
         )
         SettingsItemDivider()
-        // Miniatury
         SettingsSwitchRow(
             title = stringResource(R.string.thumbnails_high_res_title),
             modifier = Modifier.settingsSearchTarget(R.string.thumbnails_high_res_title),
@@ -3352,8 +3578,6 @@ private fun SystemSettingsSectionContent(
         )
         if (settings.foldOnlySettingsShown) {
             SettingsItemDivider()
-
-            // Rozdzielczości tapet
             val wallpaperResSubtitle = if (settings.customWallpaperFoldedWidth > 0 || settings.customWallpaperUnfoldedWidth > 0) {
                 stringResource(R.string.wallpaper_res_custom_label) + ": " +
                     "${settings.customWallpaperFoldedWidth}×${settings.customWallpaperFoldedHeight} / " +
@@ -3372,9 +3596,17 @@ private fun SystemSettingsSectionContent(
                 onClick = onShowWallpaperResolutionsDialog,
             )
         }
-        SettingsItemDivider()
-        DuplicatesSettingsRow()
-        SettingsItemDivider()
+    }
+
+    // 2. Tools
+    if (LocalAppTools.current != null) {
+        SettingsGroupSection(R.string.settings_section_tools) {
+            DuplicatesSettingsRow()
+        }
+    }
+
+    // 3. Backup & library
+    SettingsGroupSection(R.string.settings_section_backup_library) {
         SettingsActionRow(
             title = stringResource(R.string.config_export),
             modifier = Modifier.settingsSearchTarget(R.string.config_export),
@@ -3396,14 +3628,20 @@ private fun SystemSettingsSectionContent(
         if (confirmRescan) {
             AlertDialog(
                 onDismissRequest = { confirmRescan = false },
+                shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 icon = {
-                    Icon(
-                        imageVector = Icons.Rounded.RestartAlt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
+                    DialogIconBadge(
+                        icon = Icons.Rounded.RestartAlt,
+                        isDestructive = true,
                     )
                 },
-                title = { Text(stringResource(R.string.rescan_confirm_title)) },
+                title = {
+                    Text(
+                        text = stringResource(R.string.rescan_confirm_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                },
                 text = {
                     DialogMessageCard(
                         text = stringResource(R.string.rescan_confirm_body),
@@ -3411,13 +3649,20 @@ private fun SystemSettingsSectionContent(
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        confirmRescan = false
-                        onResetThumbnails()
-                    }) { Text(stringResource(R.string.rescan_confirm_start), color = MaterialTheme.colorScheme.error) }
+                    Button(
+                        onClick = {
+                            confirmRescan = false
+                            onResetThumbnails()
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                    ) { Text(stringResource(R.string.rescan_confirm_start)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { confirmRescan = false }) { Text(stringResource(R.string.cancel)) }
+                    TextButton(onClick = { confirmRescan = false }, shape = CircleShape) { Text(stringResource(R.string.cancel)) }
                 },
             )
         }
@@ -3429,24 +3674,42 @@ private fun SystemSettingsSectionContent(
             onClick = { confirmRescan = true },
             isDestructive = true,
         )
-        SettingsItemDivider()
-        UpdatesSettingsRows(settings)
-        SettingsItemDivider()
+    }
+
+    // 4. Updates
+    if (LocalAppTools.current != null) {
+        SettingsGroupSection(R.string.settings_section_updates) {
+            UpdatesSettingsRows(settings)
+        }
+    }
+
+    // 5. Diagnostics
+    SettingsGroupSection(R.string.settings_section_diagnostics) {
         var confirmDebugLogging by remember { mutableStateOf(false) }
         if (confirmDebugLogging) {
             AlertDialog(
                 onDismissRequest = { confirmDebugLogging = false },
-                icon = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
-                title = { Text(stringResource(R.string.debug_logging_confirm_title)) },
+                shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                icon = { DialogIconBadge(icon = Icons.Rounded.BugReport, highlighted = true) },
+                title = {
+                    Text(
+                        text = stringResource(R.string.debug_logging_confirm_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                },
                 text = { DialogMessageCard(text = stringResource(R.string.debug_logging_confirm_body)) },
                 confirmButton = {
-                    TextButton(onClick = {
-                        confirmDebugLogging = false
-                        onDebugLoggingChange(true)
-                    }) { Text(stringResource(R.string.debug_logging_enable)) }
+                    Button(
+                        onClick = {
+                            confirmDebugLogging = false
+                            onDebugLoggingChange(true)
+                        },
+                        shape = CircleShape,
+                    ) { Text(stringResource(R.string.debug_logging_enable)) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { confirmDebugLogging = false }) { Text(stringResource(R.string.cancel)) }
+                    TextButton(onClick = { confirmDebugLogging = false }, shape = CircleShape) { Text(stringResource(R.string.cancel)) }
                 },
             )
         }
@@ -3472,21 +3735,40 @@ private fun SystemSettingsSectionContent(
 }
 
 @Composable
+private fun SettingsGroupSection(
+    @StringRes titleRes: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(titleRes),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 14.dp, top = 2.dp),
+        )
+        SettingsCardContainer(content = content)
+    }
+}
+
+@Composable
 private fun SettingsCardContainer(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 1.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(AlexetDesignTokens.GroupOuterCorner),
+        color = settingsCardColor(),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             content = content,
         )
     }
@@ -3503,35 +3785,22 @@ private fun SettingsSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 4.dp),
+            .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-            modifier = Modifier.size(32.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
+        DialogIconBadge(icon = icon, highlighted = true, modifier = Modifier.size(34.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
         if (onInfoClick != null) {
             IconButton(
                 onClick = onInfoClick,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(40.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Info,
@@ -3547,11 +3816,12 @@ private fun SettingsSectionHeader(
 @Composable
 internal fun SettingsItemDivider(
     modifier: Modifier = Modifier,
-    startIndent: Dp = 52.dp,
+    startIndent: Dp = 12.dp,
 ) {
     HorizontalDivider(
-        modifier = modifier.padding(start = startIndent, top = 8.dp, bottom = 8.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+        modifier = modifier.padding(start = startIndent, end = 12.dp, top = 4.dp, bottom = 4.dp),
+        thickness = 1.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
     )
 }
 
@@ -3581,9 +3851,10 @@ internal fun SettingsSwitchRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(vertical = 8.dp, horizontal = 4.dp),
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
+            .padding(vertical = 8.dp, horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -3592,15 +3863,15 @@ internal fun SettingsSwitchRow(
         } else if (icon != null) {
             Surface(
                 shape = CircleShape,
-                color = if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(38.dp),
+                color = if (checked) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.size(40.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (checked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -3625,7 +3896,7 @@ internal fun SettingsSwitchRow(
         if (onInfoClick != null) {
             IconButton(
                 onClick = onInfoClick,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(40.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Info,
@@ -3659,27 +3930,30 @@ internal fun SettingsActionRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(vertical = 8.dp, horizontal = 4.dp),
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(vertical = 8.dp, horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (preview != null) {
             preview()
-        } else Surface(
-            shape = CircleShape,
-            color = if (isDestructive) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                else MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.size(38.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = if (isDestructive) MaterialTheme.colorScheme.errorContainer
+                else MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isDestructive) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -3701,7 +3975,7 @@ internal fun SettingsActionRow(
         if (onInfoClick != null) {
             IconButton(
                 onClick = onInfoClick,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(40.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Info,
@@ -3718,7 +3992,7 @@ internal fun SettingsActionRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -3736,27 +4010,25 @@ private fun SettingsRadioOption(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else Color.Transparent,
-        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null,
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 52.dp)
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            RadioButton(selected = selected, onClick = onClick)
+            RadioButton(selected = selected, onClick = null)
             if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -3768,19 +4040,19 @@ private fun SettingsRadioOption(
                     Text(
                         text = title,
                         style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (badge != null) {
                         Surface(
-                            shape = RoundedCornerShape(4.dp),
+                            shape = CircleShape,
                             color = MaterialTheme.colorScheme.secondaryContainer,
                         ) {
                             Text(
                                 text = badge,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }
                     }
@@ -3809,10 +4081,9 @@ private fun SettingsCompactStepper(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = modifier.height(42.dp),
+        modifier = modifier.height(48.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -3824,7 +4095,7 @@ private fun SettingsCompactStepper(
             IconButton(
                 onClick = { if (value > range.first) onValueChange((value - step).coerceAtLeast(range.first)) },
                 enabled = value > range.first,
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(40.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Remove,
@@ -3841,18 +4112,18 @@ private fun SettingsCompactStepper(
             }
             Text(
                 text = displayText,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.tabular(),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
-                    .widthIn(min = 36.dp)
+                    .widthIn(min = 34.dp)
                     .padding(horizontal = 4.dp),
             )
             IconButton(
                 onClick = { if (value < range.last) onValueChange((value + step).coerceAtMost(range.last)) },
                 enabled = value < range.last,
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(40.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
@@ -3872,42 +4143,47 @@ internal fun <T> SettingsSegmentedRow(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp),
+            .height(48.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(3.dp),
+                .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             options.forEach { (option, label) ->
                 val isSelected = option == selected
+                val bg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    label = "segmentedPillBg",
+                )
+                val fg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    label = "segmentedPillFg",
+                )
                 Surface(
-                    shape = RoundedCornerShape(11.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    tonalElevation = if (isSelected) 2.dp else 0.dp,
+                    onClick = { onSelect(option) },
+                    shape = CircleShape,
+                    color = bg,
+                    contentColor = fg,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(11.dp))
-                        .clickable { onSelect(option) },
+                        .fillMaxHeight(),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.tabular(),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -3927,9 +4203,11 @@ private fun SettingsInfoDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_ok), fontWeight = FontWeight.Bold)
+            Button(onClick = onDismiss, shape = CircleShape) {
+                Text(stringResource(R.string.action_ok))
             }
         },
         title = {
@@ -3941,7 +4219,7 @@ private fun SettingsInfoDialog(
                     icon = Icons.Rounded.Info,
                     highlighted = true,
                 )
-                Text(title, style = MaterialTheme.typography.titleLarge)
+                Text(title, style = MaterialTheme.typography.headlineSmall)
             }
         },
         text = {
@@ -3949,7 +4227,7 @@ private fun SettingsInfoDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 content()
             }
@@ -3964,14 +4242,15 @@ private fun HelpFeatureCard(
     badge: String? = null,
     graphic: @Composable () -> Unit,
 ) {
-    ElevatedCard(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -3987,13 +4266,13 @@ private fun HelpFeatureCard(
                 if (badge != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(6.dp),
+                        shape = CircleShape,
                     ) {
                         Text(
                             text = badge,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
                 }
@@ -4002,10 +4281,10 @@ private fun HelpFeatureCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(12.dp),
                     )
-                    .padding(8.dp),
+                    .padding(10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 graphic()
@@ -4242,15 +4521,14 @@ private fun PanelSplitPreviewTile(
     )
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -4261,9 +4539,8 @@ private fun PanelSplitPreviewTile(
                 modifier = Modifier
                     .height(150.dp)
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                     .padding(4.dp),
             ) {
                 Row(
@@ -4379,16 +4656,11 @@ private fun FoldableModeTile(
     graphic: @Composable () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-        ),
-        modifier = modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = modifier.aspectRatio(1f),
     ) {
         Column(
             modifier = Modifier
@@ -4401,12 +4673,11 @@ private fun FoldableModeTile(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(10.dp),
                     )
-                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                     .padding(3.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -4420,20 +4691,21 @@ private fun FoldableModeTile(
                     text = title,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (badge != null) {
                     Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = CircleShape,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
                     ) {
                         Text(
                             text = badge,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                         )
                     }
                 }
@@ -4827,7 +5099,7 @@ private fun FolderChoiceDialog(
             Surface(
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
-                    .widthIn(max = 400.dp)
+                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
                     .fillMaxHeight(0.86f)
                     .clickable(
@@ -4835,15 +5107,14 @@ private fun FolderChoiceDialog(
                         interactionSource = remember { MutableInteractionSource() },
                         onClick = {},
                     ),
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
             ) {
                 Column(Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                            .padding(start = 24.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -4897,11 +5168,13 @@ private fun FolderChoiceDialog(
                                 )
                             }
                         } else {
+                            val tileShape = RoundedCornerShape(AlexetDesignTokens.FolderCardCorner)
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(3),
                                 modifier = Modifier.fillMaxSize(),
-                                horizontalArrangement = Arrangement.spacedBy(1.dp),
-                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(AlexetDesignTokens.FolderGridGap),
+                                verticalArrangement = Arrangement.spacedBy(AlexetDesignTokens.FolderGridGap),
                             ) {
                                 items(displayed, key = { it.id }) { album ->
                                     val picked = isSelected(album)
@@ -4921,6 +5194,7 @@ private fun FolderChoiceDialog(
                                                 scaleX = itemScale
                                                 scaleY = itemScale
                                             }
+                                            .clip(tileShape)
                                             .clickable { onTileClick(album) },
                                     ) {
                                         FolderCover(
@@ -4937,25 +5211,27 @@ private fun FolderChoiceDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = status,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = onDismiss) {
+                        TextButton(onClick = onDismiss, shape = CircleShape) {
                             Text(stringResource(R.string.cancel))
                         }
-                        TextButton(
+                        Button(
                             onClick = {
                                 onConfirm()
                                 onDismiss()
                             },
+                            shape = CircleShape,
                         ) {
                             Text(stringResource(R.string.action_ok))
                         }
@@ -5028,14 +5304,14 @@ private sealed interface DragSource {
     data object FromHidden : DragSource
 }
 
-private val ActionCardRowHeight = 50.dp
-private val ActionCardInnerHeight = 46.dp
+private val ActionCardRowHeight = 56.dp
+private val ActionCardInnerHeight = 52.dp
 
 @Composable
 private fun DropInsertionSlot(modifier: Modifier = Modifier) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
         border = BorderStroke(
             width = 1.5.dp,
             color = MaterialTheme.colorScheme.primary,
@@ -5480,13 +5756,12 @@ private fun ActionCardsConfigSection(
             }
 
             // Menu cards: the open menu is swiped sideways between them; the chosen one is edited below.
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = stringResource(R.string.menu_cards_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
-                    letterSpacing = 1.sp,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -5497,20 +5772,16 @@ private fun ActionCardsConfigSection(
                         val selected = i == card
                         Surface(
                             onClick = { selectedCard = i },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                if (selected) 2.dp else 1.dp,
-                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            ),
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier.size(44.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = "${i + 1}",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.tabular(),
                                     fontWeight = FontWeight.Bold,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }
@@ -5518,23 +5789,25 @@ private fun ActionCardsConfigSection(
                     if (cardCount < AppSettings.MAX_MENU_CARDS) {
                         Surface(
                             onClick = { addCard() },
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.Transparent,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
                             modifier = Modifier.size(44.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
                                     contentDescription = stringResource(R.string.menu_card_add),
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
                             }
                         }
                     }
                     Spacer(Modifier.weight(1f))
                     if (card > 0) {
-                        IconButton(onClick = { removeCard(card) }) {
+                        IconButton(
+                            onClick = { removeCard(card) },
+                            modifier = Modifier.size(44.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.menu_card_remove, card + 1),
@@ -5552,11 +5825,15 @@ private fun ActionCardsConfigSection(
                 }
             }
 
-            // --- 2. Interactive Mockup Container ---
+            // --- 2. Interactive Mockup Container (clean borderless tonal hierarchy) ---
+            val mockupSurfaceColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            }
             Surface(
                 shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                color = mockupSurfaceColor,
                 modifier = Modifier
                     .fillMaxWidth()
                     .animateContentSize(),
@@ -5585,11 +5862,12 @@ private fun ActionCardsConfigSection(
                         val isAnotherBarSlotDragged = dragSource is DragSource.FromBar && !isDraggingThis
 
                         val animatedSlotScale by animateFloatAsState(
-                            targetValue = if (isHovered) 1.22f else 1f,
+                            targetValue = if (isHovered) 1.18f else 1f,
                             animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
                             label = "slotScale_$slotIndex",
                         )
 
+                        val removeSlotLabel = stringResource(R.string.settings_remove_from_slot)
                         Box(
                             modifier = Modifier
                                 .then(
@@ -5613,19 +5891,28 @@ private fun ActionCardsConfigSection(
                                 .background(
                                     when {
                                         isHovered -> MaterialTheme.colorScheme.primaryContainer
-                                        isDraggingThis -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.3f)
-                                        action != null -> MaterialTheme.colorScheme.surfaceContainerHigh
-                                        else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
-                                    }
-                                )
-                                .border(
-                                    width = if (isHovered) 2.dp else 1.dp,
-                                    color = when {
-                                        isHovered -> MaterialTheme.colorScheme.primary
-                                        isDraggingThis -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                        isDraggingThis -> settingsCardColor().copy(alpha = 0.4f)
+                                        action != null -> settingsCardColor()
+                                        else -> settingsCardColor().copy(alpha = 0.55f)
                                     },
-                                    shape = RoundedCornerShape(14.dp),
+                                )
+                                .then(
+                                    if (isHovered) {
+                                        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                // Full 46.dp (>=44.dp) touch target for clearing a filled slot; drag still wins when reordering
+                                .then(
+                                    if (action != null) {
+                                        Modifier.clickable(
+                                            role = Role.Button,
+                                            onClickLabel = removeSlotLabel,
+                                        ) { clearSlot(slotIndex) }
+                                    } else {
+                                        Modifier
+                                    },
                                 )
                                 // Moved only while "Change order" is on (no hold needed then).
                                 .pointerInput(action, slotIndex, paddedSlots, visibleMenuActions, hiddenActions, isReorderingMode) {
@@ -5673,21 +5960,22 @@ private fun ActionCardsConfigSection(
                                         .align(Alignment.TopEnd)
                                         .padding(top = 2.dp, end = 2.dp)
                                         .size(16.dp)
-                                        .clickable { clearSlot(slotIndex) },
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.settings_remove_from_slot),
-                                        tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(11.dp),
+                                        contentDescription = removeSlotLabel,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(10.dp),
                                     )
                                 }
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
                                     contentDescription = null,
-                                    tint = if (isDraggingThis) MaterialTheme.colorScheme.outline.copy(alpha = 0.3f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                    tint = if (isDraggingThis) MaterialTheme.colorScheme.outline.copy(alpha = 0.3f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                                     modifier = Modifier.size(19.dp),
                                 )
                             }
@@ -5826,11 +6114,10 @@ private fun ActionCardsConfigSection(
                         }
                     }
 
-                    // Open Hamburger Dropdown Menu
+                    // Open Hamburger Dropdown Menu (borderless tonal panel)
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        color = settingsCardColor(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .onGloballyPositioned { targetBounds[MENU_DROP_ZONE] = it.boundsInRoot() },
@@ -5843,16 +6130,15 @@ private fun ActionCardsConfigSection(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 8.dp, top = 2.dp, bottom = 10.dp),
+                                    .padding(start = 10.dp, end = 6.dp, top = 2.dp, bottom = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
                                     text = stringResource(R.string.settings_dropdown_menu),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
-                                    letterSpacing = 1.sp,
                                 )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -5869,13 +6155,9 @@ private fun ActionCardsConfigSection(
                                                 hoveredMenuInsertionIndex = null
                                                 onDraggingChanged(false)
                                             },
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(32.dp),
-                                            shape = RoundedCornerShape(8.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = MaterialTheme.colorScheme.primary,
-                                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                            ),
+                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(36.dp),
+                                            shape = CircleShape,
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Check,
@@ -5884,31 +6166,26 @@ private fun ActionCardsConfigSection(
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Text(
-                                                text = "OK",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
+                                                text = stringResource(R.string.ok_short),
+                                                style = MaterialTheme.typography.labelLarge,
                                             )
                                         }
                                     } else {
-                                        OutlinedButton(
+                                        FilledTonalButton(
                                             onClick = { isReorderingMode = true },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                                            modifier = Modifier.height(32.dp),
-                                            shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(36.dp),
+                                            shape = CircleShape,
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.SwapVert,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(16.dp),
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Text(
                                                 text = stringResource(R.string.settings_reorder),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.primary,
+                                                style = MaterialTheme.typography.labelLarge,
                                             )
                                         }
                                     }
@@ -5944,17 +6221,13 @@ private fun ActionCardsConfigSection(
                                 val targetCode = 100 + menuIdx
 
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = when {
                                         isDraggingThis -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.25f)
-                                        isReorderingMode -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f)
+                                        isReorderingMode -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
                                         else -> Color.Transparent
                                     },
-                                    border = when {
-                                        isDraggingThis -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                                        isReorderingMode -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                        else -> null
-                                    },
+                                    border = if (isDraggingThis) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(ActionCardRowHeight)
@@ -5969,10 +6242,10 @@ private fun ActionCardsConfigSection(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 8.dp)
+                                            .padding(horizontal = 4.dp)
                                             .alpha(if (isDraggingThis) 0.25f else 1f),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         // What the action does (a short animation and a few words).
                                         ActionInfoButton(action, stringResource(actionTitleRes(action)), actionIcon(action))
@@ -5982,12 +6255,12 @@ private fun ActionCardsConfigSection(
                                                 val newMenu = visibleMenuActions - action
                                                 onSaveConfig(paddedSlots, newMenu, newHidden)
                                             },
-                                            modifier = Modifier.size(36.dp),
+                                            modifier = Modifier.size(44.dp),
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.VisibilityOff,
                                                 contentDescription = stringResource(R.string.settings_hide),
-                                                tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                                 modifier = Modifier.size(20.dp),
                                             )
                                         }
@@ -5997,19 +6270,22 @@ private fun ActionCardsConfigSection(
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(22.dp),
                                         )
+                                        Spacer(Modifier.width(4.dp))
                                         Text(
                                             text = stringResource(actionTitleRes(action)),
                                             style = MaterialTheme.typography.bodyLarge,
                                             fontWeight = FontWeight.Medium,
                                             color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
                                         Box(
                                             modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .size(44.dp)
+                                                .clip(CircleShape)
                                                 .background(
-                                                    if (isReorderingMode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                                    if (isReorderingMode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                                     else Color.Transparent,
                                                 )
                                                 // menuIdx: hiding a card above shifts this one; the
@@ -6049,7 +6325,7 @@ private fun ActionCardsConfigSection(
                                             Icon(
                                                 imageVector = Icons.Rounded.DragIndicator,
                                                 contentDescription = stringResource(R.string.settings_move_card),
-                                                tint = if (isReorderingMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                                tint = if (isReorderingMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                                 modifier = Modifier.size(20.dp),
                                             )
                                         }
@@ -6075,21 +6351,18 @@ private fun ActionCardsConfigSection(
                 }
             }
 
-            // --- 3. Dedicated Always-Visible Hidden Cards Drop Zone ---
+            // --- 3. Dedicated Always-Visible Hidden Cards Drop Zone (borderless tonal) ---
             val isHiddenZoneHovered = hoveredTargetSlot == HIDDEN_DROP_ZONE
             val hiddenZoneScale by animateFloatAsState(
-                targetValue = if (isHiddenZoneHovered) 1.03f else 1f,
+                targetValue = if (isHiddenZoneHovered) 1.02f else 1f,
                 animationSpec = spring(stiffness = Spring.StiffnessLow),
                 label = "hiddenZoneScale",
             )
 
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (isHiddenZoneHovered) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    width = if (isHiddenZoneHovered) 2.5.dp else 1.dp,
-                    color = if (isHiddenZoneHovered) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant,
-                ),
+                shape = RoundedCornerShape(18.dp),
+                color = if (isHiddenZoneHovered) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f) else mockupSurfaceColor,
+                border = if (isHiddenZoneHovered) BorderStroke(2.dp, MaterialTheme.colorScheme.error) else null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .onGloballyPositioned { targetBounds[HIDDEN_DROP_ZONE] = it.boundsInRoot() }
@@ -6111,14 +6384,14 @@ private fun ActionCardsConfigSection(
                     ) {
                         Text(
                             text = stringResource(R.string.settings_hidden_cards_zone, hiddenList.size),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium.tabular(),
+                            fontWeight = FontWeight.SemiBold,
                             color = if (isHiddenZoneHovered) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
                             text = stringResource(R.string.settings_drag_to_hide),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         )
                     }
 
@@ -6126,13 +6399,13 @@ private fun ActionCardsConfigSection(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 12.dp),
+                                .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = stringResource(R.string.settings_no_hidden_cards),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     } else {
@@ -6144,14 +6417,10 @@ private fun ActionCardsConfigSection(
                                 val isDraggingThis = draggingAction == action
                                 val hiddenItemKey = -1000 - hiddenIdx
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isDraggingThis) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.25f)
-                                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isDraggingThis) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isDraggingThis) settingsCardColor().copy(alpha = 0.35f)
+                                    else settingsCardColor(),
+                                    border = if (isDraggingThis) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(ActionCardRowHeight)
@@ -6166,10 +6435,10 @@ private fun ActionCardsConfigSection(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 8.dp)
+                                            .padding(horizontal = 4.dp)
                                             .alpha(if (isDraggingThis) 0.25f else 1f),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         // What the action does (a short animation and a few words).
                                         ActionInfoButton(action, stringResource(actionTitleRes(action)), actionIcon(action))
@@ -6179,7 +6448,7 @@ private fun ActionCardsConfigSection(
                                                 val newMenu = if (action !in visibleMenuActions) visibleMenuActions + action else visibleMenuActions
                                                 onSaveConfig(paddedSlots, newMenu, newHidden)
                                             },
-                                            modifier = Modifier.size(36.dp),
+                                            modifier = Modifier.size(44.dp),
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Visibility,
@@ -6191,20 +6460,23 @@ private fun ActionCardsConfigSection(
                                         Icon(
                                             imageVector = actionIcon(action),
                                             contentDescription = null,
-                                            tint = if (isDraggingThis) MaterialTheme.colorScheme.outline.copy(alpha = 0.3f) else MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
+                                            tint = if (isDraggingThis) MaterialTheme.colorScheme.outline.copy(alpha = 0.3f) else MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
                                             modifier = Modifier.size(22.dp),
                                         )
+                                        Spacer(Modifier.width(4.dp))
                                         Text(
                                             text = stringResource(actionTitleRes(action)),
                                             style = MaterialTheme.typography.bodyLarge,
                                             fontWeight = FontWeight.Medium,
                                             color = if (isDraggingThis) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f) else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
                                         Box(
                                             modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .size(44.dp)
+                                                .clip(CircleShape)
                                                 .pointerInput(action, hiddenIdx, paddedSlots, visibleMenuActions, hiddenActions, isReorderingMode) {
                                                     if (isReorderingMode) {
                                                         detectDragGestures(
@@ -6238,7 +6510,7 @@ private fun ActionCardsConfigSection(
                                             Icon(
                                                 imageVector = Icons.Rounded.DragIndicator,
                                                 contentDescription = stringResource(R.string.settings_move_hidden_card),
-                                                tint = MaterialTheme.colorScheme.outline,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                                 modifier = Modifier.size(20.dp),
                                             )
                                         }
@@ -6256,6 +6528,7 @@ private fun ActionCardsConfigSection(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(
+                    shape = CircleShape,
                     onClick = {
                         // Cards 2 and 3 go too.
                         onSaveAll(
@@ -6268,7 +6541,7 @@ private fun ActionCardsConfigSection(
                     },
                 ) {
                     Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.settings_restore_default_layout))
                 }
             }
@@ -6509,16 +6782,12 @@ private fun ScrollerPreviewTile(
     val progressState = rememberPreviewDrawTime(rawProgress, cycleMs = 2000)
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-        ),
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = modifier
             .aspectRatio(1.2f)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
             .then(onScreen.modifier),
     ) {
         Column(
@@ -6532,9 +6801,8 @@ private fun ScrollerPreviewTile(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
-                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
                     .padding(3.dp),
             ) {
                 Row(
@@ -6619,58 +6887,68 @@ private fun SponsorBlockSettingsPage(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            SettingsSwitchRow(
-                title = stringResource(R.string.sponsorblock_enable),
-                body = stringResource(R.string.sponsorblock_enable_description),
-                checked = config.sponsorBlockEnabled,
-                onCheckedChange = { checked ->
-                    onUpdatePlayerConfig { it.copy(sponsorBlockEnabled = checked) }
-                },
-                icon = Icons.Rounded.FastForward,
-            )
+            SettingsCardContainer {
+                SettingsSwitchRow(
+                    title = stringResource(R.string.sponsorblock_enable),
+                    body = stringResource(R.string.sponsorblock_enable_description),
+                    checked = config.sponsorBlockEnabled,
+                    onCheckedChange = { checked ->
+                        onUpdatePlayerConfig { it.copy(sponsorBlockEnabled = checked) }
+                    },
+                    icon = Icons.Rounded.FastForward,
+                )
+            }
             AnimatedVisibility(
                 visible = config.sponsorBlockEnabled,
                 enter = fadeIn(animationSpec = tween(200)) + expandVertically(animationSpec = tween(200)),
                 exit = fadeOut(animationSpec = tween(150)) + shrinkVertically(animationSpec = tween(150)),
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    SettingsItemDivider()
-                    Text(
-                        text = stringResource(R.string.sponsorblock_auto_skip),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.sponsorblock_auto_skip_description),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    SponsorBlockCategory.entries.forEach { category ->
-                        SettingsSwitchRow(
-                            title = stringResource(category.nameRes),
-                            checked = category in config.sponsorBlockAutoSkip,
-                            onCheckedChange = { checked ->
-                                onUpdatePlayerConfig {
-                                    it.copy(
-                                        sponsorBlockAutoSkip = if (checked) {
-                                            it.sponsorBlockAutoSkip + category
-                                        } else {
-                                            it.sponsorBlockAutoSkip - category
-                                        },
-                                    )
-                                }
-                            },
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sponsorblock_auto_skip),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
                         )
+                        Text(
+                            text = stringResource(R.string.sponsorblock_auto_skip_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    SettingsCardContainer {
+                        SponsorBlockCategory.entries.forEachIndexed { index, category ->
+                            if (index > 0) SettingsItemDivider()
+                            SettingsSwitchRow(
+                                title = stringResource(category.nameRes),
+                                checked = category in config.sponsorBlockAutoSkip,
+                                onCheckedChange = { checked ->
+                                    onUpdatePlayerConfig {
+                                        it.copy(
+                                            sponsorBlockAutoSkip = if (checked) {
+                                                it.sponsorBlockAutoSkip + category
+                                            } else {
+                                                it.sponsorBlockAutoSkip - category
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

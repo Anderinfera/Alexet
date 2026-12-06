@@ -68,7 +68,7 @@ internal fun actionInfoRes(action: SelectionAction): Int = when (action) {
 @Composable
 internal fun ActionInfoButton(action: SelectionAction, title: String, icon: ImageVector) {
     var open by rememberSaveable(action) { mutableStateOf(false) }
-    IconButton(onClick = { open = true }, modifier = Modifier.size(36.dp)) {
+    IconButton(onClick = { open = true }, modifier = Modifier.size(44.dp)) {
         Icon(
             imageVector = Icons.Rounded.Info,
             contentDescription = stringResource(R.string.settings_help_for, title),
@@ -101,10 +101,12 @@ internal fun ActionPreview(action: SelectionAction, icon: ImageVector, modifier:
         null
     }
     val accent = MaterialTheme.colorScheme.primary
+    val bezelColor = previewBezelColor()
+    val viewportColor = previewViewportColor()
     val iconPainter = rememberVectorPainter(icon)
-    Canvas(modifier.size(width = 56.dp, height = 40.dp).clip(RoundedCornerShape(8.dp))) {
+    Canvas(modifier.size(width = 56.dp, height = 40.dp).clip(RoundedCornerShape(10.dp))) {
         val t = time?.value ?: 0.55f
-        drawRect(PreviewScreen)
+        drawPreviewFrame(bezelColor = bezelColor, viewportColor = viewportColor)
         drawAction(action, t, accent, iconPainter)
     }
 }

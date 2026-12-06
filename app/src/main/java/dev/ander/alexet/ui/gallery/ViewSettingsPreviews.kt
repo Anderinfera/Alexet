@@ -46,6 +46,7 @@ private data class PreviewColors(
     val frame: Color,
     val screen: Color,
     val bar: Color,
+    val divider: Color,
     val folder: Color,
     val file: Color,
     val accent: Color,
@@ -55,11 +56,12 @@ private data class PreviewColors(
 private fun previewColors(): PreviewColors {
     val scheme = MaterialTheme.colorScheme
     return PreviewColors(
-        frame = scheme.outline,
-        screen = scheme.surface,
-        bar = scheme.surfaceContainerHighest,
-        folder = scheme.primary.copy(alpha = 0.6f),
-        file = scheme.secondary.copy(alpha = 0.55f),
+        frame = scheme.surfaceContainerHighest,
+        screen = scheme.surfaceContainerLow,
+        bar = scheme.surfaceContainerHigh,
+        divider = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+        folder = scheme.primary.copy(alpha = 0.65f),
+        file = scheme.secondary.copy(alpha = 0.58f),
         accent = scheme.primary,
     )
 }
@@ -68,17 +70,11 @@ private fun previewColors(): PreviewColors {
 private fun DrawScope.drawDevice(device: PreviewDevice, colors: PreviewColors): Rect {
     val u = 1.dp.toPx()
     val outer = Rect(Offset.Zero, size)
-    drawRoundRect(colors.frame.copy(alpha = 0.18f), outer.topLeft, outer.size, CornerRadius(if (device == PreviewDevice.PHONE) 6f * u else 5f * u))
-    drawRoundRect(
-        colors.frame.copy(alpha = 0.7f),
-        outer.topLeft,
-        outer.size,
-        CornerRadius(if (device == PreviewDevice.PHONE) 6f * u else 5f * u),
-        style = Stroke(1.2f * u),
-    )
+    val outerRadius = CornerRadius(if (device == PreviewDevice.PHONE) 7f * u else 6f * u)
+    drawRoundRect(colors.frame, outer.topLeft, outer.size, outerRadius)
     val inset = if (device == PreviewDevice.PHONE) 2.5f * u else 3f * u
     val screen = Rect(inset, inset, size.width - inset, size.height - inset)
-    drawRoundRect(colors.screen, screen.topLeft, screen.size, CornerRadius(3f * u))
+    drawRoundRect(colors.screen, screen.topLeft, screen.size, CornerRadius(4f * u))
     return screen
 }
 
@@ -230,7 +226,7 @@ internal fun MiniLayoutPreview(
     var open by rememberSaveable { mutableStateOf(false) }
     MiniLayoutCanvas(
         device, folderColumns, fileColumns, focus,
-        modifier.clip(RoundedCornerShape(6.dp)).clickable { open = true },
+        modifier.clip(RoundedCornerShape(8.dp)).clickable { open = true },
         showNames, dimFocus,
     )
     if (open) {
@@ -271,23 +267,23 @@ private fun MiniLayoutCanvas(
         if (device == PreviewDevice.PHONE) {
             val area = Rect(screen.left + pad, top + pad, screen.right - pad, screen.bottom - pad)
             if (focus == PreviewFocus.FOLDERS) {
-                drawTiles(area, folderColumns, colors.folder, nameBars = showNames, nameColor = colors.frame)
+                drawTiles(area, folderColumns, colors.folder, nameBars = showNames, nameColor = colors.divider)
             } else {
-                drawTiles(area, fileColumns, colors.file.copy(alpha = if (dimFocus) 0.25f else 0.55f), nameBars = showNames, nameColor = colors.frame)
+                drawTiles(area, fileColumns, colors.file.copy(alpha = if (dimFocus) 0.25f else 0.55f), nameBars = showNames, nameColor = colors.divider)
             }
         } else {
             val split = screen.left + screen.width * 0.4f
             val left = Rect(screen.left + pad, top + pad, split - pad / 2f, screen.bottom - pad)
             val right = Rect(split + pad / 2f, top + pad, screen.right - pad, screen.bottom - pad)
             val folderFocus = focus == PreviewFocus.FOLDERS
-            drawTiles(left, folderColumns, colors.folder.copy(alpha = if (folderFocus) 0.75f else 0.3f), nameBars = showNames, nameColor = colors.frame)
+            drawTiles(left, folderColumns, colors.folder.copy(alpha = if (folderFocus) 0.75f else 0.3f), nameBars = showNames, nameColor = colors.divider)
             val fileAlpha = when {
                 folderFocus -> 0.25f
                 dimFocus -> 0.25f
                 else -> 0.7f
             }
-            drawTiles(right, fileColumns, colors.file.copy(alpha = fileAlpha), nameBars = showNames, nameColor = colors.frame)
-            drawLine(colors.frame.copy(alpha = 0.5f), Offset(split, top), Offset(split, screen.bottom), strokeWidth = 0.6f * u)
+            drawTiles(right, fileColumns, colors.file.copy(alpha = fileAlpha), nameBars = showNames, nameColor = colors.divider)
+            drawLine(colors.divider.copy(alpha = 0.6f), Offset(split, top), Offset(split, screen.bottom), strokeWidth = 0.6f * u)
             // The pane the setting changes.
             val marked = if (folderFocus) left else right
             if (!dimFocus || folderFocus) {
