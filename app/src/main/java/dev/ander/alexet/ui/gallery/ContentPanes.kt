@@ -16,17 +16,29 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,13 +50,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +71,8 @@ import dev.ander.alexet.data.ContentViewMode
 import dev.ander.alexet.data.FileSelectMode
 import dev.ander.alexet.data.GalleryMedia
 import dev.ander.alexet.data.usesFolderDrag
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -62,6 +80,8 @@ import androidx.compose.runtime.key
 import dev.ander.alexet.data.FolderScrollPos
 
 private val LocalDecryptFolder = androidx.compose.runtime.staticCompositionLocalOf<(Album) -> Unit> { {} }
+private val PaneCornerShape = RoundedCornerShape(AlexetDesignTokens.FolderCardCorner)
+private val DropZoneShape = RoundedCornerShape(20.dp)
 
 internal const val SLOT_TOP = 0
 internal const val SLOT_MIDDLE = 1
@@ -115,7 +135,10 @@ fun ContentHost(
                     ) { folderId ->
                         val album = albumsById[folderId]
                         if (album == null) {
-                            Hint(stringResource(R.string.choose_folder_hint))
+                            Hint(
+                                text = stringResource(R.string.choose_folder_hint),
+                                icon = Icons.Rounded.FolderOpen,
+                            )
                         } else {
                             FolderPane(
                                 album = album,
@@ -217,7 +240,10 @@ private fun MultiFolderSplit(
 
     Box(Modifier.fillMaxSize()) {
         if (ids.isEmpty()) {
-            Hint(stringResource(R.string.multi_folder_hint))
+            Hint(
+                text = stringResource(R.string.multi_folder_hint),
+                icon = Icons.Rounded.ViewAgenda,
+            )
         } else {
             AnimatedSplitColumn(ids = ids) { albumId, index, count ->
                 val album = albumsById[albumId]
@@ -229,26 +255,28 @@ private fun MultiFolderSplit(
                                 (index == 1 && uiState.hoveredSlot == SLOT_BOTTOM)
                         }
                     }
-                    FolderPane(
-                        album = album,
-                        files = uiState.visibleFilesIn(album.id),
-                        uiState = uiState,
-                        showClose = albumId in uiState.openFolderIds,
-                        hovered = hovered,
-                        onOpenMedia = onOpenMedia,
-                        onPlayVideo = onPlayVideo,
-                        onToggleSelect = onToggleSelect,
-                        onMarqueeFiles = onMarqueeFiles,
-                        onClose = { onClosePane(album.id) },
-                        onTwoFingerStart = onTwoFingerStart,
-                        onTwoFingerDrag = onTwoFingerDrag,
-                        onTwoFingerEnd = onTwoFingerEnd,
-                        onGetFolderScroll = onGetFolderScroll,
-                        onSaveFolderScroll = onSaveFolderScroll,
-                        onGetFolderGridState = onGetFolderGridState,
-                        onContentOrderMove = onContentOrderMove,
-                        onTransientCountChange = onTransientCountChange,
-                    )
+                    Box(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        FolderPane(
+                            album = album,
+                            files = uiState.visibleFilesIn(album.id),
+                            uiState = uiState,
+                            showClose = albumId in uiState.openFolderIds,
+                            hovered = hovered,
+                            onOpenMedia = onOpenMedia,
+                            onPlayVideo = onPlayVideo,
+                            onToggleSelect = onToggleSelect,
+                            onMarqueeFiles = onMarqueeFiles,
+                            onClose = { onClosePane(album.id) },
+                            onTwoFingerStart = onTwoFingerStart,
+                            onTwoFingerDrag = onTwoFingerDrag,
+                            onTwoFingerEnd = onTwoFingerEnd,
+                            onGetFolderScroll = onGetFolderScroll,
+                            onSaveFolderScroll = onSaveFolderScroll,
+                            onGetFolderGridState = onGetFolderGridState,
+                            onContentOrderMove = onContentOrderMove,
+                            onTransientCountChange = onTransientCountChange,
+                        )
+                    }
                 }
             }
         }
@@ -256,23 +284,48 @@ private fun MultiFolderSplit(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f))
-                    .border(3.dp, MaterialTheme.colorScheme.primary),
+                    .padding(8.dp)
+                    .clip(DropZoneShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f))
+                    .border(2.dp, MaterialTheme.colorScheme.primary, DropZoneShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(R.string.drop_to_replace),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    textAlign = TextAlign.Center,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(24.dp),
-                )
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(52.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.ViewAgenda,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = stringResource(R.string.drop_to_replace),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         } else if (draggingFolder && uiState.openFolderIds.isEmpty() && uiState.hoveredSlot >= 0) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(3.dp, MaterialTheme.colorScheme.primary),
+                    .padding(8.dp)
+                    .clip(DropZoneShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f))
+                    .border(2.dp, MaterialTheme.colorScheme.primary, DropZoneShape),
             )
         }
     }
@@ -340,8 +393,13 @@ private fun ClickDragSplit(
     val bottomPulse = rememberPanePulse(ids.size >= 2 && ids[1] == uiState.highlightedFolderId)
     Box(Modifier.fillMaxSize()) {
         when {
-            ids.isEmpty() -> Hint(stringResource(R.string.click_drag_hint))
-            ids.size == 1 -> movablePane(ids[0])
+            ids.isEmpty() -> Hint(
+                text = stringResource(R.string.click_drag_hint),
+                icon = Icons.Rounded.ViewAgenda,
+            )
+            ids.size == 1 -> Box(Modifier.fillMaxSize().padding(8.dp)) {
+                movablePane(ids[0])
+            }
             else -> ResizableFolderSplit(
                 topId = ids[0],
                 bottomId = ids[1],
@@ -356,6 +414,7 @@ private fun ClickDragSplit(
                 onCloseBottom = { onClosePane(ids[1]) },
                 topHighlight = topPulse,
                 bottomHighlight = bottomPulse,
+                transparentBackground = uiState.settings.background.content.isSet,
             ) { albumId -> movablePane(albumId) }
         }
         if (uiState.showPaneHitboxes) {
@@ -368,7 +427,10 @@ private fun ClickDragSplit(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .border(3.dp, MaterialTheme.colorScheme.primary),
+                    .padding(8.dp)
+                    .clip(DropZoneShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f))
+                    .border(2.dp, MaterialTheme.colorScheme.primary, DropZoneShape),
             )
         }
     }
@@ -381,18 +443,26 @@ private fun PaneHitboxes(
     onSelect: (Int) -> Unit,
 ) {
     val zones = listOf(
-        SLOT_TOP to R.string.hitbox_top,
-        SLOT_MIDDLE to R.string.hitbox_whole,
-        SLOT_BOTTOM to R.string.hitbox_bottom,
+        Triple(SLOT_TOP, R.string.hitbox_top, Icons.Rounded.VerticalAlignTop),
+        Triple(SLOT_MIDDLE, R.string.hitbox_whole, Icons.Rounded.ViewAgenda),
+        Triple(SLOT_BOTTOM, R.string.hitbox_bottom, Icons.Rounded.VerticalAlignBottom),
     )
-    Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))) {
-        zones.forEachIndexed { index, (slot, label) ->
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.scrim.copy(alpha = 0.42f))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        zones.forEachIndexed { index, (slot, label, icon) ->
             val active = hoveredSlot == slot
-            val ratio = if (index == 1) 0.2f else 0.4f
+            val ratio = if (index == 1) 0.22f else 0.39f
             Box(
                 modifier = Modifier
                     .weight(ratio)
                     .fillMaxWidth()
+                    .clip(DropZoneShape)
                     .then(
                         if (clickable) {
                             Modifier.clickable { onSelect(slot) }
@@ -402,28 +472,41 @@ private fun PaneHitboxes(
                     )
                     .background(
                         if (active) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+                            colors.primaryContainer.copy(alpha = 0.88f)
                         } else {
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.22f)
+                            colors.surfaceContainerHigh.copy(alpha = 0.84f)
                         },
                     )
                     .border(
-                        width = if (active) 3.dp else 1.dp,
+                        width = if (active) 2.dp else 1.dp,
                         color = if (active) {
-                            MaterialTheme.colorScheme.primary
+                            colors.primary
                         } else {
-                            MaterialTheme.colorScheme.outline
+                            colors.outlineVariant.copy(alpha = 0.6f)
                         },
+                        shape = DropZoneShape,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(label),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(16.dp),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (active) colors.onPrimaryContainer else colors.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = stringResource(label),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
@@ -498,7 +581,7 @@ private fun AnimatedSplitColumn(
                 if (index > 0) {
                     HorizontalDivider(
                         thickness = DIVIDER_THICKNESS,
-                        color = MaterialTheme.colorScheme.outline,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                     )
                 }
                 androidx.compose.runtime.key(id) {
@@ -540,17 +623,17 @@ private fun AnimatedSplitColumn(
     }
 }
 
-private val DIVIDER_THICKNESS = 3.dp
+private val DIVIDER_THICKNESS = 1.dp
 
 @Composable
-private fun Hint(text: String) {
+private fun Hint(
+    text: String,
+    icon: ImageVector = Icons.Rounded.FolderOpen,
+) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(24.dp),
+        GalleryEmptyState(
+            icon = icon,
+            title = text,
         )
     }
 }
@@ -600,14 +683,16 @@ private fun FolderPane(
     val pulseAlpha = if (inSplit) 0f else pulse
     val pulseColor = MaterialTheme.colorScheme.primary
     // A background picture of the files shows through the pane.
-    val paneColor = if (uiState.settings.background.content.isSet) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh
+    val paneColor = if (uiState.settings.background.content.isSet) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow
+    val paneShape = if (inSplit) RectangleShape else PaneCornerShape
     Column(
         Modifier
             .fillMaxSize()
+            .clip(paneShape)
             .background(paneColor)
             .then(
                 if (hovered) {
-                    Modifier.border(3.dp, MaterialTheme.colorScheme.primary)
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, paneShape)
                 } else {
                     Modifier
                 },
@@ -620,35 +705,52 @@ private fun FolderPane(
             }
             .then(
                 if (pulseAlpha > 0.01f) {
-                    Modifier.border(3.dp, pulseColor.copy(alpha = 0.5f * pulseAlpha))
+                    Modifier.border(2.dp, pulseColor.copy(alpha = 0.55f * pulseAlpha), paneShape)
                 } else {
                     Modifier
                 },
             ),
     ) {
         // In the two-pane split the names live in the strip between the panes instead.
-        if (!inSplit) Box(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+        if (!inSplit) Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = album.name,
                 style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth()
-                    .padding(horizontal = 48.dp),
+                modifier = Modifier.weight(1f, fill = false),
             )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            ) {
+                Text(
+                    text = files.size.toString(),
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+            Spacer(Modifier.weight(1f))
             if (showClose) {
-                IconButton(
+                FilledTonalIconButton(
                     onClick = onClose,
-                    modifier = Modifier.align(Alignment.CenterEnd),
+                    shape = CircleShape,
+                    modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.close_pane),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }

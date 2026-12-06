@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,16 +32,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -52,10 +56,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,10 +72,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -104,6 +109,13 @@ import dev.ander.alexet.data.GalleryMedia
 import dev.ander.alexet.data.SortField
 import dev.ander.alexet.ui.components.LocalFolderThumbEpoch
 import dev.ander.alexet.ui.components.SquareThumbnail
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
+
+/** Outer padding of the media grid, shared with AiResultsLayer so Nexus lines stay pixel-aligned. */
+internal val MediaGridOuterPadding = 4.dp
+private val RestTileShape = RoundedCornerShape(AlexetDesignTokens.MediaTileCorner)
+private val SelectedTileShape = RoundedCornerShape(12.dp)
 
 private val MediaTileSelectSpring = spring<Float>(
     stiffness = Spring.StiffnessMediumLow,
@@ -113,8 +125,6 @@ private val MediaTilePlacementSpring = spring<IntOffset>(
     stiffness = 180f,
     dampingRatio = 0.92f,
 )
-private val MediaTileSelectFadeIn = fadeIn(tween(150))
-private val MediaTileSelectFadeOut = fadeOut(tween(120))
 private val MediaTileCheckEnter = scaleIn(
     animationSpec = MediaTileSelectSpring,
     initialScale = 0.4f,
@@ -204,7 +214,7 @@ fun MediaTiles(
     val scrollDateFormat = remember {
         val locale = java.util.Locale.getDefault()
         java.text.SimpleDateFormat(
-            android.text.format.DateFormat.getBestDateTimePattern(locale, "ddMMyyyyHHmm"),
+            android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMMyyyy"),
             locale,
         )
     }
@@ -224,69 +234,29 @@ fun MediaTiles(
     if (safeMedia.isEmpty()) {
         Column(modifier.fillMaxSize()) {
             if (isSecureFolder && onDecryptFolderPermanently != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LockOpen,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.secure_folder_unlocked_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        FilledTonalButton(
-                            onClick = onDecryptFolderPermanently,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_decrypt_permanently),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
+                SecureFolderBanner(onDecryptFolderPermanently = onDecryptFolderPermanently)
             }
             Box(Modifier.fillMaxSize().weight(1f), contentAlignment = Alignment.Center) {
                 if (isLoading && LocalLightMode.current) {
                     // Light mode: a plain spinner instead of the morphing shapes.
                     androidx.compose.material3.CircularProgressIndicator(
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(44.dp),
                     )
                 } else if (isLoading) {
                     LoadingIndicator(
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(40.dp),
+                        modifier = Modifier.size(44.dp),
                     )
-                } else {
-                    Text(
-                        text = emptyMessage,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                } else if (emptyMessage.isNotBlank()) {
+                    val emptyIcon = when (albumId) {
+                        AlbumIds.FAVORITES -> Icons.Rounded.StarOutline
+                        AlbumIds.TRASH -> Icons.Rounded.DeleteOutline
+                        else -> Icons.Rounded.PhotoLibrary
+                    }
+                    GalleryEmptyState(
+                        icon = emptyIcon,
+                        title = emptyMessage,
                     )
                 }
             }
@@ -677,51 +647,7 @@ fun MediaTiles(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (isSecureFolder && onDecryptFolderPermanently != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LockOpen,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.secure_folder_unlocked_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        FilledTonalButton(
-                            onClick = onDecryptFolderPermanently,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_decrypt_permanently),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
+                SecureFolderBanner(onDecryptFolderPermanently = onDecryptFolderPermanently)
             }
             Box(
                 modifier = Modifier
@@ -813,6 +739,7 @@ fun MediaTiles(
                     ),
             ) {
                 gridUnderlay?.invoke(this, gridState)
+                val selectBackdrop = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
                 LazyVerticalGrid(
             columns = GridCells.Fixed(columns.coerceAtLeast(1)),
             state = gridState,
@@ -825,9 +752,14 @@ fun MediaTiles(
                         drawRect(Color.Black.copy(alpha = 0.45f))
                     }
                 },
-            contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 8.dp + bottomContentPadding),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(
+                start = MediaGridOuterPadding,
+                top = MediaGridOuterPadding,
+                end = MediaGridOuterPadding,
+                bottom = MediaGridOuterPadding + bottomContentPadding,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(AlexetDesignTokens.MediaGridGap),
+            verticalArrangement = Arrangement.spacedBy(AlexetDesignTokens.MediaGridGap),
         ) {
             items(safeMedia, key = { it.id }) { item ->
                 // A tile scrolled away keeps its last on-screen rect otherwise, and drag selection
@@ -836,24 +768,27 @@ fun MediaTiles(
                     onDispose { itemBounds.remove(item.id) }
                 }
                 val selected by remember(item.id) {
-                    androidx.compose.runtime.derivedStateOf { item.id in selSet.value }
+                    derivedStateOf { item.id in selSet.value }
+                }
+                val anySelected by remember {
+                    derivedStateOf { selSet.value.isNotEmpty() }
                 }
                 val orderNumber = if (contentOrderMode) orderIndexById[item.id] else null
                 val isDraggingItem = draggingId == item.id
                 val dimOthers = draggingId != null && !isDraggingItem
                 // Only this tile follows its own download: the whole map changes every 250 ms.
                 val download by remember(item.absolutePath, activeDownloads) {
-                    androidx.compose.runtime.derivedStateOf { DownloadTracker.lookup(activeDownloads(), item.absolutePath) }
+                    derivedStateOf { DownloadTracker.lookup(activeDownloads(), item.absolutePath) }
                 }
                 val downloading = download != null
                 // The edge between the panes moves: the tile follows it as it is, no own glide.
                 val paneResizing = LocalPaneResizing.current.value
                 // Most tiles are never selected: no animation is set up until one is.
-                val selectScale by dev.ander.alexet.ui.components.deferredAnimateFloatAsState(
-                    targetValue = if (selected && !contentOrderMode) 0.92f else 1f,
-                    restingValue = 1f,
+                val selectProgressState = dev.ander.alexet.ui.components.deferredAnimateFloatAsState(
+                    targetValue = if (selected && !contentOrderMode) 1f else 0f,
+                    restingValue = 0f,
                     animationSpec = MediaTileSelectSpring,
-                    label = "mediaTileSelectScale",
+                    label = "mediaTileSelectProgress",
                 )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -872,8 +807,6 @@ fun MediaTiles(
                         // Only the coordinates: the bounds are worked out when a gesture needs them.
                         .onPlaced { itemBounds[item.id] = it }
                         .graphicsLayer {
-                            scaleX = selectScale
-                            scaleY = selectScale
                             translationX = 0f
                             translationY = 0f
                             shadowElevation = 0f
@@ -923,104 +856,123 @@ fun MediaTiles(
                             },
                         ),
                 ) {
-                    Box {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RestTileShape)
+                            .drawBehind {
+                                val p = selectProgressState.value
+                                if (p > 0.001f) {
+                                    drawRect(selectBackdrop.copy(alpha = selectBackdrop.alpha * p))
+                                }
+                            },
+                    ) {
                         // Where a quick edit is making a video: the forge over the tile, no play icon or
                         // time under it; a copy not made yet shows its original's picture.
                         val forge = LocalQuickEditTile.current?.takeIf { it.matches(item) }
-                        SquareThumbnail(
-                            media = if (forge?.target?.outputPath != null) forge.target.source else item,
-                            showPlayIcon = !contentOrderMode && !downloading && forge == null,
-                            thumbGeneration = LocalFolderThumbEpoch.current,
-                            skipLoad = downloading,
-                            showDuration = forge == null,
-                        )
-                        DownloadTileOverlay(
-                            download = download,
-                            modifier = Modifier.matchParentSize(),
-                        )
-                        forge?.let { tile -> QuickEditForgeOverlay(tile, Modifier.matchParentSize()) }
-                        if (contentOrderMode && orderNumber != null) {
-                            Box(
-                                modifier = Modifier
-                                    .matchParentSize()
-                                    .background(Color.Black.copy(alpha = if (isDraggingItem) 0.40f else 0.28f)),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = orderNumber.toString(),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                            }
-                        }
-                        if (item.bucketId == dev.ander.alexet.data.AlbumIds.TRASH) {
-                            val daysLeft = kotlin.math.max(0, 7 - ((System.currentTimeMillis() - item.dateAddedMs) / (24 * 60 * 60 * 1000L)).toInt())
-                            val badgeText = when (daysLeft) {
-                                0 -> stringResource(R.string.days_remaining_today)
-                                1 -> stringResource(R.string.days_remaining_one)
-                                else -> stringResource(R.string.days_remaining, daysLeft)
-                            }
-                            androidx.compose.material3.Surface(
-                                shape = MaterialTheme.shapes.extraSmall,
-                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f),
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(4.dp),
-                            ) {
-                                Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                                )
-                            }
-                        } else if (item.isHidden || item.id in hiddenIds) {
-                            dev.ander.alexet.ui.components.HiddenBadge(
-                                Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(6.dp),
-                            )
-                        }
-                        dev.ander.alexet.ui.components.DeferredAnimatedVisibility(
-                            visible = selected && !contentOrderMode,
-                            enter = MediaTileSelectFadeIn,
-                            exit = MediaTileSelectFadeOut,
-                            modifier = Modifier.matchParentSize(),
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val p = selectProgressState.value
+                                    if (p > 0.001f) {
+                                        val insetScale = 1f - 0.13f * p
+                                        scaleX = insetScale
+                                        scaleY = insetScale
+                                        shape = if (p >= 0.999f) {
+                                            SelectedTileShape
+                                        } else {
+                                            RoundedCornerShape((4f + 8f * p).dp)
+                                        }
+                                        clip = true
+                                    }
+                                },
                         ) {
+                            SquareThumbnail(
+                                media = if (forge?.target?.outputPath != null) forge.target.source else item,
+                                showPlayIcon = !contentOrderMode && !downloading && forge == null,
+                                thumbGeneration = LocalFolderThumbEpoch.current,
+                                skipLoad = downloading,
+                                showDuration = forge == null,
+                                shape = RestTileShape,
+                            )
+                            DownloadTileOverlay(
+                                download = download,
+                                shape = RestTileShape,
+                                modifier = Modifier.matchParentSize(),
+                            )
+                            forge?.let { tile -> QuickEditForgeOverlay(tile, Modifier.matchParentSize()) }
+                            if (contentOrderMode && orderNumber != null) {
+                                ContentOrderOverlay(
+                                    orderNumber = orderNumber,
+                                    dragging = isDraggingItem,
+                                    columns = columns,
+                                    shape = RestTileShape,
+                                    modifier = Modifier.matchParentSize(),
+                                )
+                            }
+                            if (item.bucketId == AlbumIds.TRASH) {
+                                val daysLeft = kotlin.math.max(0, 7 - ((System.currentTimeMillis() - item.dateAddedMs) / (24 * 60 * 60 * 1000L)).toInt())
+                                val badgeText = when (daysLeft) {
+                                    0 -> stringResource(R.string.days_remaining_today)
+                                    1 -> stringResource(R.string.days_remaining_one)
+                                    else -> stringResource(R.string.days_remaining, daysLeft)
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(5.dp),
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            } else if (item.isHidden || item.id in hiddenIds) {
+                                dev.ander.alexet.ui.components.HiddenBadge(
+                                    Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(6.dp),
+                                )
+                            }
+                        }
+                        if (anySelected && !selected && !contentOrderMode) {
                             Box(
-                                Modifier
-                                    .matchParentSize()
-                                    .border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium)
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .background(Color.Black.copy(alpha = 0.38f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.24f))
+                                    .border(1.5.dp, Color.White.copy(alpha = 0.88f), CircleShape),
                             )
                         }
                         dev.ander.alexet.ui.components.DeferredAnimatedVisibility(
                             visible = selected && !contentOrderMode,
                             enter = MediaTileCheckEnter,
                             exit = MediaTileCheckExit,
-                            modifier = Modifier.align(Alignment.TopEnd),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(5.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .padding(6.dp)
                                     .size(24.dp)
-                                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                         }
@@ -1063,40 +1015,34 @@ fun MediaTiles(
                         }
                         .width(with(density) { slotBound.width.toDp() })
                         .graphicsLayer {
-                            scaleX = 1.03f
-                            scaleY = 1.03f
-                            shadowElevation = 10.dp.toPx()
+                            scaleX = 1.04f
+                            scaleY = 1.04f
+                            shadowElevation = 12.dp.toPx()
                             alpha = 0.98f
+                            shape = RestTileShape
                         },
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .clip(RestTileShape),
+                        ) {
                             SquareThumbnail(
                                 media = draggedMedia,
                                 showPlayIcon = false,
                                 thumbGeneration = LocalFolderThumbEpoch.current,
+                                shape = RestTileShape,
                             )
                             if (orderNum != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .matchParentSize()
-                                        .background(Color.Black.copy(alpha = 0.40f)),
+                                ContentOrderOverlay(
+                                    orderNumber = orderNum,
+                                    dragging = true,
+                                    columns = columns,
+                                    shape = RestTileShape,
+                                    modifier = Modifier.matchParentSize(),
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = orderNum.toString(),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                    )
-                                }
                             }
                         }
                         if (showFileNames) {
@@ -1137,10 +1083,111 @@ fun MediaTiles(
 }
 }
 
+@Composable
+private fun SecureFolderBanner(
+    onDecryptFolderPermanently: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = colors.secondaryContainer,
+        contentColor = colors.onSecondaryContainer,
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = colors.primaryContainer,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.LockOpen,
+                        contentDescription = null,
+                        tint = colors.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.secure_folder_unlocked_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            FilledTonalButton(
+                onClick = onDecryptFolderPermanently,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = colors.surfaceContainerLowest,
+                    contentColor = colors.onSurface,
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_decrypt_permanently),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContentOrderOverlay(
+    orderNumber: Int,
+    dragging: Boolean,
+    columns: Int,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+) {
+    val compact = columns >= 5
+    val badgeHeight = if (compact) 28.dp else 40.dp
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(Color.Black.copy(alpha = if (dragging) 0.34f else 0.24f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (dragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+            shadowElevation = if (dragging) 4.dp else 2.dp,
+            modifier = Modifier
+                .height(badgeHeight)
+                .widthIn(min = badgeHeight),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = if (compact) 6.dp else 10.dp),
+            ) {
+                Text(
+                    text = orderNumber.toString(),
+                    style = (if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium).tabular(),
+                    fontWeight = FontWeight.Bold,
+                    color = if (dragging) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DownloadTileOverlay(
     download: ActiveDownload?,
+    shape: Shape = RestTileShape,
     modifier: Modifier = Modifier,
 ) {
     // Most tiles never download: no Transition for them (a fling created one per tile).
@@ -1153,14 +1200,20 @@ private fun DownloadTileOverlay(
         val progress = download?.totalBytes?.takeIf { it > 0L }?.let { total ->
             (download.bytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         }
-        Box(Modifier.fillMaxSize()) {
+        val percent = progress?.let { (it * 100f).roundToInt().coerceIn(0, 100) }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(shape),
+        ) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.42f)),
             )
             dev.ander.alexet.ui.components.DownloadBadge(
-                Modifier
+                percent = percent,
+                modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp),
             )

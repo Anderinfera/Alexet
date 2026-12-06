@@ -9,15 +9,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -26,7 +33,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ander.alexet.R
 import dev.ander.alexet.data.GalleryMedia
 import dev.ander.alexet.data.QuickEditTarget
+import dev.ander.alexet.ui.components.LocalLightMode
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 import kotlinx.coroutines.flow.StateFlow
+
+private val ForgeOverlayShape = RoundedCornerShape(AlexetDesignTokens.MediaTileCorner)
 
 /** The video a quick edit is making and its percent. */
 class QuickEditTile(val target: QuickEditTarget, val percent: StateFlow<Int>) {
@@ -47,14 +59,20 @@ val LocalQuickEditTile = compositionLocalOf<QuickEditTile?> { null }
  * Over the tile of a video being quick-edited: the hammer beating the anvil
  * ([R.drawable.hammer_anvil_anim], looping), under it the percent, and a progress bar.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun QuickEditForgeOverlay(tile: QuickEditTile, modifier: Modifier = Modifier) {
     val percent by tile.percent.collectAsStateWithLifecycle()
-    Box(modifier.background(Color.Black.copy(alpha = 0.5f))) {
+    val progress = (percent / 100f).coerceIn(0f, 1f)
+    Box(
+        modifier
+            .clip(ForgeOverlayShape)
+            .background(Color.Black.copy(alpha = 0.52f)),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 10.dp),
+                .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             AndroidView(
@@ -72,19 +90,42 @@ fun QuickEditForgeOverlay(tile: QuickEditTile, modifier: Modifier = Modifier) {
                     .weight(1f)
                     .fillMaxWidth(),
             )
-            Text(
-                "$percent%",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.62f),
+            ) {
+                Text(
+                    text = "$percent%",
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
+        if (LocalLightMode.current) {
+            LinearProgressIndicator(
+                progress = { progress },
+                strokeCap = StrokeCap.Round,
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
+                    .height(4.dp),
+            )
+        } else {
+            LinearWavyProgressIndicator(
+                progress = { progress },
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
-        LinearProgressIndicator(
-            progress = { percent / 100f },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(4.dp),
-        )
     }
 }

@@ -1,9 +1,12 @@
 package dev.ander.alexet.ui.gallery
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -13,12 +16,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -26,16 +36,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -46,11 +57,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import kotlinx.coroutines.isActive
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.ander.alexet.data.Album
-import kotlinx.coroutines.delay
+import dev.ander.alexet.ui.components.LocalLightMode
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -64,6 +74,8 @@ fun FolderReorderList(
     /** The whole order as shown after a drag: indexes alone broke when the list changed meanwhile. */
     onMove: (orderedIds: List<Long>) -> Unit,
     modifier: Modifier = Modifier,
+    /** Under the tiles; clear when a background picture lies below the grid. */
+    containerColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val scroll = rememberScrollState()
     val haptic = LocalHapticFeedback.current
@@ -91,7 +103,7 @@ fun FolderReorderList(
     BoxWithConstraints(
         modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(containerColor)
             .clipToBounds()
             .onGloballyPositioned { coords ->
                 viewportOrigin = coords.positionInWindow()
@@ -99,28 +111,40 @@ fun FolderReorderList(
             },
     ) {
         val cols = columns.coerceIn(2, 6)
-        val gap = 1.dp
+        val gap = folderGridGap(cols)
+        val cardCorner = folderCardCorner(cols)
+        val cardShape = remember(cardCorner) { RoundedCornerShape(cardCorner) }
+        val compact = cols >= 4
         val gapPx = with(density) { gap.toPx() }
-        val itemW = (constraints.maxWidth - (cols - 1) * gapPx) / cols
+        val padHPx = with(density) { FolderGridHorizontalPadding.toPx() }
+        val padVPx = with(density) { FolderGridVerticalPadding.toPx() }
+        val itemW = ((constraints.maxWidth - 2f * padHPx - (cols - 1) * gapPx) / cols).coerceAtLeast(1f)
         val itemH = itemW
         val itemHeight = with(density) { itemH.toDp() }
         val strideX = itemW + gapPx
         val strideY = itemH + gapPx
         val rowCount = ((items.size + cols - 1) / cols).coerceAtLeast(1)
         val contentHeight = with(density) {
-            (rowCount * strideY - gapPx + with(density) { 112.dp.toPx() }).toDp()
+            (padVPx + rowCount * strideY - gapPx + 112.dp.toPx()).toDp()
         }
 
         // Only the rows on screen and a margin are composed: with hundreds of folders every cover
         // was loaded at once. Recomposed when the range changes, not on every scrolled pixel.
-        val shownRows by remember(strideY) {
-            derivedStateOf { reorderShownRows(scroll.value, viewportHeight, strideY, REORDER_ROW_MARGIN) }
+        val shownRows by remember(strideY, padVPx) {
+            derivedStateOf {
+                reorderShownRows(
+                    scrollY = (scroll.value - padVPx.roundToInt()).coerceAtLeast(0),
+                    viewportHeight = viewportHeight,
+                    strideY = strideY,
+                    margin = REORDER_ROW_MARGIN,
+                )
+            }
         }
 
         fun slotIndex(window: Offset): Int {
             if (items.isEmpty()) return 0
-            val localX = window.x - viewportOrigin.x
-            val localY = window.y - viewportOrigin.y + scroll.value
+            val localX = window.x - viewportOrigin.x - padHPx
+            val localY = window.y - viewportOrigin.y + scroll.value - padVPx
             val col = (localX / strideX).toInt().coerceIn(0, cols - 1)
             val row = (localY / strideY).toInt().coerceAtLeast(0)
             return (row * cols + col).coerceIn(0, items.lastIndex)
@@ -186,12 +210,14 @@ fun FolderReorderList(
                         Modifier
                             .offset {
                                 IntOffset(
-                                    (holeCol * strideX).roundToInt(),
-                                    (holeRow * strideY).roundToInt(),
+                                    (padHPx + holeCol * strideX).roundToInt(),
+                                    (padVPx + holeRow * strideY).roundToInt(),
                                 )
                             }
                             .size(with(density) { itemW.toDp() }, itemHeight)
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                            .clip(cardShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                            .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f), cardShape),
                     )
                 }
                 items.forEachIndexed { index, album ->
@@ -205,10 +231,12 @@ fun FolderReorderList(
                         )
                         val col = visual % cols
                         val row = visual / cols
-                        val restX = col * strideX
-                        val restY = row * strideY
+                        val restX = padHPx + col * strideX
+                        val restY = padVPx + row * strideY
                         if (dragging || row in shownRows) FolderReorderSlot(
                             album = album,
+                            shape = cardShape,
+                            compact = compact,
                             dragging = dragging,
                             restX = restX,
                             restY = restY,
@@ -263,6 +291,8 @@ private fun visualIndex(index: Int, from: Int, hover: Int, dragging: Boolean): I
 @Composable
 private fun FolderReorderSlot(
     album: Album,
+    shape: Shape,
+    compact: Boolean,
     dragging: Boolean,
     restX: Float,
     restY: Float,
@@ -279,12 +309,17 @@ private fun FolderReorderSlot(
     val startRef = rememberUpdatedState(onDragStart)
     val dragRef = rememberUpdatedState(onDrag)
     val endRef = rememberUpdatedState(onDragEnd)
+    val lightMode = LocalLightMode.current
     val x = remember { Animatable(restX) }
     val y = remember { Animatable(restY) }
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val spec = spring<Float>(stiffness = Spring.StiffnessMediumLow)
+    val spec: AnimationSpec<Float> = if (lightMode) {
+        snap()
+    } else {
+        spring(stiffness = Spring.StiffnessMediumLow)
+    }
 
-    LaunchedEffect(restX, restY, dragging) {
+    LaunchedEffect(restX, restY, dragging, lightMode) {
         if (dragging) return@LaunchedEffect
         launch { x.animateTo(restX, spec) }
         launch { y.animateTo(restY, spec) }
@@ -316,9 +351,11 @@ private fun FolderReorderSlot(
             .zIndex(if (dragging) 8f else 0f)
             .graphicsLayer {
                 if (dragging) {
-                    scaleX = 1.06f
-                    scaleY = 1.06f
+                    scaleX = 1.05f
+                    scaleY = 1.05f
                     shadowElevation = 16.dp.toPx()
+                    this.shape = shape
+                    clip = true
                 }
             }
             .onGloballyPositioned { coords = it }
@@ -337,16 +374,28 @@ private fun FolderReorderSlot(
                 )
             },
     ) {
-        if (dragging) {
+        FolderCover(
+            album = album,
+            shape = shape,
+            compact = compact,
+        )
+        if (!dragging) {
             Box(
-                Modifier
-                    .fillMaxSize()
-                    .shadow(8.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                FolderCover(album)
+                Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(16.dp),
+                )
             }
-        } else {
-            FolderCover(album)
         }
     }
 }

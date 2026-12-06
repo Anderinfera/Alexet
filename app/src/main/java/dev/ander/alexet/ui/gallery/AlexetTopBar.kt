@@ -98,7 +98,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.FilterAlt
-import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -107,18 +106,20 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -466,6 +467,7 @@ private fun NormalTopBar(
                         onValueChange = { newValue ->
                             textFieldValue = newValue
                         },
+                        textStyle = MaterialTheme.typography.bodyLarge,
                         placeholder = {
                             Text(
                                 text = when {
@@ -475,17 +477,18 @@ private fun NormalTopBar(
                                     searchMode == SearchMode.FILES -> stringResource(R.string.search_hint_files)
                                     else -> stringResource(R.string.search_hint)
                                 },
+                                style = MaterialTheme.typography.bodyLarge,
                                 maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         },
                         singleLine = true,
                         colors = TextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                            unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
@@ -495,7 +498,7 @@ private fun NormalTopBar(
                                 onSearchSubmit?.invoke(query)
                             },
                         ),
-                        shape = if (smart) RoundedCornerShape(AI_FIELD_RADIUS) else TextFieldDefaults.shape,
+                        shape = if (smart) RoundedCornerShape(AI_FIELD_RADIUS) else CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .onGloballyPositioned { fieldBounds = it.boundsInRoot() },
@@ -652,7 +655,10 @@ private fun NormalTopBar(
             )
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+            actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
         modifier = Modifier.padding(end = 4.dp),
     )
@@ -780,11 +786,17 @@ private fun ReorderTopBar(
 ) {
     TopAppBar(
         title = {
-            Column {
-                Text(stringResource(titleRes))
+            Column(modifier = Modifier.padding(start = 4.dp)) {
+                Text(
+                    text = stringResource(titleRes),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     text = stringResource(hintRes),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -792,12 +804,21 @@ private fun ReorderTopBar(
             }
         },
         navigationIcon = {
-            FilledTonalIconButton(onClick = onCancel) {
+            FilledTonalIconButton(
+                onClick = onCancel,
+                shape = CircleShape,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+                modifier = Modifier.padding(start = 4.dp),
+            ) {
                 Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cancel_reorder))
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
         ),
     )
 }
@@ -841,11 +862,16 @@ private fun SelectionTopBar(
     var menu by remember { mutableStateOf(false) }
     var menuCard by remember { mutableIntStateOf(0) }
     val safeCount = count.coerceAtLeast(1)
+    val countStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold).tabular()
+    val totalStyle = MaterialTheme.typography.titleMedium.tabular()
     TopAppBar(
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 4.dp),
+            ) {
                 if (isMarqueeActive) {
-                    Text(text = "$safeCount")
+                    Text(text = "$safeCount", style = countStyle)
                 } else {
                     AnimatedContent(
                         targetState = safeCount,
@@ -862,16 +888,28 @@ private fun SelectionTopBar(
                         },
                         label = "selectionCountAnim",
                     ) { currentCount ->
-                        Text(text = "$currentCount")
+                        Text(text = "$currentCount", style = countStyle)
                     }
                 }
                 if (totalCount > 0) {
-                    Text(text = " / $totalCount")
+                    Text(
+                        text = " / $totalCount",
+                        style = totalStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         },
         navigationIcon = {
-            FilledTonalIconButton(onClick = onClear) {
+            FilledTonalIconButton(
+                onClick = onClear,
+                shape = CircleShape,
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+                modifier = Modifier.padding(start = 4.dp),
+            ) {
                 Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.clear_selection))
             }
         },
@@ -977,7 +1015,10 @@ private fun SelectionTopBar(
                                         leadingIcon = { Icon(Icons.Rounded.SwapVert, contentDescription = null) },
                                     )
                                 }
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.refresh_view)) },
                                     onClick = {
@@ -993,7 +1034,9 @@ private fun SelectionTopBar(
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            actionIconContentColor = MaterialTheme.colorScheme.onSurface,
         ),
     )
 }
@@ -1102,7 +1145,7 @@ private fun FolderOverflow(
                 },
                 leadingIcon = {
                     Icon(
-                        if (allFilesInFolder) Icons.Rounded.FilterAlt else Icons.Rounded.InsertDriveFile,
+                        if (allFilesInFolder) Icons.Rounded.FilterAlt else Icons.AutoMirrored.Rounded.InsertDriveFile,
                         contentDescription = null,
                     )
                 },
@@ -1118,7 +1161,10 @@ private fun FolderOverflow(
                 leadingIcon = { Icon(Icons.Rounded.Shuffle, contentDescription = null) },
             )
         }
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 4.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        )
         DropdownMenuItem(
             text = { Text(stringResource(R.string.refresh_view)) },
             onClick = {
@@ -1242,7 +1288,7 @@ private fun MenuCardDots(count: Int, current: Int, light: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 6.dp)
+            .padding(top = 4.dp, bottom = 8.dp)
             .semantics { contentDescription = position },
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
@@ -1250,7 +1296,7 @@ private fun MenuCardDots(count: Int, current: Int, light: Boolean) {
         repeat(count) { i ->
             val selected = i == current
             val dotWidth by animateDpAsState(
-                targetValue = if (selected) 16.dp else 6.dp,
+                targetValue = if (selected) 18.dp else 6.dp,
                 animationSpec = if (light) snap() else tween(220, easing = FastOutSlowInEasing),
                 label = "menuCardDot",
             )
@@ -1261,7 +1307,7 @@ private fun MenuCardDots(count: Int, current: Int, light: Boolean) {
                     .clip(CircleShape)
                     .background(
                         if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        else MaterialTheme.colorScheme.outlineVariant,
                     ),
             )
         }
@@ -1326,11 +1372,17 @@ private fun BoxMenu(
     onOpen: () -> Unit,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    androidx.compose.foundation.layout.Box {
+    Box {
         IconButton(onClick = onOpen) {
             Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more_options))
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, content = content)
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            shape = RoundedCornerShape(20.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            content = content,
+        )
     }
 }
 
@@ -1345,6 +1397,7 @@ private fun CubeTitle(text: String, appName: String) {
     var previous by remember { mutableStateOf<String?>(null) }
     var up by remember { mutableStateOf(true) }
     val progress = remember { Animatable(1f) }
+    val titleStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
     LaunchedEffect(text) {
         if (text == shown) return@LaunchedEffect
         if (light) {
@@ -1364,6 +1417,7 @@ private fun CubeTitle(text: String, appName: String) {
         if (old != null) {
             Text(
                 text = old,
+                style = titleStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.graphicsLayer {
@@ -1380,6 +1434,7 @@ private fun CubeTitle(text: String, appName: String) {
         }
         Text(
             text = shown,
+            style = titleStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.graphicsLayer {
@@ -1463,8 +1518,16 @@ private fun FolderSettingsDialog(
     val hasPendingChange = canToggle && draftNumbered != numbered
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onBack,
+        shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-        title = { Text(stringResource(R.string.folder_settings)) },
+        title = {
+            Text(
+                text = stringResource(R.string.folder_settings),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -1501,7 +1564,10 @@ private fun FolderSettingsDialog(
         },
         dismissButton = if (hasPendingChange) {
             {
-                androidx.compose.material3.TextButton(onClick = onClose) {
+                androidx.compose.material3.TextButton(
+                    onClick = onClose,
+                    shape = CircleShape,
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -1510,14 +1576,18 @@ private fun FolderSettingsDialog(
             if (hasPendingChange) {
                 Button(
                     onClick = {
-                        onToggleNumbering?.invoke()
+                        onToggleNumbering()
                         onClose()
                     },
+                    shape = CircleShape,
                 ) {
                     Text(stringResource(R.string.save))
                 }
             } else {
-                androidx.compose.material3.TextButton(onClick = onClose) {
+                FilledTonalButton(
+                    onClick = onClose,
+                    shape = CircleShape,
+                ) {
                     Text(stringResource(R.string.done))
                 }
             }
@@ -1595,7 +1665,7 @@ private fun SelectionBarActionIcon(
         SelectionAction.FAVORITE -> IconButton(onClick = onToggleFavorite) {
             Icon(
                 if (isAllFavorites) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                tint = if (isAllFavorites) androidx.compose.ui.graphics.Color(0xFFFFD700) else androidx.compose.material3.LocalContentColor.current,
+                tint = if (isAllFavorites) MaterialTheme.colorScheme.tertiary else androidx.compose.material3.LocalContentColor.current,
                 contentDescription = stringResource(if (isAllFavorites) R.string.remove_from_favorites else R.string.add_to_favorites),
             )
         }
@@ -1720,7 +1790,7 @@ private fun SelectionOverflowActionMenuItem(
             leadingIcon = {
                 Icon(
                     if (isAllFavorites) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                    tint = if (isAllFavorites) androidx.compose.ui.graphics.Color(0xFFFFD700) else androidx.compose.material3.LocalContentColor.current,
+                    tint = if (isAllFavorites) MaterialTheme.colorScheme.tertiary else androidx.compose.material3.LocalContentColor.current,
                     contentDescription = null,
                 )
             },

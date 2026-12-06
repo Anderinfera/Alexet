@@ -60,15 +60,20 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditOff
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Box
@@ -84,13 +89,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearProgressIndicator
@@ -103,7 +108,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.zIndex
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -136,11 +145,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -152,7 +159,6 @@ import android.app.Activity
 import android.provider.DocumentsContract
 import dev.ander.alexet.R
 import android.os.Build
-import androidx.compose.animation.core.FastOutSlowInEasing
 import dev.ander.alexet.data.Album
 import dev.ander.alexet.data.AlbumIds
 import dev.ander.alexet.data.ContentViewMode
@@ -283,16 +289,24 @@ fun GalleryApp(
     if (pendingExternalEdit != null) {
         AlertDialog(
             onDismissRequest = viewModel::dismissPendingExternalEdit,
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = { Icon(Icons.Rounded.EditOff, contentDescription = null) },
             title = { Text(stringResource(R.string.edit_discard_title)) },
             text = { DialogMessageCard(text = stringResource(R.string.edit_discard_body)) },
             confirmButton = {
-                TextButton(onClick = viewModel::confirmPendingExternalEdit) {
+                TextButton(
+                    onClick = viewModel::confirmPendingExternalEdit,
+                    shape = CircleShape,
+                ) {
                     Text(stringResource(R.string.edit_discard_confirm), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::dismissPendingExternalEdit) {
+                TextButton(
+                    onClick = viewModel::dismissPendingExternalEdit,
+                    shape = CircleShape,
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
             },
@@ -377,6 +391,8 @@ fun GalleryApp(
     if (showDebugLogDialog) {
         AlertDialog(
             onDismissRequest = { showDebugLogDialog = false },
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
             title = { Text(stringResource(R.string.debug_log_create)) },
             text = {
@@ -407,7 +423,10 @@ fun GalleryApp(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { showDebugLogDialog = false }) {
+                TextButton(
+                    onClick = { showDebugLogDialog = false },
+                    shape = CircleShape,
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
             },
@@ -832,16 +851,24 @@ fun GalleryApp(
     if (offerLightMode) {
         AlertDialog(
             onDismissRequest = { viewModel.answerLightModeOffer(false) },
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
             title = { Text(stringResource(R.string.light_mode_offer_title)) },
             text = { DialogMessageCard(text = stringResource(R.string.light_mode_offer_body)) },
             confirmButton = {
-                TextButton(onClick = { viewModel.answerLightModeOffer(true) }) {
+                Button(
+                    onClick = { viewModel.answerLightModeOffer(true) },
+                    shape = CircleShape,
+                ) {
                     Text(stringResource(R.string.light_mode_offer_enable))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.answerLightModeOffer(false) }) {
+                TextButton(
+                    onClick = { viewModel.answerLightModeOffer(false) },
+                    shape = CircleShape,
+                ) {
                     Text(stringResource(R.string.light_mode_offer_later))
                 }
             },
@@ -1097,7 +1124,7 @@ fun GalleryApp(
                 onRefresh = viewModel::refreshCurrentContext,
             )
         },
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
         Box(
             Modifier
@@ -1165,21 +1192,20 @@ fun GalleryApp(
                     .zIndex(100f),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    tonalElevation = 6.dp,
-                    shadowElevation = 8.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shadowElevation = 6.dp,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (LocalLightMode.current) {
                             // Light mode: a plain spinner instead of the morphing shapes.
-                            androidx.compose.material3.CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.5.dp,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         } else {
@@ -1198,7 +1224,7 @@ fun GalleryApp(
                                     stringResource(R.string.rescan_progress_folders, scan.done)
                                 else -> stringResource(R.string.rescan_progress_files, scan.done, scan.total)
                             },
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge.tabular(),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -1208,24 +1234,35 @@ fun GalleryApp(
             when {
                 uiState.albums.isEmpty() -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = stringResource(R.string.empty_gallery),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        GalleryEmptyState(
+                            icon = Icons.Rounded.PhotoLibrary,
+                            title = stringResource(R.string.empty_gallery),
+                            subtitle = stringResource(R.string.empty_folders_subtitle),
                         )
                     }
                 }
                 reordering -> {
-                    FolderReorderList(
-                        albums = uiState.reorderAlbums,
-                        columns = if (expand) uiState.settings.expandColumns else uiState.settings.gridColumns,
-                        visibleRows = when {
-                            expand -> uiState.settings.expandRows
-                            wide -> 4
-                            else -> 5
-                        },
-                        onMove = viewModel::moveFolderReorder,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    Box(Modifier.fillMaxSize()) {
+                        if (uiState.settings.background.folders.isSet) {
+                            PaneBackdrop(uiState.settings.background.folders, Modifier.matchParentSize())
+                        }
+                        FolderReorderList(
+                            albums = uiState.reorderAlbums,
+                            columns = if (expand) uiState.settings.expandColumns else uiState.settings.gridColumns,
+                            visibleRows = when {
+                                expand -> uiState.settings.expandRows
+                                wide -> 4
+                                else -> 5
+                            },
+                            onMove = viewModel::moveFolderReorder,
+                            containerColor = if (uiState.settings.background.folders.isSet) {
+                                Color.Transparent
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
                 else -> {
                     // AI search open with nothing typed: its folders shine.
@@ -1331,16 +1368,33 @@ fun GalleryApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(24.dp)
+                    .padding(20.dp)
                     .zIndex(90f),
             ) {
-                Button(
-                    onClick = viewModel::confirmFolderReorder,
-                    modifier = Modifier.widthIn(min = 220.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shadowElevation = 8.dp,
                 ) {
-                    Text(stringResource(R.string.reorder_done))
+                    Button(
+                        onClick = viewModel::confirmFolderReorder,
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .widthIn(min = 180.dp)
+                            .height(48.dp),
+                        shape = CircleShape,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.reorder_done),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
             }
 
@@ -1376,20 +1430,37 @@ fun GalleryApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(24.dp)
+                    .padding(20.dp)
                     .zIndex(90f),
             ) {
-                Button(
-                    onClick = {
-                        viewModel.confirmMove { sender ->
-                            viewModel.requestWriteConsent(sender)
-                        }
-                    },
-                    modifier = Modifier.widthIn(min = 220.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shadowElevation = 8.dp,
                 ) {
-                    Text(stringResource(R.string.move))
+                    Button(
+                        onClick = {
+                            viewModel.confirmMove { sender ->
+                                viewModel.requestWriteConsent(sender)
+                            }
+                        },
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .widthIn(min = 180.dp)
+                            .height(48.dp),
+                        shape = CircleShape,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.move),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
             }
 
@@ -1410,9 +1481,9 @@ fun GalleryApp(
                     .zIndex(100f),
             ) {
                 transferProgressState.value?.let { progress ->
+                    val progressFraction = if (progress.isDone) 1f else progress.fraction
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        tonalElevation = 8.dp,
                         shadowElevation = 8.dp,
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
                         modifier = Modifier
@@ -1420,8 +1491,8 @@ fun GalleryApp(
                             .widthIn(min = 280.dp, max = 380.dp),
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1454,22 +1525,33 @@ fun GalleryApp(
                                             progress.total,
                                         )
                                     },
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleSmall.tabular(),
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
+                                Spacer(Modifier.width(12.dp))
                                 Text(
                                     text = if (progress.isDone) stringResource(R.string.transfer_completed) else "${progress.percent}%",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelLarge.tabular(),
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                            LinearProgressIndicator(
-                                progress = { if (progress.isDone) 1f else progress.fraction },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp),
-                                strokeCap = StrokeCap.Round,
-                            )
+                            if (LocalLightMode.current) {
+                                LinearProgressIndicator(
+                                    progress = { progressFraction },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp),
+                                    strokeCap = StrokeCap.Round,
+                                )
+                            } else {
+                                LinearWavyProgressIndicator(
+                                    progress = { progressFraction },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }
@@ -2426,7 +2508,7 @@ private fun GalleryBody(
                     downloadingAlbumIds = uiState.downloadingAlbumIds,
                     deletingFolders = { deletingFoldersState.value },
                     onCancelFolderDelete = dev.ander.alexet.data.FolderDeleteQueue::cancel,
-                    containerColor = if (uiState.settings.background.folders.isSet) Color.Transparent else Color.Black,
+                    containerColor = if (uiState.settings.background.folders.isSet) Color.Transparent else MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -2477,11 +2559,21 @@ private fun GalleryBody(
 
     // Read by the tiles only: they recompose when the edge starts and stops moving, not per frame.
     val paneResizing = remember { derivedStateOf { leftFraction.isRunning } }
+    val leftBgColor = if (uiState.settings.background[layerBackground].isSet) {
+        Color.Transparent
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val rightBgColor = if (uiState.settings.background.content.isSet) {
+        Color.Transparent
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
     CompositionLocalProvider(LocalPaneResizing provides paneResizing) {
-    TwoPaneLayout(leftFraction = { leftFraction.value }, dividerWidth = 3.dp) {
+    TwoPaneLayout(leftFraction = { leftFraction.value }, dividerWidth = 1.dp) {
         Surface(
             modifier = Modifier.fillMaxHeight(),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = leftBgColor,
         ) {
             Box(Modifier.fillMaxSize()) {
                 GalleryBackdrop(layerBackground, uiState.settings.background, Modifier.matchParentSize())
@@ -2489,13 +2581,12 @@ private fun GalleryBody(
             }
         }
         VerticalDivider(
-            thickness = 3.dp,
-            color = MaterialTheme.colorScheme.outline,
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
         )
         Surface(
             modifier = Modifier.fillMaxHeight(),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
+            color = rightBgColor,
         ) {
             PaneBackdrop(uiState.settings.background.content, Modifier.fillMaxSize())
             ContentHost(
@@ -2579,10 +2670,16 @@ private fun DragFloatingPreview(
     if (dragKind == DragKind.NONE) return
     val folderDrag = dragKind == DragKind.FOLDER
     val draggingAlbum = albums.firstOrNull { it.id == draggingFolderId }
-    val previewSize = if (folderDrag) 112.dp else 96.dp
-    val previewShape = RoundedCornerShape(if (folderDrag) 4.dp else 28.dp)
+    val folderSize = 112.dp
+    val previewShape = if (folderDrag) {
+        RoundedCornerShape(AlexetDesignTokens.FolderCardCorner)
+    } else {
+        CircleShape
+    }
     val density = LocalDensity.current
-    val halfPx = with(density) { previewSize.toPx() / 2f }
+    val fallbackHalfW = with(density) { (if (folderDrag) folderSize else 136.dp).toPx() / 2f }
+    val fallbackHalfH = with(density) { (if (folderDrag) folderSize else 48.dp).toPx() / 2f }
+    var measuredSize by remember(dragKind) { mutableStateOf(IntSize.Zero) }
 
     Surface(
         modifier = Modifier
@@ -2591,36 +2688,53 @@ private fun DragFloatingPreview(
                 if (!pointer.isSpecified) return@offset IntOffset.Zero
                 val rootInWindow = rootInWindowProvider()
                 val local = pointer - rootInWindow
+                val halfW = if (measuredSize.width > 0) measuredSize.width / 2f else fallbackHalfW
+                val halfH = if (measuredSize.height > 0) measuredSize.height / 2f else fallbackHalfH
                 IntOffset(
-                    (local.x - halfPx).roundToInt(),
-                    (local.y - halfPx).roundToInt(),
+                    (local.x - halfW).roundToInt(),
+                    (local.y - halfH).roundToInt(),
                 )
             }
-            .size(previewSize),
+            .onSizeChanged { measuredSize = it }
+            .then(if (folderDrag) Modifier.size(folderSize) else Modifier),
         shape = previewShape,
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
+        shadowElevation = if (folderDrag) 12.dp else 10.dp,
         color = if (folderDrag) {
-            MaterialTheme.colorScheme.surface
+            MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
             MaterialTheme.colorScheme.primaryContainer
+        },
+        contentColor = if (folderDrag) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onPrimaryContainer
         },
     ) {
         if (folderDrag && draggingAlbum != null) {
             FolderCover(
                 album = draggingAlbum,
+                shape = previewShape,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PhotoLibrary,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
                 Text(
                     text = stringResource(
                         R.string.selected_count,
                         selectedCount,
                     ),
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelLarge.tabular(),
                 )
             }
         }
@@ -2666,29 +2780,39 @@ private fun GalleryLeftPaneForEditor(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (inFolder) {
-                IconButton(onClick = onBack) {
+                FilledTonalIconButton(
+                    onClick = onBack,
+                    shape = CircleShape,
+                    modifier = Modifier.size(40.dp),
+                ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.navigate_up),
-                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             } else {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(4.dp))
             }
             // Explicit colours: inside the editor the inherited content colour is a dark one.
             Text(
                 text = if (inFolder) (currentAlbum?.name ?: "") else stringResource(R.string.app_name),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
         }
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+        )
 
         // Body
         Box(Modifier.fillMaxSize()) {
@@ -2697,26 +2821,26 @@ private fun GalleryLeftPaneForEditor(
                 val files = remember(visibleFiles) { visibleFiles.distinctBy { it.id } }
                 if (files.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            stringResource(R.string.no_media),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        GalleryEmptyState(
+                            icon = Icons.Rounded.PhotoLibrary,
+                            title = stringResource(R.string.no_media),
                         )
                     }
                 } else {
+                    val stickerTileShape = remember { RoundedCornerShape(8.dp) }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         items(files, key = { it.id }) { media ->
                             var itemBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
                             Box(
                                 modifier = Modifier
                                     .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(stickerTileShape)
                                     .onGloballyPositioned { coords ->
                                         itemBoundsInRoot = coords.boundsInRoot()
                                     }
@@ -2740,6 +2864,7 @@ private fun GalleryLeftPaneForEditor(
                             ) {
                                 SquareThumbnail(
                                     media = media,
+                                    shape = stickerTileShape,
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
@@ -2774,6 +2899,7 @@ private fun GalleryLeftPaneForEditor(
                     downloadingAlbumIds = uiState.downloadingAlbumIds,
                     deletingFolders = { deletingFoldersState.value },
                     onCancelFolderDelete = dev.ander.alexet.data.FolderDeleteQueue::cancel,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -2791,75 +2917,88 @@ private fun ContentOrderBottomBar(
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 8.dp,
+        modifier = modifier,
     ) {
-        Button(
-            onClick = onSave,
-            modifier = Modifier.height(44.dp),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-            shape = MaterialTheme.shapes.extraLarge,
-            elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+        Row(
+            modifier = Modifier.padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = stringResource(R.string.save),
-                style = MaterialTheme.typography.titleSmall,
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Box {
-            androidx.compose.material3.FilledTonalIconButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.size(44.dp),
-                shape = MaterialTheme.shapes.large,
+            Button(
+                onClick = onSave,
+                modifier = Modifier.height(44.dp),
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
+                shape = CircleShape,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Menu,
-                    contentDescription = stringResource(R.string.more_options),
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.save),
+                    style = MaterialTheme.typography.labelLarge,
                 )
             }
-            androidx.compose.material3.DropdownMenu(
-                expanded = menuOpen,
-                onDismissRequest = { menuOpen = false },
-            ) {
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(stringResource(R.string.content_order_rename_numeric)) },
-                    onClick = {
-                        menuOpen = false
-                        if (!isAnonymous) onRenameNumericChange(true)
-                    },
-                    enabled = !isAnonymous,
-                    leadingIcon = {
-                        if (renameNumeric && !isAnonymous) {
-                            Icon(Icons.Rounded.Check, contentDescription = null)
-                        }
-                    },
-                )
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(stringResource(R.string.content_order_keep_names)) },
-                    onClick = {
-                        menuOpen = false
-                        onRenameNumericChange(false)
-                    },
-                    leadingIcon = {
-                        if (!renameNumeric || isAnonymous) {
-                            Icon(Icons.Rounded.Check, contentDescription = null)
-                        }
-                    },
-                )
-                if (isAnonymous) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = {
-                            Text(
-                                stringResource(R.string.content_order_anonymous_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        },
-                        onClick = { menuOpen = false },
-                        enabled = false,
+            Box {
+                FilledTonalIconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.size(44.dp),
+                    shape = CircleShape,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Menu,
+                        contentDescription = stringResource(R.string.more_options),
                     )
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.content_order_rename_numeric)) },
+                        onClick = {
+                            menuOpen = false
+                            if (!isAnonymous) onRenameNumericChange(true)
+                        },
+                        enabled = !isAnonymous,
+                        leadingIcon = {
+                            if (renameNumeric && !isAnonymous) {
+                                Icon(Icons.Rounded.Check, contentDescription = null)
+                            }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.content_order_keep_names)) },
+                        onClick = {
+                            menuOpen = false
+                            onRenameNumericChange(false)
+                        },
+                        leadingIcon = {
+                            if (!renameNumeric || isAnonymous) {
+                                Icon(Icons.Rounded.Check, contentDescription = null)
+                            }
+                        },
+                    )
+                    if (isAnonymous) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(R.string.content_order_anonymous_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            },
+                            onClick = { menuOpen = false },
+                            enabled = false,
+                        )
+                    }
                 }
             }
         }
@@ -2873,7 +3012,7 @@ private fun AlexetColdStartLoader() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            // Same black as the system splash and FolderGrid, so the hand-over has no grey flash.
+            // Same black as the system splash so the hand-over has no grey flash.
             .background(Color.Black)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -2882,18 +3021,25 @@ private fun AlexetColdStartLoader() {
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // ContainedLoadingIndicator was invisible on black/dynamic dark — morphing LoadingIndicator instead.
-        if (LocalLightMode.current) {
-            // Light mode: a plain spinner instead of the morphing shapes.
-            androidx.compose.material3.CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(80.dp),
-            )
-        } else {
-            LoadingIndicator(
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(80.dp),
-            )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.16f),
+            modifier = Modifier.size(104.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (LocalLightMode.current) {
+                    // Light mode: a plain spinner instead of the morphing shapes.
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(56.dp),
+                    )
+                } else {
+                    LoadingIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(64.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -2931,12 +3077,14 @@ private fun BoxScope.AiResultsLayer(uiState: GalleryUiState, state: androidx.com
         dev.ander.alexet.ui.components.aiglow.AiEdgeGlow(config, uiState.smartResultsVersion, Modifier.matchParentSize())
     }
     if (!behind) {
-        // MediaTiles' grid: 8 dp between tiles and 8 dp padding around them.
-        val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
+        // Synced with MediaTiles: AlexetDesignTokens.MediaGridGap between tiles, MediaGridOuterPadding around them.
+        val density = LocalDensity.current
+        val gap = with(density) { AlexetDesignTokens.MediaGridGap.toPx() }
+        val startPadding = with(density) { MediaGridOuterPadding.toPx() }
         dev.ander.alexet.ui.components.aiglow.AiNexus(
             config = config,
             active = !uiState.smartSearching && uiState.smartResultIds.isNotEmpty(),
-            grid = { nexusGridOf(state, gap, startPadding = gap) },
+            grid = { nexusGridOf(state, gap, startPadding = startPadding) },
             trigger = uiState.smartResultsVersion,
             modifier = Modifier.matchParentSize(),
         )

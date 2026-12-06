@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -102,8 +103,14 @@ fun HiddenFolderCover(
                         modifier = Modifier.fillMaxSize().background(Color(config.color)),
                     )
                 } else {
-                    Box(Modifier.fillMaxSize().background(Color(config.color)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Image, contentDescription = null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(36.dp))
+                    val bgColor = Color(config.color)
+                    val iconTint = if (bgColor.luminance() > 0.5f) {
+                        Color.Black.copy(alpha = 0.65f)
+                    } else {
+                        Color.White.copy(alpha = 0.72f)
+                    }
+                    Box(Modifier.fillMaxSize().background(bgColor), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Image, contentDescription = null, tint = iconTint, modifier = Modifier.size(36.dp))
                     }
                 }
             }

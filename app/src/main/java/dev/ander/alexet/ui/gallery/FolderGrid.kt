@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -49,7 +50,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -58,13 +59,12 @@ import androidx.compose.ui.res.stringResource
 import dev.ander.alexet.R
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -82,14 +82,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.ander.alexet.data.Album
 import dev.ander.alexet.data.AlbumIds
@@ -101,8 +104,24 @@ import dev.ander.alexet.ui.components.LocalFolderCoverBumps
 import dev.ander.alexet.ui.components.NameMixerBadge
 import dev.ander.alexet.ui.components.LocalFolderThumbEpoch
 import dev.ander.alexet.ui.components.MediaThumbnail
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 
-private val FolderGap = 1.dp
+internal fun folderCardCorner(columns: Int): Dp = when {
+    columns >= 5 -> 10.dp
+    columns == 4 -> 14.dp
+    else -> AlexetDesignTokens.FolderCardCorner
+}
+
+internal fun folderGridGap(columns: Int): Dp = when {
+    columns <= 3 -> 8.dp
+    columns == 4 -> 6.dp
+    else -> 4.dp
+}
+
+internal val FolderGridHorizontalPadding = 12.dp
+internal val FolderGridVerticalPadding = 8.dp
+
 private val FolderStampedSpring = spring<Float>(
     stiffness = Spring.StiffnessMediumLow,
     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -120,12 +139,59 @@ private val FolderDownloadExit = scaleOut(
 private val FolderStampedEnter = fadeIn(animationSpec = tween(durationMillis = 150))
 private val FolderStampedExit = fadeOut(animationSpec = tween(durationMillis = 120))
 
-/** The dark band under a folder's name; one for all tiles. */
+/** The dark 3-stop gradient scrim under a folder's name; one for all tiles. */
 private val FolderNameBand = Brush.verticalGradient(
     0f to Color.Transparent,
-    0.45f to Color.Black.copy(alpha = 0.28f),
-    1f to Color.Black.copy(alpha = 0.72f),
+    0.48f to Color.Black.copy(alpha = 0.32f),
+    1f to Color.Black.copy(alpha = 0.78f),
 )
+
+/** Shared expressive empty state used by FolderGrid, MediaTiles, and GalleryApp. */
+@Composable
+internal fun GalleryEmptyState(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 32.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.size(72.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        if (subtitle != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -163,7 +229,7 @@ fun FolderGrid(
     deletingFolders: () -> Map<Long, FolderDeleteProgress> = { emptyMap() },
     onCancelFolderDelete: (Long) -> Unit = {},
     /** Under the tiles; clear when a background picture lies below the grid. */
-    containerColor: Color = Color.Black,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val safeAlbums = remember(albums) { albums.distinctBy { it.id } }
     if (safeAlbums.isEmpty() && isLoading) {
@@ -177,17 +243,38 @@ fun FolderGrid(
                 // Light mode: a plain spinner instead of the morphing shapes.
                 androidx.compose.material3.CircularProgressIndicator(
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier.size(56.dp),
                 )
             } else {
                 LoadingIndicator(
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier.size(56.dp),
                 )
             }
         }
         return
     }
+    if (safeAlbums.isEmpty()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(containerColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            GalleryEmptyState(
+                icon = Icons.Rounded.PhotoLibrary,
+                title = stringResource(R.string.empty_gallery),
+                subtitle = stringResource(R.string.empty_folders_subtitle),
+            )
+        }
+        return
+    }
+
+    val clampedColumns = columns.coerceIn(1, 30)
+    val cardCorner = folderCardCorner(clampedColumns)
+    val cardShape = remember(cardCorner) { RoundedCornerShape(cardCorner) }
+    val gridGap = folderGridGap(clampedColumns)
+    val compact = clampedColumns >= 4
 
     val itemBounds = remember { TileBounds() }
     val albumIds = remember(safeAlbums) { safeAlbums.map { it.id }.toSet() }
@@ -224,9 +311,13 @@ fun FolderGrid(
         onAutoScroll = { gridState.dispatchRawDelta(it) },
     ) {
         LazyVerticalGrid(
-            columns = GridCells.Fixed(columns.coerceIn(1, 30)),
+            columns = GridCells.Fixed(clampedColumns),
             state = gridState,
             userScrollEnabled = !marqueeActive,
+            contentPadding = PaddingValues(
+                horizontal = FolderGridHorizontalPadding,
+                vertical = FolderGridVerticalPadding,
+            ),
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithContent {
@@ -235,8 +326,8 @@ fun FolderGrid(
                         drawRect(Color.Black.copy(alpha = 0.45f))
                     }
                 },
-            horizontalArrangement = Arrangement.spacedBy(FolderGap),
-            verticalArrangement = Arrangement.spacedBy(FolderGap),
+            horizontalArrangement = Arrangement.spacedBy(gridGap),
+            verticalArrangement = Arrangement.spacedBy(gridGap),
         ) {
             items(safeAlbums, key = { it.id }) { album ->
                 // A disposed tile (scrolled away, or grid replaced by folder/search layer)
@@ -252,6 +343,8 @@ fun FolderGrid(
                 }
                 FolderTile(
                     album = album,
+                    shape = cardShape,
+                    compact = compact,
                     deleting = deleting,
                     onCancelDelete = { onCancelFolderDelete(album.id) },
                     hovered = album.id == hoveredAlbumId,
@@ -296,6 +389,8 @@ fun FolderGrid(
 @Composable
 private fun LazyGridItemScope.FolderTile(
     album: Album,
+    shape: Shape,
+    compact: Boolean,
     deleting: FolderDeleteProgress?,
     onCancelDelete: () -> Unit,
     hovered: Boolean,
@@ -320,12 +415,12 @@ private fun LazyGridItemScope.FolderTile(
         label = "tilePulse",
     )
     val hoverScale by deferredAnimateFloatAsState(
-        targetValue = if (hovered) 1.06f else 1f,
+        targetValue = if (hovered) 1.05f else 1f,
         restingValue = 1f,
         label = "folderHover",
     )
     val stampedScale by deferredAnimateFloatAsState(
-        targetValue = if (stamped) 0.93f else 1f,
+        targetValue = if (stamped) 0.94f else 1f,
         restingValue = 1f,
         animationSpec = FolderStampedSpring,
         label = "folderStampedScale",
@@ -340,7 +435,7 @@ private fun LazyGridItemScope.FolderTile(
             .then(if (LocalLightMode.current || LocalPaneResizing.current.value) Modifier else Modifier.animateItem())
             .zIndex(if (hovered || pulseAlpha > 0.01f) 2f else 0f)
             .graphicsLayer {
-                val currentScale = maxOf(hoverScale, 1f + 0.06f * pulseAlpha) * stampedScale
+                val currentScale = maxOf(hoverScale, 1f + 0.05f * pulseAlpha) * stampedScale
                 scaleX = currentScale
                 scaleY = currentScale
             }
@@ -349,6 +444,7 @@ private fun LazyGridItemScope.FolderTile(
                 // Only the coordinates: the bounds are worked out when a gesture needs them.
                 onBounds(layout)
             }
+            .clip(shape)
             .then(
                 if (deleting != null) {
                     // Locked until the deleting ends: no opening, selecting or dragging.
@@ -378,7 +474,7 @@ private fun LazyGridItemScope.FolderTile(
         DeferredCrossfade(targetState = deleting != null, label = "folderDeleting") { isDeleting ->
             val progress = lastDeleting
             if (isDeleting && progress != null) {
-                DeletingFolderCover(progress = progress, onCancel = onCancelDelete)
+                DeletingFolderCover(progress = progress, onCancel = onCancelDelete, shape = shape)
             } else {
                 FolderCover(
                     album = album,
@@ -388,6 +484,8 @@ private fun LazyGridItemScope.FolderTile(
                     hidden = hidden,
                     isAnonymous = isAnonymous,
                     downloading = downloading,
+                    shape = shape,
+                    compact = compact,
                 )
             }
         }
@@ -401,7 +499,11 @@ private fun LazyGridItemScope.FolderTile(
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DeletingFolderCover(progress: FolderDeleteProgress, onCancel: () -> Unit) {
+private fun DeletingFolderCover(
+    progress: FolderDeleteProgress,
+    onCancel: () -> Unit,
+    shape: Shape = RoundedCornerShape(AlexetDesignTokens.FolderCardCorner),
+) {
     val fraction by animateFloatAsState(
         targetValue = progress.fraction,
         animationSpec = tween(durationMillis = 400),
@@ -425,13 +527,14 @@ private fun DeletingFolderCover(progress: FolderDeleteProgress, onCancel: () -> 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .semantics { contentDescription = "$description ${progress.name}: ${progress.done} / ${progress.total}" },
         contentAlignment = Alignment.Center,
     ) {
         val side = minOf(maxWidth, maxHeight)
         val showCancel = side >= 104.dp
-        val ring = side * if (showCancel) 0.48f else 0.62f
+        val ring = side * if (showCancel) 0.44f else 0.60f
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(ring), contentAlignment = Alignment.Center) {
                 if (light) {
@@ -466,9 +569,9 @@ private fun DeletingFolderCover(progress: FolderDeleteProgress, onCancel: () -> 
                 Spacer(Modifier.height(8.dp))
                 FilledTonalButton(
                     onClick = onCancel,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    modifier = Modifier.height(32.dp),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 36.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.cancel),
@@ -491,8 +594,10 @@ fun FolderCover(
     hidden: Boolean = false,
     isAnonymous: Boolean = false,
     downloading: Boolean = false,
+    shape: Shape = RoundedCornerShape(AlexetDesignTokens.FolderCardCorner),
+    compact: Boolean = false,
 ) {
-    Box(modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize().clip(shape)) {
         val cover = album.cover
         val hiddenCover = LocalHiddenCoverConfig.current
         if (album.isHidden && !album.isSecure && hiddenCover.style != dev.ander.alexet.data.HiddenCoverStyle.OFF) {
@@ -501,15 +606,25 @@ fun FolderCover(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(48.dp),
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .padding(bottom = if (compact) 14.dp else 20.dp)
+                        .size(if (compact) 40.dp else 52.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(if (compact) 20.dp else 26.dp),
+                        )
+                    }
+                }
             }
         } else if (cover != null) {
             val epoch = LocalFolderThumbEpoch.current
@@ -535,42 +650,53 @@ fun FolderCover(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Folder,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .padding(bottom = if (compact) 14.dp else 20.dp)
+                        .size(if (compact) 40.dp else 52.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(if (compact) 20.dp else 26.dp),
+                        )
+                    }
+                }
             }
         }
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(72.dp)
+                .height(if (compact) 64.dp else 80.dp)
                 .background(FolderNameBand),
         )
         // Light mode: the names without their blurred shadow (the dark band under them stays).
         val textShadows = !LocalLightMode.current
-        val titleSmall = MaterialTheme.typography.titleSmall
-        val bodySmall = MaterialTheme.typography.bodySmall
-        val nameStyle = remember(titleSmall, textShadows) {
-            titleSmall.copy(
+        val baseTitleStyle = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium
+        val baseCountStyle = (if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall).tabular()
+        val nameStyle = remember(baseTitleStyle, textShadows) {
+            baseTitleStyle.copy(
                 color = Color.White,
                 shadow = if (!textShadows) null else Shadow(
-                    color = Color.Black.copy(alpha = 0.55f),
+                    color = Color.Black.copy(alpha = 0.50f),
                     offset = Offset(0f, 1f),
                     blurRadius = 4f,
                 ),
             )
         }
-        val countStyle = remember(bodySmall, textShadows) {
-            bodySmall.copy(
-                color = Color.White.copy(alpha = 0.92f),
+        val countStyle = remember(baseCountStyle, textShadows) {
+            baseCountStyle.copy(
+                color = Color.White.copy(alpha = 0.88f),
                 shadow = if (!textShadows) null else Shadow(
-                    color = Color.Black.copy(alpha = 0.5f),
+                    color = Color.Black.copy(alpha = 0.45f),
                     offset = Offset(0f, 1f),
                     blurRadius = 3f,
                 ),
@@ -579,52 +705,46 @@ fun FolderCover(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 10.dp, end = 12.dp, bottom = 8.dp),
+                .padding(
+                    start = if (compact) 8.dp else 12.dp,
+                    end = if (compact) 8.dp else 12.dp,
+                    bottom = if (compact) 8.dp else 10.dp,
+                ),
         ) {
             Text(
                 text = album.name.ifBlank { "—" },
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = nameStyle,
             )
             Text(
                 text = if (album.otherCount > 0) "${album.itemCount} (+${album.otherCount})" else album.itemCount.toString(),
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = 13.sp,
                 maxLines = 1,
                 style = countStyle,
             )
         }
-        if (hidden || isAnonymous) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (hidden) HiddenBadge()
-                if (isAnonymous) NameMixerBadge()
-            }
-        }
-        // Most tiles never show these badges: nothing is set up until one first does.
-        dev.ander.alexet.ui.components.DeferredAnimatedVisibility(
-            visible = downloading,
-            enter = FolderDownloadEnter,
-            exit = FolderDownloadExit,
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Only this tile follows its downloads: the whole map changes every 250 ms.
-            val activeDownloads = LocalActiveDownloads.current
-            val percent by remember(album, activeDownloads) {
-                androidx.compose.runtime.derivedStateOf { folderDownloadPercent(album, activeDownloads()) }
+            if (hidden) HiddenBadge()
+            if (isAnonymous) NameMixerBadge()
+            // Most tiles never show downloads: nothing is set up until one first does.
+            dev.ander.alexet.ui.components.DeferredAnimatedVisibility(
+                visible = downloading,
+                enter = FolderDownloadEnter,
+                exit = FolderDownloadExit,
+            ) {
+                // Only this tile follows its downloads: the whole map changes every 250 ms.
+                val activeDownloads = LocalActiveDownloads.current
+                val percent by remember(album, activeDownloads) {
+                    derivedStateOf { folderDownloadPercent(album, activeDownloads()) }
+                }
+                DownloadBadge(percent = percent)
             }
-            DownloadBadge(percent = percent)
         }
         if (!stamped && highlightAlpha > 0.01f) {
             Box(
@@ -637,8 +757,8 @@ fun FolderCover(
                     .matchParentSize()
                     .border(
                         3.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.5f * highlightAlpha),
-                        RectangleShape,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f * highlightAlpha),
+                        shape,
                     ),
             )
         }
@@ -651,16 +771,13 @@ fun FolderCover(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .border(3.dp, MaterialTheme.colorScheme.primary, RectangleShape),
+                    .border(3.dp, MaterialTheme.colorScheme.primary, shape),
             )
         }
         dev.ander.alexet.ui.components.DeferredAnimatedVisibility(
             visible = stamped,
             enter = scaleIn(
-                animationSpec = spring(
-                    stiffness = Spring.StiffnessMediumLow,
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                ),
+                animationSpec = FolderStampedSpring,
                 initialScale = 0.4f,
             ) + fadeIn(animationSpec = tween(durationMillis = 150)),
             exit = scaleOut(
@@ -668,21 +785,22 @@ fun FolderCover(
                 targetScale = 0.4f,
             ) + fadeOut(animationSpec = tween(durationMillis = 100)),
             modifier = Modifier
-                .align(Alignment.TopEnd)
+                .align(Alignment.TopStart)
                 .padding(8.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(MaterialTheme.colorScheme.primary)
+                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }

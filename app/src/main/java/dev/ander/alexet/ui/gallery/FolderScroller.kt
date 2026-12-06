@@ -12,9 +12,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,20 +28,22 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
@@ -45,8 +51,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dev.ander.alexet.ui.theme.tabular
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -66,7 +72,6 @@ fun FolderScroller(
     if (itemCount <= 0) return
 
     val density = LocalDensity.current
-    val coroutineScope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val onDraggingChangeState = rememberUpdatedState(onDraggingChange)
 
@@ -106,8 +111,13 @@ fun FolderScroller(
     // Smooth transition between idle and active dragging state
     val activeFractionState = animateFloatAsState(
         targetValue = if (isDragging) 1f else 0f,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = tween(durationMillis = 160),
         label = "scrollerActiveFraction",
+    )
+    val iconAlphaState = animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "scrollerIconAlpha",
     )
 
     val baseHandleHeightPx = with(density) { 44.dp.toPx() }
@@ -123,7 +133,7 @@ fun FolderScroller(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
-            .width(if (isDragging) 48.dp else 36.dp)
+            .width(if (isDragging) 48.dp else 40.dp)
             .padding(bottom = bottomPadding),
     ) {
         val trackHeightPx = constraints.maxHeight.toFloat()
@@ -189,13 +199,14 @@ fun FolderScroller(
             val text = labelFor(labelIndex)
             if (text != null) {
                 val gapPx = with(density) { 12.dp.roundToPx() }
-                val pillWidthPx = with(density) { 12.dp.roundToPx() }
+                val pillWidthPx = with(density) { 36.dp.roundToPx() }
                 val maxLabelWidthPx = with(density) { 260.dp.roundToPx() }
                 val trackHeight = trackHeightPx.roundToInt()
                 Text(
                     text = text,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onPrimary,
+                    style = MaterialTheme.typography.titleMedium.tabular(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -217,31 +228,36 @@ fun FolderScroller(
                             // As Modifier.alpha did: the shadow is clipped while fading.
                             clip = a < 1f
                         }
-                        .shadow(elevation = 4.dp, shape = CircleShape)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape)
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .shadow(elevation = 6.dp, shape = CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
                 )
             }
         }
 
         val pillAlignment = if (isOnRight) Alignment.TopEnd else Alignment.TopStart
 
-        // Thumb: a single accent-coloured pill, no track. Thin and dim at rest, clearer while the grid
-        // scrolls, wider and solid while dragged. Width is read in layout phase (no recomposition).
+        // Google Photos-style tactile pill: slim when idle, elevated surface pill with UnfoldMore
+        // icon while scrolling, morphing to primary while dragged. Width & colors read in layout/draw.
         val thumbWidthState = animateDpAsState(
             targetValue = when {
-                isDragging -> 15.dp
-                isActive -> 10.5.dp
-                else -> 7.5.dp
+                isDragging -> 30.dp
+                isActive -> 26.dp
+                else -> 8.dp
             },
             animationSpec = tween(durationMillis = 180),
             label = "scrollerThumbWidth",
         )
+        val idleSurfaceColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        val draggingColor = MaterialTheme.colorScheme.primary
+        val borderStrokeColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        val iconTint = if (isDragging) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(pillAlignment)
                 .offset { IntOffset(x = 0, y = pillOffsetPx()) }
-                .padding(horizontal = 2.dp)
+                .padding(horizontal = 4.dp)
                 .layout { measurable, _ ->
                     val w = thumbWidthState.value.roundToPx().coerceAtLeast(1)
                     val h = 44.dp.roundToPx()
@@ -251,14 +267,35 @@ fun FolderScroller(
                 // Single merged graphicsLayer read in draw phase: zero recomposition and zero per-frame allocations.
                 .graphicsLayer {
                     val active = activeFractionState.value
-                    val a = max(active, animatedAlphaState.value * 0.8f)
+                    val a = max(active, animatedAlphaState.value)
                     alpha = a
-                    shadowElevation = 3.dp.toPx() * active
+                    shadowElevation = (2.dp.toPx() * iconAlphaState.value) + (4.dp.toPx() * active)
                     shape = CircleShape
                     clip = true
                 }
-                .background(MaterialTheme.colorScheme.primary, CircleShape),
-        )
+                .drawBehind {
+                    val active = activeFractionState.value
+                    val bg = lerp(idleSurfaceColor, draggingColor, active)
+                    val r = CornerRadius(size.width / 2f, size.width / 2f)
+                    drawRoundRect(color = bg, cornerRadius = r)
+                    if (active < 0.99f) {
+                        drawRoundRect(
+                            color = borderStrokeColor.copy(alpha = borderStrokeColor.alpha * (1f - active)),
+                            cornerRadius = r,
+                            style = Stroke(width = 1.dp.toPx()),
+                        )
+                    }
+                },
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.UnfoldMore,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer { alpha = iconAlphaState.value },
+            )
+        }
 
         // Touch handling: stable states to avoid restarting pointerInput on every scroll frame
         val maxOffsetPxState = rememberUpdatedState(maxOffsetPx)

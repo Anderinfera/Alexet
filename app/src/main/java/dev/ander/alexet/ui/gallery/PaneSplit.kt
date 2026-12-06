@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -75,7 +76,7 @@ import dev.ander.alexet.R
 import kotlin.math.abs
 
 /** Shared strip between the panes: holds both folder names and works as the drag handle. */
-private val BandHeight = 36.dp
+private val BandHeight = 44.dp
 private val BandLineThick = 6.dp
 private val BandHalfStep = 14.dp
 
@@ -213,6 +214,7 @@ internal fun ResizableFolderSplit(
     onCloseBottom: () -> Unit,
     topHighlight: Float = 0f,
     bottomHighlight: Float = 0f,
+    transparentBackground: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable (albumId: Long) -> Unit,
 ) {
@@ -330,7 +332,7 @@ internal fun ResizableFolderSplit(
                         .fillMaxWidth()
                         .height(parentH * 0.07f)
                         .zIndex(1f)
-                        .background(Color.Black.copy(alpha = 0.28f)),
+                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.24f)),
                 )
             }
             if (canvas) {
@@ -365,6 +367,7 @@ internal fun ResizableFolderSplit(
                 bottomLabel = bottomLabel,
                 onCloseTop = onCloseTop,
                 onCloseBottom = onCloseBottom,
+                transparentBackground = transparentBackground,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .offset { IntOffset(0, (aHandleY - BandHeight / 2).roundToPx()) }
@@ -481,26 +484,32 @@ private fun SplitLabelBand(
     bottomLabel: String,
     onCloseTop: () -> Unit,
     onCloseBottom: () -> Unit,
+    transparentBackground: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val handleLabel = stringResource(R.string.split_handle)
     val closeLabel = stringResource(R.string.close_pane)
     val p = progress
+    val colors = MaterialTheme.colorScheme
     val baseLine = when {
-        closing -> Color(0xFF8A2A2A)
-        snapped -> Color(0xFF8A8A8A)
-        else -> lerp(Color(0xFF6A6A6A), Color(0xFF3C3C3C), p)
+        closing -> colors.errorContainer
+        snapped -> colors.primary
+        !enabled -> colors.outlineVariant.copy(alpha = 0.55f)
+        else -> lerp(colors.outlineVariant, colors.primary, p)
     }
     val gripColor = when {
-        !enabled -> Color.White.copy(alpha = 0.45f)
-        closing -> Color(0xFFFF8A80)
-        else -> lerp(Color(0xFFB4B4B4), Color.White, p)
+        !enabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
+        closing -> colors.onErrorContainer
+        snapped -> colors.onPrimary
+        else -> lerp(colors.onSurfaceVariant, colors.onPrimary, p)
     }
-    val labelBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val bandBg = if (transparentBackground) Color.Transparent else colors.surfaceContainerHigh
+    val labelPillBg = colors.surfaceContainerHighest
+    val labelPillAlpha = if (transparentBackground) (0.76f + 0.18f * p) else (0.94f * p)
 
     BoxWithConstraints(
         modifier
-            .background(labelBg)
+            .background(bandBg)
             .semantics { contentDescription = handleLabel },
     ) {
         val labelMaxW = maxWidth * 0.45f
@@ -543,15 +552,17 @@ private fun SplitLabelBand(
                 .align(Alignment.CenterStart)
                 .widthIn(max = labelMaxW)
                 .offset { IntOffset(0, (-lift * p).roundToPx()) }
-                .background(labelBg.copy(alpha = 0.9f * p), RoundedCornerShape(8.dp)),
+                .background(labelPillBg.copy(alpha = labelPillAlpha), CircleShape),
         ) {
             BandCloseButton(onCloseTop, closeLabel)
             Text(
                 text = topLabel,
                 style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(end = 8.dp),
+                modifier = Modifier.padding(end = 12.dp),
             )
         }
         Row(
@@ -560,16 +571,18 @@ private fun SplitLabelBand(
                 .align(Alignment.CenterEnd)
                 .widthIn(max = labelMaxW)
                 .offset { IntOffset(0, (lift * p).roundToPx()) }
-                .background(labelBg.copy(alpha = 0.9f * p), RoundedCornerShape(8.dp)),
+                .background(labelPillBg.copy(alpha = labelPillAlpha), CircleShape),
         ) {
             Text(
                 text = bottomLabel,
                 style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .padding(start = 8.dp),
+                    .padding(start = 12.dp),
             )
             BandCloseButton(onCloseBottom, closeLabel)
         }
@@ -586,6 +599,19 @@ private fun BandCloseButton(onClick: () -> Unit, description: String) {
             .clickable(onClick = onClick)
             .semantics { contentDescription = description },
     ) {
-        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
