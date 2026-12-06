@@ -13,7 +13,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,7 +28,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import dev.ander.alexet.ui.theme.tabular
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.repeatOnLifecycle
@@ -41,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -300,23 +301,31 @@ fun AudioVisual(
                     drawCircle(backdrop, radius = discR * 0.035f, center = c)
                 }
                 if (isEnded) {
-                    Box(
-                        modifier = Modifier
-                            .size(side * 0.2f)
-                            .clip(CircleShape)
-                            .background(scheme.primary)
-                            .clickable(onClick = onReplay),
-                        contentAlignment = Alignment.Center,
+                    Surface(
+                        onClick = onReplay,
+                        shape = CircleShape,
+                        color = scheme.primaryContainer,
+                        contentColor = scheme.onPrimaryContainer,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.size((side * 0.2f).coerceAtLeast(56.dp)),
                     ) {
-                        Icon(Icons.Rounded.Replay, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(side * 0.1f))
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Replay,
+                                contentDescription = null,
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size((side * 0.1f).coerceAtLeast(28.dp)),
+                            )
+                        }
                     }
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         Text(
             text = info?.title ?: media.displayName,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
             color = Color.White,
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -326,20 +335,28 @@ fun AudioVisual(
         info?.artist?.let { artist ->
             Text(
                 text = artist,
-                style = MaterialTheme.typography.bodyLarge,
-                color = scheme.primary.copy(alpha = 0.9f).compositeOver(Color.White.copy(alpha = 0.4f)),
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = scheme.primary.copy(alpha = 0.92f).compositeOver(Color.White.copy(alpha = 0.35f)),
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 32.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
             )
         }
-        Text(
-            text = listOfNotNull(label, info?.quality).joinToString(" · "),
-            style = MaterialTheme.typography.labelLarge,
-            color = Color.White.copy(alpha = 0.55f),
-            modifier = Modifier.padding(top = 4.dp, bottom = 140.dp),
-        )
+        Surface(
+            shape = CircleShape,
+            color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+            contentColor = Color.White.copy(alpha = 0.84f),
+            modifier = Modifier.padding(top = 8.dp, bottom = 140.dp),
+        ) {
+            Text(
+                text = listOfNotNull(label, info?.quality).joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium.tabular(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
     }
 }
 

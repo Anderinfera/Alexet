@@ -110,6 +110,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
@@ -127,11 +129,12 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -142,6 +145,9 @@ import dev.ander.alexet.R
 import dev.ander.alexet.data.GalleryMedia
 import dev.ander.alexet.ui.components.MediaThumbnail
 import dev.ander.alexet.ui.player.AlexetVideoPlayer
+import dev.ander.alexet.ui.theme.AlexetTheme
+import dev.ander.alexet.ui.theme.FOLDER_CARD_CORNER
+import dev.ander.alexet.ui.theme.tabular
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -321,6 +327,12 @@ fun ViewerPane(
             onBounds = { bottomArrowBounds = it },
         )
     }
+    // Always render viewer overlays, menus, filmstrip, details, and compare picker in dark M3 Expressive.
+    AlexetTheme(darkTheme = true) {
+    val overlayButtonColors = IconButtonDefaults.filledTonalIconButtonColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        contentColor = Color.White,
+    )
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -378,12 +390,46 @@ fun ViewerPane(
                 videoBottomArrow = bottomArrow.takeIf { !showFilmstrip },
             )
 
-            // Photo overlay controls (Back, Play/Pause for GIF, Edit, Delete, and Menu buttons for non-video items)
+            // Photo overlay controls (gradient scrims, top Close/GIF pill/overflow menu, bottom floating Google Photos action pill)
             if (!current.isVideo && !current.isAudio) {
                 val isCurrentGif = current.mimeType.equals("image/gif", ignoreCase = true) ||
                     current.displayName.endsWith(".gif", ignoreCase = true) ||
                     current.mimeType.equals("image/webp", ignoreCase = true)
                 val isCurrentGifPlaying = gifPlayingStates[current.id] ?: autoplayGifs
+
+                // Top & bottom gradient scrims for legibility over bright/white photos (non-touch-intercepting).
+                AnimatedVisibility(
+                    visible = chromeVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ViewerTopScrim),
+                    ) {
+                        Spacer(Modifier.statusBarsPadding().height(92.dp))
+                    }
+                }
+                AnimatedVisibility(
+                    visible = chromeVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ViewerBottomScrim),
+                    ) {
+                        Spacer(Modifier.navigationBarsPadding().height(120.dp))
+                    }
+                }
 
                 AnimatedVisibility(
                     visible = chromeVisible,
@@ -392,9 +438,14 @@ fun ViewerPane(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .statusBarsPadding()
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    FilledTonalIconButton(onClick = onClose) {
+                    FilledTonalIconButton(
+                        onClick = onClose,
+                        shape = CircleShape,
+                        colors = overlayButtonColors,
+                        modifier = Modifier.size(44.dp),
+                    ) {
                         Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.close))
                     }
                 }
@@ -407,17 +458,30 @@ fun ViewerPane(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .statusBarsPadding()
-                            .padding(16.dp),
+                            .padding(top = 14.dp),
                     ) {
-                        FilledTonalIconButton(
-                            onClick = {
-                                gifPlayingStates[current.id] = !isCurrentGifPlaying
-                            },
+                        Surface(
+                            onClick = { gifPlayingStates[current.id] = !isCurrentGifPlaying },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                            contentColor = Color.White,
+                            modifier = Modifier.height(40.dp),
                         ) {
-                            Icon(
-                                imageVector = if (isCurrentGifPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isCurrentGifPlaying) stringResource(R.string.pause) else stringResource(R.string.play),
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isCurrentGifPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isCurrentGifPlaying) stringResource(R.string.pause) else stringResource(R.string.play),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = stringResource(if (isCurrentGifPlaying) R.string.pause else R.string.play),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
                         }
                     }
                 }
@@ -429,80 +493,109 @@ fun ViewerPane(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalIconButton(onClick = { showDetails = true }) {
-                            Icon(Icons.Rounded.Info, contentDescription = stringResource(R.string.details))
+                    Box {
+                        FilledTonalIconButton(
+                            onClick = { menu = true },
+                            shape = CircleShape,
+                            colors = overlayButtonColors,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more_options))
                         }
-                        FilledTonalIconButton(onClick = { onDelete(current) }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.delete))
-                        }
-                        Box {
-                            FilledTonalIconButton(onClick = { menu = true }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.more_options))
-                            }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                if (current.bucketId != dev.ander.alexet.data.AlbumIds.TRASH) {
-                                    // Other files (apk, pdf...) have no editor.
-                                    if (!current.isOtherFile) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(if (current.isVideo) R.string.edit_video else R.string.edit_photo)) },
-                                            onClick = {
-                                                menu = false
-                                                onEdit(current)
-                                            },
-                                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                        )
-                                    }
-                                    if (dev.ander.alexet.data.QuickEdit.supports(current)) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.quick_edit)) },
-                                            onClick = {
-                                                menu = false
-                                                onQuickEdit(current)
-                                            },
-                                            leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
-                                        )
-                                    }
-                                    if (!current.isVideo) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.set_as)) },
-                                            onClick = {
-                                                menu = false
-                                                onSetAs(current)
-                                            },
-                                            leadingIcon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.compare)) },
-                                            onClick = {
-                                                menu = false
-                                                isCompareMode = true
-                                                comparedMedia = null
-                                                isCompareSwapped = false
-                                            },
-                                            leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.strip_exif)) },
-                                            onClick = {
-                                                menu = false
-                                                onStripExif(current)
-                                            },
-                                            leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null) },
-                                        )
-                                    }
+                        DropdownMenu(
+                            expanded = menu,
+                            onDismissRequest = { menu = false },
+                            shape = RoundedCornerShape(20.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            if (current.bucketId != AlbumIds.TRASH) {
+                                // Other files (apk, pdf...) have no editor.
+                                if (!current.isOtherFile) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(if (current.isVideo) R.string.edit_video else R.string.edit_photo)) },
+                                        onClick = {
+                                            menu = false
+                                            onEdit(current)
+                                        },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                    )
                                 }
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.share)) },
-                                    onClick = {
-                                        menu = false
-                                        onShare(current)
-                                    },
-                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                                )
+                                if (dev.ander.alexet.data.QuickEdit.supports(current)) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.quick_edit)) },
+                                        onClick = {
+                                            menu = false
+                                            onQuickEdit(current)
+                                        },
+                                        leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
+                                    )
+                                }
+                                if (!current.isVideo) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.set_as)) },
+                                        onClick = {
+                                            menu = false
+                                            onSetAs(current)
+                                        },
+                                        leadingIcon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.compare)) },
+                                        onClick = {
+                                            menu = false
+                                            isCompareMode = true
+                                            comparedMedia = null
+                                            isCompareSwapped = false
+                                        },
+                                        leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.strip_exif)) },
+                                        onClick = {
+                                            menu = false
+                                            onStripExif(current)
+                                        },
+                                        leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null) },
+                                    )
+                                }
                             }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.share)) },
+                                onClick = {
+                                    menu = false
+                                    onShare(current)
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.details)) },
+                                onClick = {
+                                    menu = false
+                                    showDetails = true
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.delete),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    menu = false
+                                    onDelete(current)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -526,6 +619,76 @@ fun ViewerPane(
                 ) {
                     topArrow()
                 }
+
+                // Bottom floating Google Photos action pill (clears bottomArrow, hides when FilmstripBar opens,
+                // stays inside ZoomablePhoto's 130.dp bottom dead zone).
+                val canEditCurrent = current.bucketId != AlbumIds.TRASH && !current.isOtherFile
+                AnimatedVisibility(
+                    visible = chromeVisible && !showFilmstrip && !showDetails,
+                    enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+                    exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = bottomBandOffset + 40.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+                        contentColor = Color.White,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 8.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = { onShare(current) },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = stringResource(R.string.share),
+                                    tint = Color.White,
+                                )
+                            }
+                            if (canEditCurrent) {
+                                IconButton(
+                                    onClick = { onEdit(current) },
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = stringResource(R.string.edit_photo),
+                                        tint = Color.White,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { showDetails = true },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Info,
+                                    contentDescription = stringResource(R.string.details),
+                                    tint = Color.White,
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDelete(current) },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = stringResource(R.string.delete),
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 AnimatedVisibility(
                     visible = chromeVisible && !photoZoomed && !showFilmstrip,
                     enter = fadeIn(),
@@ -558,6 +721,9 @@ fun ViewerPane(
                                 }
                             }
                         },
+                        shape = CircleShape,
+                        colors = overlayButtonColors,
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -583,6 +749,9 @@ fun ViewerPane(
                                 }
                             }
                         },
+                        shape = CircleShape,
+                        colors = overlayButtonColors,
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
@@ -593,6 +762,7 @@ fun ViewerPane(
             }
         } else {
             // Split-Screen Compare Mode
+            val compareDividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
             if (comparedMedia == null) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     CompareMediaPicker(
@@ -607,7 +777,7 @@ fun ViewerPane(
                         modifier = Modifier
                             .width(1.dp)
                             .fillMaxHeight()
-                            .background(Color(0xFF333333)),
+                            .background(compareDividerColor),
                     )
                     Box(
                         modifier = Modifier
@@ -626,10 +796,13 @@ fun ViewerPane(
                 }
                 FilledTonalIconButton(
                     onClick = { isCompareMode = false },
+                    shape = CircleShape,
+                    colors = overlayButtonColors,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(16.dp)
+                        .size(44.dp)
                         .zIndex(50f),
                 ) {
                     Icon(
@@ -660,9 +833,9 @@ fun ViewerPane(
                     }
                     Box(
                         modifier = Modifier
-                            .width(2.dp)
+                            .width(1.5.dp)
                             .fillMaxHeight()
-                            .background(Color(0xFF555555)),
+                            .background(compareDividerColor),
                     )
                     Box(
                         modifier = Modifier
@@ -686,16 +859,19 @@ fun ViewerPane(
                         .padding(top = 12.dp)
                         .zIndex(50f),
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
                     contentColor = Color.White,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 8.dp,
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(
                             onClick = { isCompareSwapped = !isCompareSwapped },
+                            modifier = Modifier.size(44.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SwapHoriz,
@@ -705,6 +881,7 @@ fun ViewerPane(
                         }
                         IconButton(
                             onClick = { comparedMedia = null },
+                            modifier = Modifier.size(44.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
@@ -718,6 +895,7 @@ fun ViewerPane(
                                 comparedMedia = null
                                 isCompareSwapped = false
                             },
+                            modifier = Modifier.size(44.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -771,7 +949,20 @@ fun ViewerPane(
             )
         }
     }
+    }
 }
+
+private val ViewerTopScrim = Brush.verticalGradient(
+    0f to Color.Black.copy(alpha = 0.65f),
+    0.55f to Color.Black.copy(alpha = 0.28f),
+    1f to Color.Transparent,
+)
+
+private val ViewerBottomScrim = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.45f to Color.Black.copy(alpha = 0.30f),
+    1f to Color.Black.copy(alpha = 0.72f),
+)
 
 class PhotoZoomState(
     initialScale: Float = 1f,
@@ -1238,21 +1429,23 @@ private fun EdgeSwipeArrow(
     }
     Box(
         modifier = modifier
-            .size(EDGE_SWIPE_BAND)
+            .size(width = 56.dp, height = EDGE_SWIPE_BAND)
             .onGloballyPositioned { currentOnBounds(it.boundsInWindow()) }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(30.dp)
-                .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                .size(width = 44.dp, height = 24.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = if (pointsDown) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
                 contentDescription = contentDescription,
                 tint = Color.White,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -1353,15 +1546,17 @@ private fun TopDetailsPanel(
     media: GalleryMedia,
     onDismiss: () -> Unit,
 ) {
+    val onDismissState = rememberUpdatedState(onDismiss)
     Box(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(100f),
     ) {
-        // No dimming over the photo: a tap beside the panel still closes it.
+        // Subtle dim backdrop scrim over the photo; tap outside dismisses.
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1377,39 +1572,86 @@ private fun TopDetailsPanel(
                     indication = null,
                     onClick = {},
                 ),
-            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
+            shadowElevation = 12.dp,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
-                    .heightIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .statusBarsPadding(),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 14.dp, top = 12.dp, bottom = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = stringResource(R.string.details),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    IconButton(onClick = onDismiss) {
+                    FilledTonalIconButton(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        modifier = Modifier.size(36.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.close),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                SingleFileInfo(item = media)
+                CompositionLocalProvider(
+                    LocalInfoCardColor provides MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 540.dp)
+                            .verticalScroll(rememberScrollState(), overscrollEffect = null)
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                    ) {
+                        SingleFileInfo(item = media)
+                        MoreFileInfo(item = media, minHeight = 0.dp)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                // Pill drag handle at the bottom edge: swipe up or tap to close.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            var dragged = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { dragged = 0f },
+                                onVerticalDrag = { change, amount ->
+                                    dragged += amount
+                                    change.consume()
+                                },
+                                onDragEnd = { if (dragged < -28.dp.toPx()) onDismissState.value() },
+                            )
+                        }
+                        .clickable(onClickLabel = stringResource(R.string.close), onClick = onDismiss)
+                        .padding(top = 6.dp, bottom = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 36.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)),
+                    )
+                }
             }
         }
     }
@@ -1533,17 +1775,17 @@ private fun FilmstripBar(
                 }
         }
 
-        // A card in the app's own colours, off the screen's edges.
+        // Dark M3 Expressive floating filmstrip card.
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = cardMargin)
                 .padding(bottom = cardMargin),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(24.dp),
-            tonalElevation = 3.dp,
-            shadowElevation = 8.dp,
+            tonalElevation = 4.dp,
+            shadowElevation = 10.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -1565,31 +1807,32 @@ private fun FilmstripBar(
                                 onDragEnd = { if (dragged > 32.dp.toPx()) onCloseState.value() },
                             )
                         }
-                        .padding(top = 4.dp, bottom = 6.dp),
+                        .padding(top = 6.dp, bottom = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
                         modifier = Modifier
                             .size(width = 56.dp, height = 20.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(CircleShape)
                             .clickable(onClickLabel = stringResource(R.string.close)) { onClose() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             Modifier
-                                .size(width = 32.dp, height = 4.dp)
-                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), RoundedCornerShape(2.dp)),
+                                .size(width = 36.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)),
                         )
                     }
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ) {
                         Text(
                             text = "${selectedIndex + 1} / ${media.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelMedium.tabular(),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
                         )
                     }
                 }
@@ -1614,12 +1857,13 @@ private fun FilmstripBar(
                             label = "filmstripScale",
                         )
                         val animatedBorderWidth by animateDpAsState(
-                            targetValue = if (isSelected) 3.dp else 0.dp,
+                            targetValue = if (isSelected) 2.5.dp else 0.dp,
                             animationSpec = spring(
                                 stiffness = Spring.StiffnessMediumLow,
                             ),
                             label = "filmstripBorder",
                         )
+                        val thumbShape = RoundedCornerShape(10.dp)
                         Box(
                             modifier = Modifier
                                 .size(width = itemWidth, height = itemHeight)
@@ -1627,13 +1871,13 @@ private fun FilmstripBar(
                                     scaleX = itemScale
                                     scaleY = itemScale
                                     // The others a little dimmer: the chosen one stands out.
-                                    alpha = if (isSelected) 1f else 0.8f
+                                    alpha = if (isSelected) 1f else 0.78f
                                 }
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(thumbShape)
                                 .border(
                                     width = animatedBorderWidth,
                                     color = MaterialTheme.colorScheme.primary,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = thumbShape,
                                 )
                                 .clickable {
                                     onSelectIndex(idx)
@@ -1644,6 +1888,7 @@ private fun FilmstripBar(
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop,
                                 thumbnail = true,
+                                shape = thumbShape,
                                 showPlayIcon = item.isVideo,
                             )
                         }
@@ -1662,12 +1907,13 @@ private fun CompareMediaPicker(
     modifier: Modifier = Modifier,
 ) {
     var selectedAlbumId by remember { mutableStateOf<Long?>(null) }
+    val albumCardShape = RoundedCornerShape(FOLDER_CARD_CORNER)
+    val photoTileShape = RoundedCornerShape(10.dp)
 
     Surface(
-        modifier = modifier
-            .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.surface),
-        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier.fillMaxHeight(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier
@@ -1678,14 +1924,14 @@ private fun CompareMediaPicker(
             if (selectedAlbumId == null) {
                 Text(
                     text = stringResource(R.string.select_photo_to_compare),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 )
                 val safeAlbums = remember(allAlbums) { allAlbums.distinctBy { it.id } }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(8.dp),
+                    contentPadding = PaddingValues(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize(),
@@ -1695,9 +1941,11 @@ private fun CompareMediaPicker(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(albumCardShape)
                                 .clickable { selectedAlbumId = -999L },
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = albumCardShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                         ) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -1705,10 +1953,10 @@ private fun CompareMediaPicker(
                             ) {
                                 Text(
                                     text = stringResource(R.string.all_media),
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(8.dp),
+                                    modifier = Modifier.padding(10.dp),
                                 )
                             }
                         }
@@ -1718,9 +1966,10 @@ private fun CompareMediaPicker(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(albumCardShape)
                                 .clickable { selectedAlbumId = album.id },
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = albumCardShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 album.cover?.let { coverMedia ->
@@ -1729,18 +1978,19 @@ private fun CompareMediaPicker(
                                         modifier = Modifier.fillMaxSize(),
                                         contentScale = ContentScale.Crop,
                                         thumbnail = true,
+                                        shape = albumCardShape,
                                     )
                                 }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .align(Alignment.BottomCenter)
-                                        .background(Color.Black.copy(alpha = 0.6f))
-                                        .padding(4.dp),
+                                        .background(CompareAlbumScrim)
+                                        .padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 6.dp),
                                 ) {
                                     Text(
                                         text = album.name,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelMedium,
                                         color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1767,8 +2017,9 @@ private fun CompareMediaPicker(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     IconButton(onClick = { selectedAlbumId = null }) {
                         Icon(
@@ -1788,7 +2039,7 @@ private fun CompareMediaPicker(
 
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(8.dp),
+                    contentPadding = PaddingValues(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxSize(),
@@ -1798,7 +2049,7 @@ private fun CompareMediaPicker(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(photoTileShape)
                                 .clickable { onMediaSelected(photo) },
                         ) {
                             MediaThumbnail(
@@ -1806,6 +2057,7 @@ private fun CompareMediaPicker(
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop,
                                 thumbnail = true,
+                                shape = photoTileShape,
                             )
                         }
                     }
@@ -1814,6 +2066,11 @@ private fun CompareMediaPicker(
         }
     }
 }
+
+private val CompareAlbumScrim = Brush.verticalGradient(
+    0f to Color.Transparent,
+    1f to Color.Black.copy(alpha = 0.74f),
+)
 
 /**
  * Centre of the filmstrip's visible area in item offset coordinates. Item offsets start after the

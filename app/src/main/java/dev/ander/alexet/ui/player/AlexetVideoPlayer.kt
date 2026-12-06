@@ -20,10 +20,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.res.stringResource
+import dev.ander.alexet.ui.components.LocalLightMode
+import dev.ander.alexet.ui.theme.AlexetTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -546,14 +552,20 @@ fun AlexetVideoPlayer(
     }
     // (audio tracks, subtitle tracks) of the current video, for the track shortcuts.
     var trackCounts by remember(playerHolder) { mutableStateOf(0 to 0) }
+    var subtitlesActive by remember(playerHolder) { mutableStateOf(false) }
     DisposableEffect(playerHolder) {
+        fun updateTracks(tracks: androidx.media3.common.Tracks) {
+            // Counted like cycleTrack picks them (playable only), or the button could do nothing.
+            trackCounts = tracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.isSupported } to
+                tracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSupported }
+            subtitlesActive = tracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected }
+        }
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                // Counted like cycleTrack picks them (playable only), or the button could do nothing.
-                trackCounts = tracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.isSupported } to
-                    tracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSupported }
+                updateTracks(tracks)
             }
         }
+        updateTracks(exoPlayer.currentTracks)
         exoPlayer.addListener(listener)
         onDispose { exoPlayer.removeListener(listener) }
     }
@@ -623,6 +635,8 @@ fun AlexetVideoPlayer(
         onDispose { exoPlayer.removeListener(listener) }
     }
 
+    // Always render player controls, HUD overlays, sheets, and dialogs in dark M3 Expressive.
+    AlexetTheme(darkTheme = true) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -788,6 +802,7 @@ fun AlexetVideoPlayer(
                         onEdit = onEdit,
                         onCycleAudioTrack = if (trackCounts.first > 1) ({ cycleTrack(exoPlayer, androidx.media3.common.C.TRACK_TYPE_AUDIO, allowOff = false) }) else null,
                         onCycleSubtitles = if (trackCounts.second > 0) ({ cycleTrack(exoPlayer, androidx.media3.common.C.TRACK_TYPE_TEXT, allowOff = true) }) else null,
+                        subtitlesActive = subtitlesActive,
                         backgroundPlay = config.autoBackgroundPlay,
                         // Private folders never play in the background: no switch there.
                         onToggleBackgroundPlay = if (isEncryptedVideo) null else ({
@@ -845,14 +860,20 @@ fun AlexetVideoPlayer(
             if (controlsVisible && playerState.controlsLocked) {
                 FilledTonalIconButton(
                     onClick = { playerState.controlsLocked = false },
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .navigationBarsPadding()
-                        .padding(24.dp),
+                        .padding(24.dp)
+                        .size(44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
+                        contentDescription = stringResource(R.string.lock_controls),
                     )
                 }
             }
@@ -910,6 +931,7 @@ fun AlexetVideoPlayer(
             onDismiss = { showShortcuts = false },
         )
     }
+    }
 }
 
 /**
@@ -958,35 +980,44 @@ private enum class PlayPauseFlash { PLAY, PAUSE }
 @Composable
 private fun PlayPauseFlashIcon(flash: PlayPauseFlash?, key: Int, modifier: Modifier = Modifier) {
     if (flash == null) return
+    val lightMode = LocalLightMode.current
     val alpha = remember { androidx.compose.animation.core.Animatable(0f) }
-    val scale = remember { androidx.compose.animation.core.Animatable(0.8f) }
-    LaunchedEffect(key) {
-        alpha.snapTo(0.9f)
-        scale.snapTo(0.8f)
-        kotlinx.coroutines.coroutineScope {
-            launch { scale.animateTo(1.15f, androidx.compose.animation.core.tween(550)) }
-            launch {
-                delay(220L)
-                alpha.animateTo(0f, androidx.compose.animation.core.tween(330))
+    val scale = remember { androidx.compose.animation.core.Animatable(0.84f) }
+    LaunchedEffect(key, lightMode) {
+        alpha.snapTo(0.95f)
+        scale.snapTo(if (lightMode) 1f else 0.84f)
+        if (lightMode) {
+            delay(360L)
+            alpha.snapTo(0f)
+        } else {
+            kotlinx.coroutines.coroutineScope {
+                launch { scale.animateTo(1.12f, androidx.compose.animation.core.tween(520)) }
+                launch {
+                    delay(200L)
+                    alpha.animateTo(0f, androidx.compose.animation.core.tween(320))
+                }
             }
         }
     }
     Box(
         modifier = modifier
-            .size(84.dp)
+            .size(80.dp)
             .graphicsLayer {
                 this.alpha = alpha.value
                 scaleX = scale.value
                 scaleY = scale.value
             }
-            .background(Color.Black.copy(alpha = 0.45f), androidx.compose.foundation.shape.CircleShape),
+            .background(
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                CircleShape,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = if (flash == PlayPauseFlash.PLAY) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
             contentDescription = null,
             tint = Color.White,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(44.dp),
         )
     }
 }

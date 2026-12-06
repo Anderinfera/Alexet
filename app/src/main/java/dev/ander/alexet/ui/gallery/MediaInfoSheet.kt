@@ -4,21 +4,69 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Camera
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.Exposure
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.HdrOn
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Iso
+import androidx.compose.material.icons.rounded.Landscape
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
+import androidx.compose.material.icons.rounded.RestoreFromTrash
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.ShutterSpeed
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.VideoSettings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -27,29 +75,39 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ander.alexet.R
 import dev.ander.alexet.data.Album
 import dev.ander.alexet.data.AlbumIds
 import dev.ander.alexet.data.FolderDetails
 import dev.ander.alexet.data.GalleryMedia
+import dev.ander.alexet.ui.components.ExpressiveDialogDivider
+import dev.ander.alexet.ui.components.LocalLightMode
 import dev.ander.alexet.ui.components.LocalVideoDurationFormat
 import dev.ander.alexet.ui.components.formatBytes
 import dev.ander.alexet.ui.components.formatDuration
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** Optional override for info card surface tint (e.g. elevated dark cards in TopDetailsPanel). */
+internal val LocalInfoCardColor = compositionLocalOf { Color.Unspecified }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +134,11 @@ fun MediaInfoSheet(
         // One file: the sheet opens half way with the usual info; pulled up, it shows the rest
         // (camera, exposure, place, codecs...) below it.
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = !singleFile),
+        shape = RoundedCornerShape(
+            topStart = AlexetDesignTokens.SheetCorner,
+            topEnd = AlexetDesignTokens.SheetCorner,
+        ),
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             Modifier
@@ -83,7 +146,7 @@ fun MediaInfoSheet(
                 // No stretch at the ends: with the sheet's own drag it shook the sheet when the
                 // list (two files compared) was pulled up slowly.
                 .verticalScroll(rememberScrollState(), overscrollEffect = null)
-                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .padding(horizontal = 20.dp, vertical = 4.dp)
                 .padding(bottom = 32.dp),
         ) {
             when {
@@ -102,6 +165,138 @@ fun MediaInfoSheet(
     }
 }
 
+@Composable
+private fun resolveInfoCardColor(): Color {
+    val override = LocalInfoCardColor.current
+    return if (override != Color.Unspecified) override else MaterialTheme.colorScheme.surfaceContainerLow
+}
+
+@Composable
+private fun InfoSheetHeader(
+    title: String,
+    copyableTitle: Boolean,
+    onCopyTitle: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .then(
+                    if (copyableTitle && onCopyTitle != null) {
+                        Modifier.clickable(onClick = onCopyTitle)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = if (copyableTitle && onCopyTitle != null) {
+                Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onCopyTitle)
+            } else {
+                Modifier
+            },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = stringResource(R.string.info_copy_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoSectionCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 6.dp),
+        )
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = resolveInfoCardColor(),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickSpecPill(
+    icon: ImageVector,
+    text: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium.tabular(),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SingleFileInfo(item: GalleryMedia) {
     val context = LocalContext.current
@@ -125,38 +320,94 @@ internal fun SingleFileInfo(item: GalleryMedia) {
     }
     val resolution = resolved.first
     val durationMs = resolved.second
+    val durationFormat = LocalVideoDurationFormat.current
+    val sizeFormatted = formatBytes(item.sizeBytes)
+    val resText = resolutionText(resolution)
+    val compactRes = resolution?.takeIf { it.first > 0 && it.second > 0 }?.let { "${it.first} × ${it.second}" }
+    val durationFormatted = if (item.isVideo && durationMs > 0L) formatDuration(durationMs, durationFormat) else null
 
     // A tap copies the name (with its extension) to the clipboard.
-    Text(
-        text = item.displayName,
-        style = MaterialTheme.typography.headlineSmall,
-        color = MaterialTheme.colorScheme.primary,
-        textAlign = TextAlign.Center,
+    InfoSheetHeader(
+        title = item.displayName,
+        copyableTitle = true,
+        onCopyTitle = { copyFileName(context, item.displayName) },
+    )
+
+    // Quick visual summary pills for key specs.
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 16.dp)
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-            .clickable { copyFileName(context, item.displayName) }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    )
-    InfoRow(stringResource(R.string.info_path), pathText(item))
-    originalPathOf(item)?.let { InfoRow(stringResource(R.string.info_original_path), it) }
-    InfoRow(stringResource(R.string.size), formatBytes(item.sizeBytes))
-
-    resolutionText(resolution)?.let { InfoRow(stringResource(R.string.info_resolution), it) }
-
-    InfoRow(
-        stringResource(R.string.info_modified),
-        formatModifiedWithTaken(item),
-    )
-    if (item.isVideo && durationMs > 0) {
-        val durationFormat = LocalVideoDurationFormat.current
-        InfoRow(stringResource(R.string.duration), formatDuration(durationMs, durationFormat))
+            .padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (compactRes != null) {
+            QuickSpecPill(
+                icon = Icons.Rounded.PhotoSizeSelectLarge,
+                text = compactRes,
+                onClick = { copyInfo(context, resText ?: compactRes) },
+            )
+        }
+        if (item.sizeBytes > 0L) {
+            QuickSpecPill(
+                icon = Icons.Rounded.Storage,
+                text = sizeFormatted,
+                onClick = { copyInfo(context, sizeFormatted) },
+            )
+        }
+        if (durationFormatted != null) {
+            QuickSpecPill(
+                icon = Icons.Rounded.Schedule,
+                text = durationFormatted,
+                onClick = { copyInfo(context, durationFormatted) },
+            )
+        }
     }
-    InfoRow(stringResource(R.string.info_type), item.mimeType.ifBlank { "—" })
-    InfoRow(stringResource(R.string.info_folder), item.bucketName.ifBlank { "—" })
-    if (item.dateAddedMs > 0L) {
-        InfoRow(stringResource(R.string.info_added), formatDate(item.dateAddedMs))
+
+    val overviewRows = buildList {
+        add(InfoRowItem(stringResource(R.string.info_modified), formatModifiedWithTaken(item), Icons.Rounded.CalendarToday, tabular = true))
+        add(InfoRowItem(stringResource(R.string.size), sizeFormatted, Icons.Rounded.Storage, tabular = true))
+        resText?.let { add(InfoRowItem(stringResource(R.string.info_resolution), it, Icons.Rounded.PhotoSizeSelectLarge, tabular = true)) }
+        durationFormatted?.let { add(InfoRowItem(stringResource(R.string.duration), it, Icons.Rounded.Schedule, tabular = true)) }
+    }
+    InfoSectionCard(title = stringResource(R.string.info_section_overview)) {
+        InfoRowList(overviewRows)
+    }
+
+    val originalPath = originalPathOf(item)
+    val fileDetailRows = buildList {
+        add(InfoRowItem(stringResource(R.string.info_path), pathText(item), Icons.Rounded.FolderOpen))
+        originalPath?.let { add(InfoRowItem(stringResource(R.string.info_original_path), it, Icons.Rounded.RestoreFromTrash)) }
+        add(InfoRowItem(stringResource(R.string.info_folder), item.bucketName.ifBlank { NONE }, Icons.Rounded.Folder))
+        add(InfoRowItem(stringResource(R.string.info_type), item.mimeType.ifBlank { NONE }, Icons.Rounded.Description))
+        if (item.dateAddedMs > 0L) {
+            add(InfoRowItem(stringResource(R.string.info_added), formatDate(item.dateAddedMs), Icons.Rounded.EventAvailable, tabular = true))
+        }
+    }
+    InfoSectionCard(title = stringResource(R.string.info_section_file_details)) {
+        InfoRowList(fileDetailRows)
+    }
+}
+
+private data class InfoRowItem(
+    val label: String,
+    val value: String?,
+    val icon: ImageVector? = null,
+    val tabular: Boolean = false,
+)
+
+@Composable
+private fun InfoRowList(items: List<InfoRowItem>) {
+    items.forEachIndexed { index, row ->
+        InfoRow(
+            label = row.label,
+            value = row.value,
+            icon = row.icon,
+            tabular = row.tabular,
+        )
+        if (index < items.lastIndex) {
+            ExpressiveDialogDivider()
+        }
     }
 }
 
@@ -200,47 +451,96 @@ private fun rememberDurationMs(item: GalleryMedia): Long {
     return durationMs
 }
 
+private enum class MoreInfoSection {
+    CAMERA,
+    VIDEO_AUDIO,
+    EXTRA,
+}
+
+private data class MoreInfoRow(
+    val section: MoreInfoSection,
+    val item: InfoRowItem,
+)
+
 /**
  * What a pulled-up info sheet adds for one file: the camera and its settings, the place and the
  * app that saved it for a photo; codecs, bit rate, frame rate, sound and HDR for a video. Read
  * in the background; a private (encrypted) file shows only what needs no reading of its content.
  */
 @Composable
-private fun MoreFileInfo(item: GalleryMedia) {
+internal fun MoreFileInfo(item: GalleryMedia, minHeight: Dp = 220.dp) {
     val context = LocalContext.current
-    val rows by produceState<List<Pair<String, String>>?>(initialValue = null, item.id, item.absolutePath) {
+    val rows by produceState<List<MoreInfoRow>?>(initialValue = null, item.id, item.absolutePath) {
         value = withContext(Dispatchers.IO) { runCatching { readMoreInfo(context, item) }.getOrDefault(emptyList()) }
     }
     // Some room from the start: the sheet can then open half way and be pulled up to here.
-    Column(Modifier.fillMaxWidth().heightIn(min = 220.dp)) {
-        HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 8.dp))
-        Text(
-            text = stringResource(R.string.info_more),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-        )
+    Column(Modifier.fillMaxWidth().heightIn(min = minHeight)) {
         val list = rows
         when {
-            list == null -> InfoRow(stringResource(R.string.info_more), "…")
-            list.isEmpty() -> Text(
-                text = stringResource(R.string.info_more_none),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-            else -> list.forEach { (label, value) -> InfoRow(label, value) }
+            list == null -> {
+                InfoSectionCard(title = stringResource(R.string.info_more)) {
+                    InfoLoadingRow(labelWidth = 84.dp, valueWidth = 140.dp)
+                    ExpressiveDialogDivider()
+                    InfoLoadingRow(labelWidth = 96.dp, valueWidth = 116.dp)
+                    ExpressiveDialogDivider()
+                    InfoLoadingRow(labelWidth = 72.dp, valueWidth = 128.dp)
+                }
+            }
+            list.isEmpty() -> {
+                InfoSectionCard(title = stringResource(R.string.info_more)) {
+                    Text(
+                        text = stringResource(R.string.info_more_none),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+            }
+            else -> {
+                val cameraRows = list.filter { it.section == MoreInfoSection.CAMERA }.map { it.item }
+                val videoAudioRows = list.filter { it.section == MoreInfoSection.VIDEO_AUDIO }.map { it.item }
+                val extraRows = list.filter { it.section == MoreInfoSection.EXTRA }.map { it.item }
+                if (cameraRows.isNotEmpty()) {
+                    InfoSectionCard(title = stringResource(R.string.info_section_camera)) {
+                        InfoRowList(cameraRows)
+                    }
+                }
+                if (videoAudioRows.isNotEmpty()) {
+                    InfoSectionCard(title = stringResource(R.string.info_section_video_audio)) {
+                        InfoRowList(videoAudioRows)
+                    }
+                }
+                if (extraRows.isNotEmpty()) {
+                    InfoSectionCard(title = stringResource(R.string.info_more)) {
+                        InfoRowList(extraRows)
+                    }
+                }
+            }
         }
     }
 }
 
-private fun readMoreInfo(context: Context, item: GalleryMedia): List<Pair<String, String>> {
-    val out = ArrayList<Pair<String, String>>()
-    fun add(labelRes: Int, value: String?) {
-        if (!value.isNullOrBlank()) out += context.getString(labelRes) to value
+private fun readMoreInfo(context: Context, item: GalleryMedia): List<MoreInfoRow> {
+    val out = ArrayList<MoreInfoRow>()
+    fun add(
+        section: MoreInfoSection,
+        labelRes: Int,
+        value: String?,
+        icon: ImageVector,
+        tabular: Boolean = false,
+    ) {
+        if (!value.isNullOrBlank()) {
+            out += MoreInfoRow(section, InfoRowItem(context.getString(labelRes), value, icon, tabular))
+        }
     }
     if (item.sizeBytes > 0L) {
-        add(R.string.info_exact_size, String.format(Locale.getDefault(), "%,d B", item.sizeBytes))
+        add(
+            MoreInfoSection.EXTRA,
+            R.string.info_exact_size,
+            String.format(Locale.getDefault(), "%,d B", item.sizeBytes),
+            Icons.Rounded.DataUsage,
+            tabular = true,
+        )
     }
     val readable = !item.isEncrypted && !item.isOtherFile
     if (readable && item.isVideo) {
@@ -248,7 +548,7 @@ private fun readMoreInfo(context: Context, item: GalleryMedia): List<Pair<String
     } else if (readable) {
         readPhotoInfo(context, item, ::add)
     }
-    add(R.string.info_saved_by, ownerAppOf(context, item))
+    add(MoreInfoSection.EXTRA, R.string.info_saved_by, ownerAppOf(context, item), Icons.Rounded.Apps)
     return out
 }
 
@@ -261,58 +561,102 @@ private fun openExif(context: Context, item: GalleryMedia): ExifInterface? = run
     }
 }.getOrNull()
 
-private fun readPhotoInfo(context: Context, item: GalleryMedia, add: (Int, String?) -> Unit) {
+private fun readPhotoInfo(
+    context: Context,
+    item: GalleryMedia,
+    add: (MoreInfoSection, Int, String?, ImageVector, Boolean) -> Unit,
+) {
     val exif = openExif(context, item) ?: return
     val make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim().orEmpty()
     val model = exif.getAttribute(ExifInterface.TAG_MODEL)?.trim().orEmpty()
     add(
+        MoreInfoSection.CAMERA,
         R.string.info_camera,
         when {
             model.isEmpty() -> make
             make.isEmpty() || model.startsWith(make, ignoreCase = true) -> model
             else -> "$make $model"
         },
+        Icons.Rounded.CameraAlt,
+        false,
     )
-    add(R.string.info_lens, exif.getAttribute("LensModel")?.trim())
+    add(MoreInfoSection.CAMERA, R.string.info_lens, exif.getAttribute("LensModel")?.trim(), Icons.Rounded.CenterFocusStrong, false)
     exif.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0).takeIf { it > 0.0 }?.let {
-        add(R.string.info_aperture, "f/" + String.format(Locale.US, "%.1f", it).removeSuffix(".0"))
+        add(
+            MoreInfoSection.CAMERA,
+            R.string.info_aperture,
+            "f/" + String.format(Locale.US, "%.1f", it).removeSuffix(".0"),
+            Icons.Rounded.Camera,
+            true,
+        )
     }
     exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0).takeIf { it > 0.0 }?.let { sec ->
         add(
+            MoreInfoSection.CAMERA,
             R.string.info_exposure,
             if (sec < 1.0) "1/${Math.round(1.0 / sec)} s" else String.format(Locale.getDefault(), "%.1f s", sec),
+            Icons.Rounded.ShutterSpeed,
+            true,
         )
     }
     (exif.getAttribute("PhotographicSensitivity")
         ?: @Suppress("DEPRECATION") exif.getAttribute(ExifInterface.TAG_ISO_SPEED_RATINGS))
         ?.trim()?.takeIf { it.isNotEmpty() && it != "0" }
-        ?.let { add(R.string.info_iso, "ISO $it") }
+        ?.let { add(MoreInfoSection.CAMERA, R.string.info_iso, "ISO $it", Icons.Rounded.Iso, true) }
     exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, 0.0).takeIf { it > 0.0 }?.let { mm ->
         val shown = String.format(Locale.getDefault(), "%.1f mm", mm)
         val equiv = exif.getAttributeInt(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, 0)
-        add(R.string.info_focal, if (equiv > 0) context.getString(R.string.info_focal_35, shown, equiv) else shown)
+        add(
+            MoreInfoSection.CAMERA,
+            R.string.info_focal,
+            if (equiv > 0) context.getString(R.string.info_focal_35, shown, equiv) else shown,
+            Icons.Rounded.Straighten,
+            true,
+        )
     }
     if (exif.getAttribute(ExifInterface.TAG_FLASH) != null) {
         val fired = exif.getAttributeInt(ExifInterface.TAG_FLASH, 0) and 1 == 1
-        add(R.string.info_flash, context.getString(if (fired) R.string.info_flash_fired else R.string.info_flash_off))
+        add(
+            MoreInfoSection.CAMERA,
+            R.string.info_flash,
+            context.getString(if (fired) R.string.info_flash_fired else R.string.info_flash_off),
+            Icons.Rounded.FlashOn,
+            false,
+        )
     }
     val latLong = FloatArray(2)
     @Suppress("DEPRECATION")
     if (exif.getLatLong(latLong)) {
-        add(R.string.info_location, formatCoordinates(latLong[0].toDouble(), latLong[1].toDouble()))
+        add(
+            MoreInfoSection.EXTRA,
+            R.string.info_location,
+            formatCoordinates(latLong[0].toDouble(), latLong[1].toDouble()),
+            Icons.Rounded.LocationOn,
+            true,
+        )
         exif.getAltitude(Double.NaN).takeIf { !it.isNaN() }?.let {
-            add(R.string.info_altitude, String.format(Locale.getDefault(), "%.0f m", it))
+            add(
+                MoreInfoSection.EXTRA,
+                R.string.info_altitude,
+                String.format(Locale.getDefault(), "%.0f m", it),
+                Icons.Rounded.Landscape,
+                true,
+            )
         }
     }
     when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-        ExifInterface.ORIENTATION_ROTATE_90 -> add(R.string.info_orientation, "90°")
-        ExifInterface.ORIENTATION_ROTATE_180 -> add(R.string.info_orientation, "180°")
-        ExifInterface.ORIENTATION_ROTATE_270 -> add(R.string.info_orientation, "270°")
+        ExifInterface.ORIENTATION_ROTATE_90 -> add(MoreInfoSection.EXTRA, R.string.info_orientation, "90°", Icons.Rounded.ScreenRotation, true)
+        ExifInterface.ORIENTATION_ROTATE_180 -> add(MoreInfoSection.EXTRA, R.string.info_orientation, "180°", Icons.Rounded.ScreenRotation, true)
+        ExifInterface.ORIENTATION_ROTATE_270 -> add(MoreInfoSection.EXTRA, R.string.info_orientation, "270°", Icons.Rounded.ScreenRotation, true)
     }
-    add(R.string.info_software, exif.getAttribute(ExifInterface.TAG_SOFTWARE)?.trim())
+    add(MoreInfoSection.EXTRA, R.string.info_software, exif.getAttribute(ExifInterface.TAG_SOFTWARE)?.trim(), Icons.Rounded.Exposure, false)
 }
 
-private fun readVideoInfo(context: Context, item: GalleryMedia, add: (Int, String?) -> Unit) {
+private fun readVideoInfo(
+    context: Context,
+    item: GalleryMedia,
+    add: (MoreInfoSection, Int, String?, ImageVector, Boolean) -> Unit,
+) {
     var videoMime: String? = null
     var frameRate = 0f
     var audio: String? = null
@@ -352,16 +696,19 @@ private fun readVideoInfo(context: Context, item: GalleryMedia, add: (Int, Strin
     } finally {
         runCatching { extractor.release() }
     }
-    add(R.string.info_video_codec, videoMime?.let(::codecName))
+    add(MoreInfoSection.VIDEO_AUDIO, R.string.info_video_codec, videoMime?.let(::codecName), Icons.Rounded.VideoSettings, false)
 
     val retriever = MediaMetadataRetriever()
     try {
         dev.ander.alexet.data.Mp4MetaRepair.setDataSource(retriever, context, item.absolutePath, item.uri)
         retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()?.takeIf { it > 0 }?.let { bps ->
             add(
+                MoreInfoSection.VIDEO_AUDIO,
                 R.string.info_bitrate,
                 if (bps >= 1_000_000) String.format(Locale.getDefault(), "%.1f Mb/s", bps / 1_000_000.0)
                 else "${bps / 1000} kb/s",
+                Icons.Rounded.Speed,
+                true,
             )
         }
         if (frameRate <= 0f && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
@@ -370,20 +717,34 @@ private fun readVideoInfo(context: Context, item: GalleryMedia, add: (Int, Strin
             if (frames > 0 && ms > 0) frameRate = frames * 1000f / ms
         }
         if (frameRate > 0f) {
-            add(R.string.info_frame_rate, String.format(Locale.getDefault(), "%.2f", frameRate).trimEnd('0').trimEnd(',', '.') + " fps")
+            add(
+                MoreInfoSection.VIDEO_AUDIO,
+                R.string.info_frame_rate,
+                String.format(Locale.getDefault(), "%.2f", frameRate).trimEnd('0').trimEnd(',', '.') + " fps",
+                Icons.Rounded.HighQuality,
+                true,
+            )
         }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             when (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER)?.toIntOrNull()) {
-                android.media.MediaFormat.COLOR_TRANSFER_ST2084 -> add(R.string.info_hdr, "HDR10 (PQ)")
-                android.media.MediaFormat.COLOR_TRANSFER_HLG -> add(R.string.info_hdr, "HLG")
+                android.media.MediaFormat.COLOR_TRANSFER_ST2084 ->
+                    add(MoreInfoSection.VIDEO_AUDIO, R.string.info_hdr, "HDR10 (PQ)", Icons.Rounded.HdrOn, false)
+                android.media.MediaFormat.COLOR_TRANSFER_HLG ->
+                    add(MoreInfoSection.VIDEO_AUDIO, R.string.info_hdr, "HLG", Icons.Rounded.HdrOn, false)
             }
         }
-        add(R.string.info_audio, if (hasAudio) audio else context.getString(R.string.info_audio_none))
+        add(
+            MoreInfoSection.VIDEO_AUDIO,
+            R.string.info_audio,
+            if (hasAudio) audio else context.getString(R.string.info_audio_none),
+            Icons.Rounded.Audiotrack,
+            false,
+        )
         retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)?.let(::parseIso6709)?.let { (lat, lon) ->
-            add(R.string.info_location, formatCoordinates(lat, lon))
+            add(MoreInfoSection.EXTRA, R.string.info_location, formatCoordinates(lat, lon), Icons.Rounded.LocationOn, true)
         }
         retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()
-            ?.takeIf { it != 0 }?.let { add(R.string.info_orientation, "$it°") }
+            ?.takeIf { it != 0 }?.let { add(MoreInfoSection.EXTRA, R.string.info_orientation, "$it°", Icons.Rounded.ScreenRotation, true) }
     } catch (_: Throwable) {
     } finally {
         runCatching { retriever.release() }
@@ -463,7 +824,6 @@ private fun resolutionText(resolution: Pair<Int, Int>?): String? {
  * and B on the right. Their names on top, then each detail: its label over the line, A's value
  * left of it and B's right of it ("—" where a file has none, such as a photo's length).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FileComparison(a: GalleryMedia, b: GalleryMedia) {
     val context = LocalContext.current
@@ -493,34 +853,46 @@ private fun FileComparison(a: GalleryMedia, b: GalleryMedia) {
         Triple(stringResource(R.string.info_folder), a.bucketName.ifBlank { NONE }, b.bucketName.ifBlank { NONE }),
         Triple(stringResource(R.string.info_added), added(a), added(b)),
     )
-    val line = MaterialTheme.colorScheme.outlineVariant
-    // The label sits on the line down: the sheet's colour behind it breaks the line there.
-    val sheet = BottomSheetDefaults.ContainerColor
-    Spacer(Modifier.height(16.dp))
-    HorizontalDivider(color = line)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .drawBehind {
-                val x = size.width / 2f
-                drawLine(line, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
-            }
-            .padding(bottom = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    val line = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val cardColor = resolveInfoCardColor()
+    Spacer(Modifier.height(14.dp))
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = cardColor,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        ComparisonPair(a.displayName, b.displayName, isName = true) { copyFileName(context, it) }
-        rows.forEach { (label, valueA, valueB) ->
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+        ) {
+            HorizontalDivider(color = line)
+            Column(
                 modifier = Modifier
-                    .padding(top = 10.dp)
-                    .background(sheet)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-            ComparisonPair(valueA, valueB) { copyInfo(context, it) }
+                    .fillMaxWidth()
+                    .drawBehind {
+                        val x = size.width / 2f
+                        drawLine(line, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+                    }
+                    .padding(top = 6.dp, bottom = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                ComparisonPair(a.displayName, b.displayName, isName = true) { copyFileName(context, it) }
+                rows.forEach { (label, valueA, valueB) ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .background(cardColor)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                    ComparisonPair(valueA, valueB) { copyInfo(context, it) }
+                }
+            }
         }
     }
 }
@@ -530,8 +902,8 @@ private const val NONE = "—"
 /** A's value right-aligned against the line, B's left-aligned; a tap copies one. */
 @Composable
 private fun ComparisonPair(left: String, right: String, isName: Boolean = false, onCopy: (String) -> Unit) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
-    val style = if (isName) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium
+    val shape = RoundedCornerShape(8.dp)
+    val style = if (isName) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium.tabular()
     val color = if (isName) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
         listOf(left, right).forEachIndexed { i, value ->
@@ -539,7 +911,7 @@ private fun ComparisonPair(left: String, right: String, isName: Boolean = false,
             Text(
                 text = value,
                 style = style,
-                fontWeight = if (isName) FontWeight.Bold else null,
+                fontWeight = if (isName) FontWeight.SemiBold else null,
                 color = color,
                 textAlign = if (i == 0) TextAlign.End else TextAlign.Start,
                 modifier = Modifier
@@ -657,29 +1029,48 @@ private fun resolveVideoDimensionsAndDuration(
 private fun SingleAlbumInfo(album: Album, details: FolderDetails?, sizeBytes: Long?) {
     val context = LocalContext.current
     // A tap copies the name to the clipboard, like a file's.
-    Text(
-        text = album.name,
-        style = MaterialTheme.typography.headlineSmall,
-        color = MaterialTheme.colorScheme.primary,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 16.dp)
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-            .clickable { copyFileName(context, album.name) }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+    InfoSheetHeader(
+        title = album.name,
+        copyableTitle = true,
+        onCopyTitle = { copyFileName(context, album.name) },
     )
-    InfoRow(
-        stringResource(R.string.info_path),
-        when {
-            details == null -> "…"
-            else -> details.path ?: "—"
-        },
-    )
-    InfoRow(stringResource(R.string.info_file_count), details?.fileCount?.toString() ?: album.itemCount.toString())
-    InfoRow(stringResource(R.string.size), (details?.sizeBytes ?: sizeBytes)?.let { formatBytes(it) } ?: "…")
-    InfoRow(stringResource(R.string.info_last_used), details?.let { formatDate(it.lastUsedMs) } ?: "…")
-    InfoRow(stringResource(R.string.info_created), details?.let { formatDate(it.createdMs) } ?: "…")
+    InfoSectionCard(title = stringResource(R.string.info_section_overview)) {
+        InfoRowList(
+            listOf(
+                InfoRowItem(
+                    stringResource(R.string.info_file_count),
+                    details?.fileCount?.toString() ?: album.itemCount.toString(),
+                    Icons.AutoMirrored.Rounded.InsertDriveFile,
+                    tabular = true,
+                ),
+                InfoRowItem(
+                    stringResource(R.string.size),
+                    (details?.sizeBytes ?: sizeBytes)?.let { formatBytes(it) },
+                    Icons.Rounded.Storage,
+                    tabular = true,
+                ),
+                InfoRowItem(
+                    stringResource(R.string.info_last_used),
+                    details?.let { formatDate(it.lastUsedMs) },
+                    Icons.Rounded.Schedule,
+                    tabular = true,
+                ),
+                InfoRowItem(
+                    stringResource(R.string.info_created),
+                    details?.let { formatDate(it.createdMs) },
+                    Icons.Rounded.CalendarToday,
+                    tabular = true,
+                ),
+            ),
+        )
+    }
+    InfoSectionCard(title = stringResource(R.string.info_section_file_details)) {
+        InfoRow(
+            label = stringResource(R.string.info_path),
+            value = details?.let { it.path ?: NONE },
+            icon = Icons.Rounded.FolderOpen,
+        )
+    }
 }
 
 @Composable
@@ -690,37 +1081,97 @@ private fun SelectionSummary(media: List<GalleryMedia>, albums: List<Album>, fol
         if (media.size == 1) append(media.first().displayName)
         else if (media.size > 1 && albums.isEmpty()) append(stringResource(R.string.selected_count, media.size))
     }
-    Text(
-        text = title.ifBlank { stringResource(R.string.selected_count, media.size + albums.size) },
-        style = MaterialTheme.typography.headlineSmall,
-        color = MaterialTheme.colorScheme.primary,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+    InfoSheetHeader(
+        title = title.ifBlank { stringResource(R.string.selected_count, media.size + albums.size) },
+        copyableTitle = false,
     )
-    if (media.size > 1) {
-        InfoRow(stringResource(R.string.info_files), media.size.toString())
-    }
-    if (media.size > 1 || albums.isNotEmpty()) {
-        // Selected files plus everything inside the selected folders.
-        val folderIds = albums.mapTo(HashSet()) { it.id }
-        val total = foldersSizeBytes?.let { folders ->
-            folders + media.filter { it.bucketId !in folderIds }.sumOf { it.sizeBytes } // no double count
+    val rows = buildList {
+        if (media.size > 1) {
+            add(InfoRowItem(stringResource(R.string.info_files), media.size.toString(), Icons.AutoMirrored.Rounded.InsertDriveFile, tabular = true))
         }
-        InfoRow(stringResource(R.string.size), total?.let { formatBytes(it) } ?: "…")
+        if (media.size > 1 || albums.isNotEmpty()) {
+            // Selected files plus everything inside the selected folders.
+            val folderIds = albums.mapTo(HashSet()) { it.id }
+            val total = foldersSizeBytes?.let { folders ->
+                folders + media.filter { it.bucketId !in folderIds }.sumOf { it.sizeBytes } // no double count
+            }
+            add(InfoRowItem(stringResource(R.string.size), total?.let { formatBytes(it) }, Icons.Rounded.Storage, tabular = true))
+        }
+        val videosDurationMs = media
+            .filter { it.isVideo }
+            .sumOf { it.durationMs.coerceAtLeast(0L) }
+        if (videosDurationMs > 0L) {
+            val durationFormat = LocalVideoDurationFormat.current
+            add(
+                InfoRowItem(
+                    stringResource(R.string.info_videos_duration),
+                    formatDuration(videosDurationMs, durationFormat),
+                    Icons.Rounded.Movie,
+                    tabular = true,
+                ),
+            )
+        }
+        if (albums.isNotEmpty()) {
+            add(InfoRowItem(stringResource(R.string.info_folders), albums.size.toString(), Icons.Rounded.Folder, tabular = true))
+            add(InfoRowItem(stringResource(R.string.item_count_label), albums.sumOf { it.itemCount }.toString(), Icons.Rounded.AspectRatio, tabular = true))
+        }
     }
-    val videosDurationMs = media
-        .filter { it.isVideo }
-        .sumOf { it.durationMs.coerceAtLeast(0L) }
-    if (videosDurationMs > 0L) {
-        val durationFormat = LocalVideoDurationFormat.current
-        InfoRow(
-            stringResource(R.string.info_videos_duration),
-            formatDuration(videosDurationMs, durationFormat),
+    if (rows.isNotEmpty()) {
+        InfoSectionCard(title = stringResource(R.string.info_section_overview)) {
+            InfoRowList(rows)
+        }
+    }
+}
+
+/** Subtle rounded tonal placeholder bar for values still loading (respects [LocalLightMode]). */
+@Composable
+private fun InfoLoadingPill(
+    width: Dp,
+    height: Dp = 14.dp,
+    modifier: Modifier = Modifier,
+) {
+    val alpha = if (LocalLightMode.current) {
+        0.55f
+    } else {
+        val transition = rememberInfiniteTransition(label = "infoPlaceholder")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.72f,
+            animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
+            label = "infoPlaceholderAlpha",
+        ).value
+    }
+    Box(
+        modifier = modifier
+            .width(width)
+            .height(height)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = alpha)),
+    )
+}
+
+@Composable
+private fun InfoLoadingRow(labelWidth: Dp, valueWidth: Dp) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.45f)),
         )
-    }
-    if (albums.isNotEmpty()) {
-        InfoRow(stringResource(R.string.info_folders), albums.size.toString())
-        InfoRow(stringResource(R.string.item_count_label), albums.sumOf { it.itemCount }.toString())
+        Box(modifier = Modifier.weight(0.40f)) {
+            InfoLoadingPill(width = labelWidth, height = 12.dp)
+        }
+        Box(modifier = Modifier.weight(0.60f)) {
+            InfoLoadingPill(width = valueWidth, height = 14.dp)
+        }
     }
 }
 
@@ -729,34 +1180,66 @@ private fun SelectionSummary(media: List<GalleryMedia>, albums: List<Album>, fol
  * the whole line ("Rozmiar: 177,6 KB"). Nothing is copied while it is still being worked out.
  */
 @Composable
-private fun InfoRow(label: String, value: String) {
+private fun InfoRow(
+    label: String,
+    value: String?,
+    icon: ImageVector? = null,
+    tabular: Boolean = false,
+) {
     val context = LocalContext.current
-    val ready = value != "…"
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(start = 2.dp)
+                    .size(18.dp),
+            )
+        }
+        val readyValue = value?.takeIf { it != "…" }
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
-                .weight(0.42f)
-                .padding(end = 8.dp)
+                .weight(0.40f)
                 .clip(shape)
-                .clickable(enabled = ready) { copyInfo(context, infoLine(label, value)) }
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .clickable(enabled = readyValue != null) {
+                    readyValue?.let { copyInfo(context, infoLine(label, it)) }
+                }
+                .padding(horizontal = 6.dp, vertical = 6.dp),
         )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier
-                .weight(0.58f)
-                .clip(shape)
-                .clickable(enabled = ready) { copyInfo(context, value) }
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-        )
+        if (readyValue == null) {
+            Box(
+                modifier = Modifier
+                    .weight(0.60f)
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+            ) {
+                InfoLoadingPill(width = 112.dp, height = 14.dp)
+            }
+        } else {
+            Text(
+                text = readyValue,
+                style = if (tabular) MaterialTheme.typography.bodyMedium.tabular() else MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .weight(0.60f)
+                    .clip(shape)
+                    .clickable { copyInfo(context, readyValue) }
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+            )
+        }
     }
-    Spacer(Modifier.height(2.dp))
 }
 
 /** "Rozmiar: 177,6 KB" (a label written with its own colon keeps one). */
@@ -770,7 +1253,7 @@ private val cachedDateFormat = object : ThreadLocal<Pair<Locale, DateFormat>>() 
 }
 
 private fun formatDate(ms: Long): String {
-    if (ms <= 0L) return "—"
+    if (ms <= 0L) return NONE
     val loc = Locale.getDefault()
     var pair = cachedDateFormat.get()
     if (pair == null || pair.first != loc) {
@@ -789,7 +1272,7 @@ private fun formatModifiedWithTaken(item: GalleryMedia): String {
     }
 }
 
-private fun copyInfo(context: android.content.Context, text: String) {
+private fun copyInfo(context: Context, text: String) {
     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java) ?: return
     clipboard.setPrimaryClip(android.content.ClipData.newPlainText(text, text))
     // Android 13+ shows its own "Copied" confirmation.
@@ -798,7 +1281,7 @@ private fun copyInfo(context: android.content.Context, text: String) {
     }
 }
 
-private fun copyFileName(context: android.content.Context, name: String) {
+private fun copyFileName(context: Context, name: String) {
     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java) ?: return
     clipboard.setPrimaryClip(android.content.ClipData.newPlainText(name, name))
     // Android 13+ shows its own "Copied" confirmation.

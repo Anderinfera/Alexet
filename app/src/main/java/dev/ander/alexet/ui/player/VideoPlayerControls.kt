@@ -1,13 +1,10 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.ander.alexet.ui.player
 
-import dev.ander.alexet.ui.components.AnimatedVisibility
-import dev.ander.alexet.ui.components.animateDpAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +13,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -27,9 +23,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -40,16 +36,13 @@ import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Headset
 import androidx.compose.material.icons.rounded.HeadsetOff
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PictureInPicture
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -58,7 +51,6 @@ import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
@@ -68,8 +60,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonColors
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -83,22 +79,64 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ander.alexet.R
 import dev.ander.alexet.integration.AnderLineConfig
 import dev.ander.alexet.integration.PlayerShortcut
+import dev.ander.alexet.ui.components.LocalLightMode
+import dev.ander.alexet.ui.components.animateDpAsState
+import dev.ander.alexet.ui.theme.tabular
+import java.util.Locale
+import kotlin.math.abs
+
+private val PlayerTopScrim = Brush.verticalGradient(
+    0f to Color.Black.copy(alpha = 0.65f),
+    0.70f to Color.Black.copy(alpha = 0.28f),
+    1f to Color.Transparent,
+)
+
+private val PlayerBottomScrim = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.30f to Color.Black.copy(alpha = 0.32f),
+    1f to Color.Black.copy(alpha = 0.75f),
+)
+
+@Composable
+private fun playerControlButtonColors(active: Boolean = false): IconButtonColors =
+    if (active) {
+        IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+    } else {
+        IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+            contentColor = Color.White,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.28f),
+            disabledContentColor = Color.White.copy(alpha = 0.35f),
+        )
+    }
+
+private fun formatSpeedBadge(speed: Float): String {
+    val formatted = String.format(Locale.getDefault(), "%.2f", speed)
+        .trimEnd('0')
+        .trimEnd('.', ',')
+    return "${formatted}×"
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -134,6 +172,8 @@ fun VideoPlayerTopControls(
     onOpenShortcuts: (() -> Unit)? = null,
     /** Opens the editor of the playback buttons' position. */
     onOpenButtonsPosition: (() -> Unit)? = null,
+    /** Whether a subtitle track is currently selected. */
+    subtitlesActive: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -141,9 +181,10 @@ fun VideoPlayerTopControls(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .background(PlayerTopScrim)
             .statusBarsPadding()
-            .padding(horizontal = 8.dp)
-            .padding(bottom = 12.dp),
+            .padding(horizontal = 12.dp)
+            .padding(top = 8.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Title Row (Back Button, Title, Menu Button)
@@ -154,7 +195,9 @@ fun VideoPlayerTopControls(
         ) {
             FilledTonalIconButton(
                 onClick = onBack,
-                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                colors = playerControlButtonColors(active = false),
+                modifier = Modifier.size(42.dp),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -175,7 +218,9 @@ fun VideoPlayerTopControls(
             Box {
                 FilledTonalIconButton(
                     onClick = { menuExpanded = true },
-                    modifier = Modifier.size(40.dp),
+                    shape = CircleShape,
+                    colors = playerControlButtonColors(active = false),
+                    modifier = Modifier.size(42.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
@@ -186,7 +231,9 @@ fun VideoPlayerTopControls(
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.widthIn(min = 180.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.widthIn(min = 196.dp),
                 ) {
                     if (onEdit != null) {
                         DropdownMenuItem(
@@ -264,25 +311,57 @@ fun VideoPlayerTopControls(
         if (topShortcuts.isNotEmpty() || onInfo != null) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 topShortcuts.forEach { shortcut ->
                     when (shortcut) {
                         PlayerShortcut.PLAYBACK_SPEED -> {
-                            FilledTonalIconButton(
-                                onClick = onOpenSpeedSheet,
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Speed,
-                                    contentDescription = stringResource(R.string.playback_speed),
-                                )
+                            val speedActive = abs(playbackSpeed - 1.0f) > 0.01f
+                            if (speedActive) {
+                                Surface(
+                                    onClick = onOpenSpeedSheet,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.height(40.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Speed,
+                                            contentDescription = stringResource(R.string.playback_speed),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = formatSpeedBadge(playbackSpeed),
+                                            style = MaterialTheme.typography.labelMedium.tabular(),
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            } else {
+                                FilledTonalIconButton(
+                                    onClick = onOpenSpeedSheet,
+                                    shape = CircleShape,
+                                    colors = playerControlButtonColors(active = false),
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Speed,
+                                        contentDescription = stringResource(R.string.playback_speed),
+                                    )
+                                }
                             }
                         }
                         PlayerShortcut.SCREEN_ROTATION -> if (onRotateScreen != null) {
                             FilledTonalIconButton(
                                 onClick = onRotateScreen,
+                                shape = CircleShape,
+                                colors = playerControlButtonColors(active = false),
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
@@ -294,6 +373,8 @@ fun VideoPlayerTopControls(
                         PlayerShortcut.VIDEO_CONTENT_SCALE -> if (onOpenScaleSheet != null) {
                             FilledTonalIconButton(
                                 onClick = onOpenScaleSheet,
+                                shape = CircleShape,
+                                colors = playerControlButtonColors(active = contentScale != VideoContentScale.FIT),
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
@@ -305,6 +386,8 @@ fun VideoPlayerTopControls(
                         PlayerShortcut.AUDIO_TRACK -> if (onCycleAudioTrack != null) {
                             FilledTonalIconButton(
                                 onClick = onCycleAudioTrack,
+                                shape = CircleShape,
+                                colors = playerControlButtonColors(active = false),
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
@@ -316,6 +399,8 @@ fun VideoPlayerTopControls(
                         PlayerShortcut.LOOP -> {
                             FilledTonalIconButton(
                                 onClick = onToggleLoop,
+                                shape = CircleShape,
+                                colors = playerControlButtonColors(active = isLooping),
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
@@ -329,6 +414,8 @@ fun VideoPlayerTopControls(
                         PlayerShortcut.SUBTITLE_TRACK -> if (onCycleSubtitles != null) {
                             FilledTonalIconButton(
                                 onClick = onCycleSubtitles,
+                                shape = CircleShape,
+                                colors = playerControlButtonColors(active = subtitlesActive),
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
@@ -340,6 +427,8 @@ fun VideoPlayerTopControls(
                         PlayerShortcut.PLAY_IN_BACKGROUND -> if (onToggleBackgroundPlay != null) {
                             FilledTonalIconButton(
                                 onClick = onToggleBackgroundPlay,
+                                shape = CircleShape,
+                                colors = playerControlButtonColors(active = backgroundPlay),
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
@@ -354,6 +443,8 @@ fun VideoPlayerTopControls(
                 if (onInfo != null) {
                     FilledTonalIconButton(
                         onClick = onInfo,
+                        shape = CircleShape,
+                        colors = playerControlButtonColors(active = false),
                         modifier = Modifier.size(40.dp),
                     ) {
                         Icon(
@@ -378,15 +469,18 @@ fun VideoPlayerCenterControls(
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val lightMode = LocalLightMode.current
     Row(
         modifier = modifier.padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(40.dp, alignment = Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(36.dp, alignment = Alignment.CenterHorizontally),
     ) {
         // Previous Button
         FilledTonalIconButton(
             onClick = onPrevious,
             enabled = hasPrevious,
+            shape = CircleShape,
+            colors = playerControlButtonColors(active = false),
             modifier = Modifier.size(48.dp),
         ) {
             Icon(
@@ -396,24 +490,40 @@ fun VideoPlayerCenterControls(
             )
         }
 
-        // Play / Pause Button
+        // Play / Pause Hero Button
         Box(contentAlignment = Alignment.Center) {
             if (isBuffering) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(64.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 3.dp,
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                    modifier = Modifier.size(68.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (lightMode) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(36.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 3.dp,
+                            )
+                        } else {
+                            LoadingIndicator(
+                                modifier = Modifier.size(46.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
             } else {
                 FilledTonalIconButton(
                     onClick = onPlayPause,
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier.size(68.dp),
                     shape = CircleShape,
+                    colors = playerControlButtonColors(active = true),
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = stringResource(R.string.play_pause),
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(38.dp),
                     )
                 }
             }
@@ -423,6 +533,8 @@ fun VideoPlayerCenterControls(
         FilledTonalIconButton(
             onClick = onNext,
             enabled = hasNext,
+            shape = CircleShape,
+            colors = playerControlButtonColors(active = false),
             modifier = Modifier.size(48.dp),
         ) {
             Icon(
@@ -450,14 +562,15 @@ fun VideoPlayerBottomControls(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .background(PlayerBottomScrim)
             .navigationBarsPadding()
-            .padding(horizontal = 8.dp)
-            .padding(top = 16.dp, bottom = 8.dp),
+            .padding(horizontal = 12.dp)
+            .padding(top = 24.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         // Time Row on left
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp),
+            modifier = Modifier.padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlayerTimeLabel(playerState)
@@ -488,7 +601,9 @@ fun VideoPlayerBottomControls(
                 FilledTonalIconButton(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .size(40.dp),
+                        .size(42.dp),
+                    shape = CircleShape,
+                    colors = playerControlButtonColors(active = false),
                     onClick = onToggleLock,
                 ) {
                     Icon(
@@ -502,7 +617,9 @@ fun VideoPlayerBottomControls(
                 FilledTonalIconButton(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .size(40.dp),
+                        .size(42.dp),
+                    shape = CircleShape,
+                    colors = playerControlButtonColors(active = false),
                     onClick = onEnterPip,
                 ) {
                     Icon(
@@ -521,24 +638,29 @@ fun VideoPlayerBottomControls(
  */
 @Composable
 private fun PlayerTimeLabel(playerState: VideoPlayerState) {
+    val primaryStyle = MaterialTheme.typography.labelLarge.tabular()
+    val secondaryStyle = MaterialTheme.typography.bodyMedium.tabular()
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.clickable { playerState.showRemainingTime = !playerState.showRemainingTime },
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { playerState.showRemainingTime = !playerState.showRemainingTime }
+            .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
         Text(
             text = if (playerState.showRemainingTime) playerState.remainingFormatted else playerState.positionFormatted,
-            style = MaterialTheme.typography.bodyMedium,
+            style = primaryStyle,
             color = Color.White,
         )
         Text(
             text = " / ",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White,
+            style = secondaryStyle,
+            color = Color.White.copy(alpha = 0.68f),
         )
         Text(
             text = playerState.durationFormatted,
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White,
+            style = secondaryStyle,
+            color = Color.White.copy(alpha = 0.78f),
         )
     }
 }
@@ -580,6 +702,7 @@ fun MaterialYouPlayerSeekbar(
     val sliderValue = if (isDragging) dragProgress else currentFraction
 
     val primaryColor = MaterialTheme.colorScheme.primary
+    val inactiveTrackColor = Color.White.copy(alpha = 0.34f)
     val trackHeight = 8.dp
     val trackThumbGapWidth = 12.dp
     // Both track parts are drawn with this one path (a new one twice per frame before).
@@ -596,7 +719,7 @@ fun MaterialYouPlayerSeekbar(
             isDragging = false
             onSeek((dragProgress * durationMs).toLong())
         },
-        modifier = modifier.height(24.dp),
+        modifier = modifier.height(28.dp),
         thumb = {
             val thumbWidth by animateDpAsState(if (isDragging) 8.dp else 4.dp, label = "thumbW")
             val thumbHeight by animateDpAsState(if (isDragging) 24.dp else 20.dp, label = "thumbH")
@@ -609,12 +732,10 @@ fun MaterialYouPlayerSeekbar(
             )
         },
         track = { sliderState ->
-            val disabledAlpha = 0.38f
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(trackHeight)
-                    .sponsorSegments(sponsorSegments, durationMs),
+                    .height(trackHeight),
             ) {
                 val playedFraction = sliderState.value.coerceIn(0f, 1f)
                 val playedPixels = size.width * playedFraction
@@ -624,27 +745,31 @@ fun MaterialYouPlayerSeekbar(
                 val leftEnd = (playedPixels - gapHalf).coerceIn(0f, size.width)
                 val rightStart = (playedPixels + gapHalf).coerceIn(0f, size.width)
 
-                // Inactive track (right side)
+                // Inactive track (right side) + SponsorBlock segments clipped cleanly inside the rounded track pill.
                 if (rightStart < size.width) {
-                    drawRoundedRect(
+                    drawTrackPartWithSegments(
                         path = trackPath,
-                        offset = Offset(rightStart, 0f),
-                        size = Size(size.width - rightStart, size.height),
-                        color = primaryColor.copy(alpha = disabledAlpha),
+                        startX = rightStart,
+                        endX = size.width,
+                        color = inactiveTrackColor,
                         startCornerRadius = insideCornerRadius,
                         endCornerRadius = endCornerRadius,
+                        sponsorSegments = sponsorSegments,
+                        durationMs = durationMs,
                     )
                 }
 
-                // Active track (left side)
+                // Active track (left side) + SponsorBlock segments clipped cleanly inside the rounded track pill.
                 if (leftEnd > 0f) {
-                    drawRoundedRect(
+                    drawTrackPartWithSegments(
                         path = trackPath,
-                        offset = Offset(0f, 0f),
-                        size = Size(leftEnd, size.height),
+                        startX = 0f,
+                        endX = leftEnd,
                         color = primaryColor,
                         startCornerRadius = endCornerRadius,
                         endCornerRadius = insideCornerRadius,
+                        sponsorSegments = sponsorSegments,
+                        durationMs = durationMs,
                     )
                 }
             }
@@ -652,30 +777,27 @@ fun MaterialYouPlayerSeekbar(
     )
 }
 
-/** Paints each segment in its category color over the track, played part included. */
-private fun Modifier.sponsorSegments(segments: List<SponsorSegment>, durationMs: Long): Modifier = drawWithContent {
-    drawContent()
-    if (durationMs <= 0L) return@drawWithContent
-    val duration = durationMs.toFloat()
-    segments.forEach { segment ->
-        val start = size.width * (segment.startMs / duration).coerceIn(0f, 1f)
-        val end = size.width * (segment.endMs / duration).coerceIn(0f, 1f)
-        drawRect(segment.color, topLeft = Offset(start, 0f), size = Size(end - start, size.height))
-    }
-}
-
-private fun DrawScope.drawRoundedRect(
+/**
+ * Draws one rounded half of the seekbar track and clips any intersecting SponsorBlock segments
+ * strictly inside its rounded pill bounds so segments never bleed past rounded ends or across
+ * the active thumb gap.
+ */
+private fun DrawScope.drawTrackPartWithSegments(
     path: Path,
-    offset: Offset,
-    size: Size,
+    startX: Float,
+    endX: Float,
     color: Color,
     startCornerRadius: Float,
     endCornerRadius: Float,
+    sponsorSegments: List<SponsorSegment>,
+    durationMs: Long,
 ) {
+    val partWidth = endX - startX
+    if (partWidth <= 0f) return
     val startCorner = CornerRadius(startCornerRadius, startCornerRadius)
     val endCorner = CornerRadius(endCornerRadius, endCornerRadius)
     val track = RoundRect(
-        rect = Rect(Offset(offset.x, 0f), size = Size(size.width, size.height)),
+        rect = Rect(Offset(startX, 0f), size = Size(partWidth, size.height)),
         topLeft = startCorner,
         topRight = endCorner,
         bottomRight = endCorner,
@@ -684,6 +806,22 @@ private fun DrawScope.drawRoundedRect(
     path.reset()
     path.addRoundRect(track)
     drawPath(path = path, color = color)
+
+    if (sponsorSegments.isEmpty() || durationMs <= 0L) return
+    val duration = durationMs.toFloat()
+    clipPath(path) {
+        sponsorSegments.forEach { segment ->
+            val segStart = (size.width * (segment.startMs / duration).coerceIn(0f, 1f)).coerceIn(startX, endX)
+            val segEnd = (size.width * (segment.endMs / duration).coerceIn(0f, 1f)).coerceIn(startX, endX)
+            if (segEnd > segStart) {
+                drawRect(
+                    color = segment.color,
+                    topLeft = Offset(segStart, 0f),
+                    size = Size(segEnd - segStart, size.height),
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -711,37 +849,41 @@ fun VerticalProgressIndicatorView(
 
     Surface(
         modifier = modifier
-            .heightIn(max = 240.dp)
-            .width(48.dp),
+            .heightIn(max = 228.dp)
+            .width(50.dp),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(8.dp),
+                .padding(horizontal = 8.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = "${feedback.percentage}%",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.labelMedium.tabular().copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
             )
 
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .width(16.dp)
+                    .width(12.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.72f)),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .fillMaxHeight((feedback.percentage / 100f).coerceIn(0f, 1f))
+                        .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary),
                 )
             }
@@ -749,7 +891,7 @@ fun VerticalProgressIndicatorView(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -768,8 +910,10 @@ fun DoubleTapSeekBubble(
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -779,11 +923,12 @@ fun DoubleTapSeekBubble(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(24.dp),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
             )
             Text(
                 text = text,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleSmall.tabular().copy(fontWeight = FontWeight.SemiBold),
             )
         }
     }
@@ -797,15 +942,17 @@ fun SwipeSeekLabel(
 ) {
     Surface(
         modifier = modifier,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp,
     ) {
         Text(
             text = swipeSeekLabel(feedback.amountMs, feedback.targetMs),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            style = MaterialTheme.typography.titleMedium.tabular().copy(fontWeight = FontWeight.SemiBold),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
         )
     }
 }
@@ -820,6 +967,8 @@ fun LongPressSpeedPill(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -833,7 +982,7 @@ fun LongPressSpeedPill(
             )
             Text(
                 text = stringResource(R.string.fast_playback_speed, speed),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.labelLarge.tabular().copy(fontWeight = FontWeight.SemiBold),
             )
         }
     }

@@ -1,10 +1,7 @@
 package dev.ander.alexet.ui.player
 
 import android.content.res.Configuration
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import dev.ander.alexet.ui.components.DialogIconBadge
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,17 +25,17 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.Icon
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -50,6 +47,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.ander.alexet.R
 import dev.ander.alexet.integration.PlayerShortcut
+import dev.ander.alexet.ui.components.DialogIconBadge
+import dev.ander.alexet.ui.theme.AlexetDesignTokens
+import dev.ander.alexet.ui.theme.tabular
 
 /**
  * Which shortcuts the player's top row shows, and in which order (Next Player's dialog): each
@@ -69,8 +69,11 @@ fun PlayerShortcutsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp,
             modifier = Modifier
                 .padding(16.dp)
                 .heightIn(max = 600.dp)
@@ -78,21 +81,21 @@ fun PlayerShortcutsDialog(
         ) {
             Column(modifier = Modifier.padding(vertical = 20.dp)) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 24.dp),
+                    modifier = Modifier.padding(horizontal = 22.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     DialogIconBadge(icon = Icons.Rounded.Tune, highlighted = true)
                     Text(
                         text = stringResource(R.string.player_shortcuts),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                     )
                 }
                 Column(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val rows = if (landscape) DIALOG_SHORTCUTS.chunked(2) else DIALOG_SHORTCUTS.map { listOf(it) }
@@ -117,13 +120,20 @@ fun PlayerShortcutsDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = { onChange(initial) }) {
+                    FilledTonalButton(
+                        onClick = { onChange(initial) },
+                        shape = CircleShape,
+                    ) {
                         Text(stringResource(R.string.player_shortcuts_revert))
                     }
-                    TextButton(onClick = onDismiss) {
+                    Button(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                    ) {
                         Text(stringResource(R.string.done))
                     }
                 }
@@ -143,16 +153,15 @@ private fun ShortcutRow(
     val (icon, label) = shortcut.dialogEntry()
     val colors = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (on) colors.primaryContainer.copy(alpha = 0.28f) else colors.surfaceContainer,
-        border = BorderStroke(
-            1.dp,
-            if (on) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant.copy(alpha = 0.35f),
-        ),
-        modifier = modifier.toggleable(value = on, role = Role.Checkbox, onValueChange = onToggle),
+        shape = RoundedCornerShape(18.dp),
+        color = if (on) colors.primaryContainer.copy(alpha = 0.34f) else colors.surfaceContainerHigh,
+        contentColor = colors.onSurface,
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .toggleable(value = on, role = Role.Checkbox, onValueChange = onToggle),
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -162,25 +171,31 @@ private fun ShortcutRow(
             )
             Text(
                 text = stringResource(label),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                ),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             if (number != null) {
                 // Its place in the top row.
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                    modifier = Modifier.size(26.dp),
+                ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = number.toString(),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimary,
+                            style = MaterialTheme.typography.labelMedium.tabular().copy(fontWeight = FontWeight.Bold),
                         )
                     }
                 }
             }
             // The row toggles: the box only shows the state.
-            Checkbox(checked = on, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+            Checkbox(checked = on, onCheckedChange = null, modifier = Modifier.padding(8.dp))
         }
     }
 }
