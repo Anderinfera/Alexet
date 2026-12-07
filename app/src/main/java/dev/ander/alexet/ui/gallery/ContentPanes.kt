@@ -544,6 +544,7 @@ private fun AnimatedSplitColumn(
     content: @Composable (albumId: Long, index: Int, count: Int) -> Unit,
 ) {
     val target = 1f / ids.size.coerceAtLeast(1)
+    val lightMode = dev.ander.alexet.ui.components.LocalLightMode.current
     val weights = remember { mutableStateMapOf<Long, Animatable<Float, AnimationVector1D>>() }
     val spec = remember {
         spring<Float>(
@@ -552,20 +553,22 @@ private fun AnimatedSplitColumn(
         )
     }
 
-    LaunchedEffect(ids, target) {
+    LaunchedEffect(ids, target, lightMode) {
+        val activeIds = ids.toHashSet()
+        weights.keys.filter { it !in activeIds }.toList().forEach { stale ->
+            weights.remove(stale)
+        }
         ids.forEach { id ->
             if (weights[id] == null) {
-                weights[id] = Animatable(if (weights.isNotEmpty()) 0.04f else target)
+                weights[id] = Animatable(if (!lightMode && weights.isNotEmpty()) 0.04f else target)
             }
         }
-        coroutineScope {
-            ids.forEach { id ->
-                launch { weights[id]?.animateTo(target, spec) }
-            }
-            weights.keys.filter { it !in ids }.toList().forEach { stale ->
-                launch {
-                    weights[stale]?.animateTo(0.04f, spec)
-                    weights.remove(stale)
+        if (lightMode) {
+            ids.forEach { id -> weights[id]?.snapTo(target) }
+        } else {
+            coroutineScope {
+                ids.forEach { id ->
+                    launch { weights[id]?.animateTo(target, spec) }
                 }
             }
         }
@@ -719,28 +722,33 @@ private fun FolderPane(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = album.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = files.size.toString(),
-                    style = MaterialTheme.typography.labelMedium.tabular(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = album.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                ) {
+                    Text(
+                        text = files.size.toString(),
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
             }
-            Spacer(Modifier.weight(1f))
             if (showClose) {
                 FilledTonalIconButton(
                     onClick = onClose,

@@ -214,6 +214,7 @@ fun MarqueeBox(
                             val aborted = withTimeoutOrNull(timeout) {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (event.changes.count { it.pressed } > 1) return@withTimeoutOrNull true
                                     val change = event.changes.firstOrNull { it.id == pointerId }
                                         ?: return@withTimeoutOrNull true
                                     if (!change.pressed) return@withTimeoutOrNull true
@@ -224,6 +225,7 @@ fun MarqueeBox(
                                 }
                             }
                             if (aborted == true || suspendedState.value) return@awaitEachGesture
+                            if (currentEvent.changes.count { it.pressed } > 1) return@awaitEachGesture
                             val currentChange = currentEvent.changes.firstOrNull { it.id == pointerId }
                             if (currentChange == null || !currentChange.pressed) return@awaitEachGesture
                             currentEvent.changes.forEach { it.consume() }
@@ -299,10 +301,17 @@ fun MarqueeBox(
                             publish()
                             val scrollJob = frameScopeState.value.launch {
                                 var pendingDelta = 0f
+                                var lastFrameNanos = 0L
                                 while (true) {
-                                    withFrameNanos { }
-                                    val height = hostState.value?.size?.height?.toFloat() ?: continue
-                                    val delta = edgeScrollDelta(finger.y, height, edge, maxSpeed)
+                                    val frameNanos = withFrameNanos { it }
+                                    val dtScale = if (lastFrameNanos > 0L) {
+                                        ((frameNanos - lastFrameNanos) / 16_666_667f).coerceIn(0.25f, 3f)
+                                    } else {
+                                        1f
+                                    }
+                                    lastFrameNanos = frameNanos
+                                    val height = hostState.value?.takeIf { it.isAttached }?.size?.height?.toFloat() ?: continue
+                                    val delta = edgeScrollDelta(finger.y, height, edge, maxSpeed) * dtScale
                                     pendingDelta = (pendingDelta + delta).coerceIn(-maxSpeed * 2f, maxSpeed * 2f)
                                     if (pendingDelta == 0f) continue
                                     val actual = scrollState.value(pendingDelta)
@@ -338,17 +347,17 @@ fun MarqueeBox(
 }
 
 private fun toWindow(host: LayoutCoordinates?, local: Rect): Rect {
-    if (host == null) return local
+    if (host == null || !host.isAttached) return local
     val topLeft = host.localToWindow(Offset(local.left, local.top))
     val bottomRight = host.localToWindow(Offset(local.right, local.bottom))
     return Rect(topLeft, bottomRight)
 }
 
 private fun toWindowPoint(host: LayoutCoordinates?, local: Offset): Offset {
-    return host?.localToWindow(local) ?: local
+    return host?.takeIf { it.isAttached }?.localToWindow(local) ?: local
 }
 
 private fun visibleItemBounds(host: LayoutCoordinates?, bounds: Map<Long, Rect>): Map<Long, Rect> {
-    val window = host?.boundsInWindow() ?: return bounds
+    val window = host?.takeIf { it.isAttached }?.boundsInWindow() ?: return bounds
     return bounds.filterValues { it.overlaps(window) }
 }

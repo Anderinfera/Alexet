@@ -282,6 +282,7 @@ fun MediaTiles(
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
     var dragGrabLocal by remember { mutableStateOf(Offset.Zero) }
     var dragFingerWindow by remember { mutableStateOf(Offset.Zero) }
+    var dragItemWidthPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var lastOrderSwapUptime by remember { mutableLongStateOf(0L) }
     var gridHostCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val density = LocalDensity.current
@@ -377,6 +378,11 @@ fun MediaTiles(
     // moving (a fling, the finger on it) was refused without a word, and the new files already
     // counted as seen, so the folder stayed where it was.
     var pendingTopScroll by remember(albumId) { mutableStateOf(false) }
+    LaunchedEffect(userScrolledAwayFromTop, forceScrollToTopOnNewContent) {
+        if (userScrolledAwayFromTop && !forceScrollToTopOnNewContent) {
+            pendingTopScroll = false
+        }
+    }
     LaunchedEffect(gridState, albumId) {
         snapshotFlow {
             pendingTopScroll && !gridState.isScrollInProgress && !marqueeActive && draggingId == null && !isScrollerDragging
@@ -389,15 +395,21 @@ fun MediaTiles(
         }
     }
 
-    LaunchedEffect(albumId, safeMedia, forceScrollToTopOnNewContent) {
+    LaunchedEffect(albumId, safeMedia, forceScrollToTopOnNewContent, contentOrderMode) {
         val currentFirstId = safeMedia.firstOrNull()?.id
         val currentIds = mediaIds
         val prevSet = previousMediaIdsSet
-        val prevFirstId = previousFirstMediaId
+
+        if (contentOrderMode) {
+            previousFirstMediaId = currentFirstId
+            previousMediaIdsSet = currentIds
+            pendingTopScroll = false
+            return@LaunchedEffect
+        }
 
         val hasNewFiles = if (prevSet == null) {
             false
-        } else if (prevFirstId != null && currentFirstId != prevFirstId) {
+        } else if (currentFirstId != null && currentFirstId !in prevSet) {
             true
         } else if (currentIds.size > 256) {
             withContext(Dispatchers.Default) { currentIds.any { it !in prevSet } }
@@ -449,8 +461,15 @@ fun MediaTiles(
         if (draggingId == null) return@LaunchedEffect
         val edgePx = with(density) { 72.dp.toPx() }
         val maxSpeed = with(density) { 34.dp.toPx() }
+        var lastFrameNanos = 0L
         while (true) {
-            withFrameNanos { }
+            val frameNanos = withFrameNanos { it }
+            val dtScale = if (lastFrameNanos > 0L) {
+                ((frameNanos - lastFrameNanos) / 16_666_667f).coerceIn(0.25f, 3f)
+            } else {
+                1f
+            }
+            lastFrameNanos = frameNanos
             val id = draggingId ?: break
             val host = gridHostCoords
             if (host != null && host.isAttached) {
@@ -459,11 +478,11 @@ fun MediaTiles(
                 val scrollDelta = when {
                     local.y < edgePx -> {
                         val t = ((edgePx - local.y) / edgePx).coerceIn(0f, 1f)
-                        -maxSpeed * t * t
+                        -maxSpeed * t * t * dtScale
                     }
                     local.y > h - edgePx -> {
                         val t = ((local.y - (h - edgePx)) / edgePx).coerceIn(0f, 1f)
-                        maxSpeed * t * t
+                        maxSpeed * t * t * dtScale
                     }
                     else -> 0f
                 }
@@ -502,10 +521,9 @@ fun MediaTiles(
             val indexDelta = kotlin.math.abs(toIndex - from)
             val adjacent = indexDelta == 1 || indexDelta == cols
             val slot = bounds[id]
-            if (adjacent) {
-                val fromRect = slot ?: continue
-                val fromCx = (fromRect.left + fromRect.right) / 2f
-                val fromCy = (fromRect.top + fromRect.bottom) / 2f
+            if (adjacent && slot != null) {
+                val fromCx = (slot.left + slot.right) / 2f
+                val fromCy = (slot.top + slot.bottom) / 2f
                 val gate = 0.22f
                 val gateX = fromCx + (toCx - fromCx) * gate
                 val gateY = fromCy + (toCy - fromCy) * gate
@@ -534,8 +552,8 @@ fun MediaTiles(
     }
     MarqueeBox(
         enabled = marqueeEnabled && !contentOrderMode,
-        // Paused while the fast-scroll thumb is held: a long hold on it is not a long press on the grid.
-        suspended = isScrollerDragging,
+        // Paused while the fast-scroll thumb or two-finger drag is active.
+        suspended = isScrollerDragging || twoFingerDragActive,
         itemBoundsInWindow = itemBounds,
         selectedIds = effectiveSelectedIds,
         orderedIds = orderedIds,
@@ -577,6 +595,7 @@ fun MediaTiles(
                             val paneIds = mediaIdsState.value
                             if (selectedState.value.none { it in paneIds }) return@awaitEachGesture
                             var started = false
+                            var ended = false
                             var anchor: Offset? = null
                             try {
                                 while (true) {
@@ -619,7 +638,7 @@ fun MediaTiles(
                                             }
                                             if ((centroid - origin).getDistance() <= viewConfiguration.touchSlop) continue
                                         }
-                                        val window = coords?.localToWindow(bottomPos) ?: bottomPos
+                                        val window = coords?.takeIf { it.isAttached }?.localToWindow(bottomPos) ?: bottomPos
                                         if (!started) {
                                             started = true
                                             start.value(window)
@@ -629,6 +648,7 @@ fun MediaTiles(
                                     } else if (!started && pressedCount == 1) {
                                         anchor = null
                                     } else if (started) {
+                                        ended = true
                                         end.value()
                                         break
                                     } else if (pressedCount == 0) {
@@ -637,6 +657,10 @@ fun MediaTiles(
                                 }
                             } finally {
                                 twoFingerDragActive = false
+                                if (started && !ended) {
+                                    ended = true
+                                    end.value()
+                                }
                             }
                         }
                     }
@@ -680,7 +704,7 @@ fun MediaTiles(
                                         }
                                     }
                                     if (aborted == true) return@awaitEachGesture
-                                    val host = gridHostCoords ?: return@awaitEachGesture
+                                    val host = gridHostCoords?.takeIf { it.isAttached } ?: return@awaitEachGesture
                                     val originWindow = host.localToWindow(origin)
                                     val bounds = itemBounds.inWindow()
                                     val hit = bounds.entries.firstOrNull { (_, rect) ->
@@ -706,6 +730,7 @@ fun MediaTiles(
                                     dragFromIndexRef.intValue = idx
                                     dragFromIndex = idx
                                     draggingId = hit.key
+                                    dragItemWidthPx = hit.value.width
                                     dragGrabLocal = Offset(
                                         originWindow.x - hit.value.left,
                                         originWindow.y - hit.value.top,
@@ -729,6 +754,7 @@ fun MediaTiles(
                                         }
                                     } finally {
                                         draggingId = null
+                                        dragItemWidthPx = 0f
                                         dragFromIndexRef.intValue = -1
                                         dragFromIndex = -1
                                         dragOffset = Offset.Zero
@@ -821,6 +847,7 @@ fun MediaTiles(
                                 Modifier.combinedClickable(
                                     onClick = {
                                         if (selSet.value.isNotEmpty()) {
+                                            pendingVideoTap?.cancel()
                                             toggle.value(item.id)
                                         } else if (item.isVideo && videoDoubleClickToGallery) {
                                             val pending = pendingVideoTap
@@ -836,8 +863,10 @@ fun MediaTiles(
                                                 }
                                             }
                                         } else if (item.isVideo) {
+                                            pendingVideoTap?.cancel()
                                             playVideo.value(item)
                                         } else {
+                                            pendingVideoTap?.cancel()
                                             openItem.value(item)
                                         }
                                     },
@@ -997,8 +1026,8 @@ fun MediaTiles(
         if (contentOrderMode && floatingId != null) {
             val draggedMedia = safeMedia.find { it.id == floatingId }
             val host = gridHostCoords
-            val slotBound = itemBounds[floatingId]
-            if (draggedMedia != null && host != null && slotBound != null && host.isAttached) {
+            val previewWidthPx = itemBounds[floatingId]?.width ?: dragItemWidthPx
+            if (draggedMedia != null && host != null && previewWidthPx > 0f && host.isAttached) {
                 val orderNum = orderIndexById[floatingId]
                 Box(
                     modifier = Modifier
@@ -1013,7 +1042,7 @@ fun MediaTiles(
                             }
                             IntOffset(topLeft.x.roundToInt(), topLeft.y.roundToInt())
                         }
-                        .width(with(density) { slotBound.width.toDp() })
+                        .width(with(density) { previewWidthPx.toDp() })
                         .graphicsLayer {
                             scaleX = 1.04f
                             scaleY = 1.04f

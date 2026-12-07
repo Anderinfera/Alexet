@@ -72,6 +72,8 @@ import dev.ander.alexet.integration.ExternalPlayer
 import java.io.File
 import dev.ander.alexet.data.DuplicateFinder
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -188,21 +190,28 @@ data class GalleryUiState(
     private val trashIds: Set<Long> by lazy {
         UiStateMemo.get("trashIds", trashedItems) { trashedItems.mapTo(HashSet<Long>()) { it.id } }
     }
-    private fun computeInTrash(): Boolean = phoneFolderId == AlbumIds.TRASH ||
-            AlbumIds.TRASH in openFolderIds ||
-            contentFolderId == AlbumIds.TRASH ||
-            (selectedFileIds.isNotEmpty() && selectedFiles.any {
-                it.bucketId == AlbumIds.TRASH ||
-                it.absolutePath?.let { dev.ander.alexet.data.hasTrashMarker(it) } == true ||
-                it.bucketName.equals(".alexet_trash", ignoreCase = true) ||
-                it.id in trashIds
-            }) ||
-            (viewerMediaId != null && (
-                viewerMediaId in trashIds ||
-                viewerMedia?.bucketId == AlbumIds.TRASH ||
-                viewerMedia?.absolutePath?.let { dev.ander.alexet.data.hasTrashMarker(it) } == true ||
-                viewerMedia?.bucketName?.equals(".alexet_trash", ignoreCase = true) == true
-            ))
+
+    /** True when [item] itself belongs to the trash (independent of other open panes). */
+    fun isTrashedMedia(item: GalleryMedia): Boolean =
+        item.bucketId == AlbumIds.TRASH ||
+            item.absolutePath?.let { dev.ander.alexet.data.hasTrashMarker(it) } == true ||
+            item.bucketName.equals(".alexet_trash", ignoreCase = true) ||
+            item.id in trashIds
+
+    private fun computeInTrash(): Boolean = when {
+        viewerMediaId != null ->
+            viewerMediaId in trashIds || viewerMedia?.let(::isTrashedMedia) == true
+        selectedFileIds.isNotEmpty() ->
+            selectedFiles.isNotEmpty() && selectedFiles.all(::isTrashedMedia)
+        selectedAlbumIds.isNotEmpty() ->
+            false
+        phoneFolderId != AlbumIds.NONE ->
+            phoneFolderId == AlbumIds.TRASH
+        openFolderIds.isNotEmpty() ->
+            openFolderIds.singleOrNull() == AlbumIds.TRASH
+        else ->
+            contentFolderId == AlbumIds.TRASH
+    }
 
     val trashAlbum: Album by lazy { computeTrashAlbum() }
     // The same Album object while its inputs stay: the folder tile is not redrawn on every copy.
@@ -246,20 +255,12 @@ data class GalleryUiState(
 
     val phoneFolder: Album? by lazy { computePhoneFolder() }
     private fun computePhoneFolder(): Album? = when (phoneFolderId) {
-            AlbumIds.TRASH -> trashAlbum
-            AlbumIds.FAVORITES -> favoritesAlbum
-            else -> albums.firstOrNull { it.id == phoneFolderId }
-                ?: allAlbums.firstOrNull { it.id == phoneFolderId }
-                ?: if (phoneFolderId != AlbumIds.NONE) {
-                    Album(
-                        id = phoneFolderId,
-                        name = allAlbums.firstOrNull { it.id == phoneFolderId }?.name ?: "Folder",
-                        cover = null,
-                        itemCount = 0,
-                        relativePath = "",
-                    )
-                } else null
-        }
+        AlbumIds.TRASH -> trashAlbum
+        AlbumIds.FAVORITES -> favoritesAlbum
+        AlbumIds.NONE -> null
+        else -> albums.firstOrNull { it.id == phoneFolderId }
+            ?: allAlbums.firstOrNull { it.id == phoneFolderId }
+    }
 
     val viewerMedia: GalleryMedia? by lazy { computeViewerMedia() }
     private fun computeViewerMedia(): GalleryMedia? = if (viewerMediaId == null) null else externalMedia?.takeIf { it.id == viewerMediaId }
@@ -667,7 +668,7 @@ data class GalleryUiState(
 
     private fun viewerCandidates(viewer: GalleryMedia): List<GalleryMedia> {
         return when {
-            inTrash -> {
+            isTrashedMedia(viewer) -> {
                 // The trash folder's list (the same mapping, kept across copies).
                 val trash = filesIn(AlbumIds.TRASH)
                 if (query.isNotBlank()) trash.filter { it.displayName.contains(query, ignoreCase = true) }.ifEmpty { listOf(viewer) }
@@ -1248,9 +1249,14 @@ class GalleryViewModel(
 
         val unlockedAlbums = unlockedPaths.mapNotNull { path ->
             val dir = File(path)
-            // Listed again only when the folder changed (its date moves when a file comes or goes):
+            // Listed again when the folder changed (mtime or .enc entry list, avoiding 1-second timestamp collisions):
             // every library change (each finished download) listed it.
-            UiStateMemo.get("unlockedAlbum" to path, dir.lastModified()) {
+            val encNamesKey = dir.list()?.asSequence()
+                ?.filter { it.endsWith(SecureFolderManager.ENC_EXTENSION) }
+                ?.sorted()
+                ?.joinToString("\n")
+                .orEmpty()
+            UiStateMemo.get("unlockedAlbum" to path, dir.lastModified(), encNamesKey) {
                 if (!dir.exists() || !dir.isDirectory || !SecureFolderManager.isFolderSecure(dir)) return@get null
                 val encFiles = dir.listFiles()?.filter { it.isFile && it.name.endsWith(SecureFolderManager.ENC_EXTENSION) }.orEmpty()
                 val bucketId = NomediaScanner.syntheticBucketId(dir.canonicalPath)
@@ -1551,32 +1557,33 @@ class GalleryViewModel(
             remapAlbumIds(ix.openFolderIds, processed.allAlbums)
                 .filter { it in processed.validAlbumIds }
         }
+        // Files hidden one by one (and RAW files when "Hide RAW photos" is on) are filtered from
+        // the folder caches too, not only from the library list. isHidden rows stay: private-folder
+        // and opened hidden-folder listings consist of them.
+        val visibleFolderMedia = run {
+            val filterHidden = !(processed.settings.showHidden || ix.revealHidden || processed.settings.hiddenMediaIds.isEmpty())
+            val hideRaw = processed.settings.hideRawFiles
+            if (!filterHidden && !hideRaw) {
+                folderMedia
+            } else {
+                val hiddenIds = if (filterHidden) processed.settings.hiddenMediaIds else emptySet()
+                // Same map while its inputs stay: the per-folder lists keep their identity.
+                UiStateMemo.get("visibleFolderMedia", folderMedia, hiddenIds, hideRaw) {
+                    folderMedia.mapValues { (_, list) ->
+                        list.filter { item ->
+                            (!filterHidden || item.id !in hiddenIds) && (!hideRaw || !item.isRawImage)
+                        }
+                    }
+                }
+            }
+        }
         GalleryUiState(
             media = visible,
             albums = albums,
             allAlbums = processed.allAlbums,
             trashedItems = processed.trashedItems,
             settings = processed.settings,
-            // Files hidden one by one (and RAW files when "Hide RAW photos" is on) are filtered from
-            // the folder caches too, not only from the library list. isHidden rows stay: private-folder
-            // and opened hidden-folder listings consist of them.
-            folderMedia = run {
-                val filterHidden = !(processed.settings.showHidden || ix.revealHidden || processed.settings.hiddenMediaIds.isEmpty())
-                val hideRaw = processed.settings.hideRawFiles
-                if (!filterHidden && !hideRaw) {
-                    folderMedia
-                } else {
-                    val hiddenIds = if (filterHidden) processed.settings.hiddenMediaIds else emptySet()
-                    // Same map while its inputs stay: the per-folder lists keep their identity.
-                    UiStateMemo.get("visibleFolderMedia", folderMedia, hiddenIds, hideRaw) {
-                        folderMedia.mapValues { (_, list) ->
-                            list.filter { item ->
-                                (!filterHidden || item.id !in hiddenIds) && (!hideRaw || !item.isRawImage)
-                            }
-                        }
-                    }
-                }
-            },
+            folderMedia = visibleFolderMedia,
             searchMode = ix.searchMode,
             query = ix.query,
             smartResultIds = ix.smartResultIds,
@@ -1616,18 +1623,18 @@ class GalleryViewModel(
             viewerMediaId = (ix.viewerMediaId?.let { id ->
                 // Looked for once per change of the lists (not on every hover or download tick),
                 // in the cheap places first: every folder list was searched before the library.
-                val found = UiStateMemo.get("viewerLookup", id, ix.externalMedia, visible, processed.trashedItems, folderMedia) {
+                val found = UiStateMemo.get("viewerLookup", id, ix.externalMedia, visible, processed.trashedItems, visibleFolderMedia) {
                     ix.externalMedia?.takeIf { it.id == id }
                         ?: visible.firstOrNull { it.id == id }
                         ?: processed.trashedItems.firstOrNull { it.id == id }?.toGalleryMedia()
-                        ?: folderMedia.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.id == id } }
+                        ?: visibleFolderMedia.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.id == id } }
                 }
                 if (found != null) {
                     cacheViewerMedia(found)
                     id
                 } else {
                     val prev = lastActiveViewerMedia
-                    val allCandidates = if (folderMedia.isEmpty()) visible else (visible + folderMedia.values.flatten())
+                    val allCandidates = if (visibleFolderMedia.isEmpty()) visible else (visible + visibleFolderMedia.values.flatten())
                     val remapped = if (prev != null) {
                         allCandidates.firstOrNull {
                             it.uri == prev.uri ||
@@ -1654,10 +1661,10 @@ class GalleryViewModel(
             } ?: ix.pendingUri?.let { pendingUri ->
                 // No uri waiting (almost always): no file can match, the lists are not scanned.
                 (visible.firstOrNull { it.uri == pendingUri }
-                    ?: folderMedia.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.uri == pendingUri } })
+                    ?: visibleFolderMedia.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.uri == pendingUri } })
                     ?.id?.also { pendingId ->
                         (visible.firstOrNull { it.id == pendingId }
-                            ?: folderMedia.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.id == pendingId } })
+                            ?: visibleFolderMedia.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.id == pendingId } })
                             ?.let { cacheViewerMedia(it) }
                     }
             }),
@@ -1742,7 +1749,23 @@ class GalleryViewModel(
         }
         // A private folder locked while on screen (or remembered as open across a restart) closes.
         viewModelScope.launch {
-            SecureFolderManager.unlockedFolderPaths.collect { closeLockedSecureFolders() }
+            var previousUnlocked = SecureFolderManager.unlockedFolderPaths.value
+            SecureFolderManager.unlockedFolderPaths.collect { currentUnlocked ->
+                val newlyLocked = previousUnlocked - currentUnlocked
+                previousUnlocked = currentUnlocked
+                if (newlyLocked.isNotEmpty()) {
+                    val lockedIds = newlyLocked.mapTo(HashSet()) { NomediaScanner.syntheticBucketId(it.trimEnd('/')) }
+                    repository.forgetFolderMedia(lockedIds)
+                    UiStateMemo.clear()
+                    FolderSortCache.clear()
+                    synchronized(viewerCacheLock) {
+                        if (lastActiveViewerMedia?.isEncrypted == true || lastActiveViewerMedia?.bucketId in lockedIds) {
+                            lastActiveViewerMedia = null
+                        }
+                    }
+                }
+                closeLockedSecureFolders()
+            }
         }
         viewModelScope.launch {
             interaction
@@ -2261,17 +2284,23 @@ class GalleryViewModel(
         store.update { it.copy(background = it.background.with(target, transform(it.background[target]))) }
     }
 
+    private val backgroundImageJobs = mutableMapOf<dev.ander.alexet.data.BackgroundTarget, Job>()
+
     /**
      * A background picture, copied into the app (at most 2560 px): it stays when the original is
      * moved or deleted. The blur and darkening chosen so far stay.
      */
     fun setBackgroundImage(context: Context, target: dev.ander.alexet.data.BackgroundTarget, uri: Uri) {
         val appContext = context.applicationContext
-        viewModelScope.launch(Dispatchers.IO) {
+        val previous = backgroundImageJobs[target]
+        backgroundImageJobs[target] = viewModelScope.launch(Dispatchers.IO) {
+            previous?.cancelAndJoin()
             val file = backgroundFile(appContext, target)
             if (savePictureCopy(appContext, uri, file, maxSide = 2560)) {
+                ensureActive()
                 updateBackground(target) { it.copy(imagePath = file.absolutePath, imageVersion = System.currentTimeMillis()) }
             } else {
+                ensureActive()
                 withContext(Dispatchers.Main) { toast(R.string.hidden_cover_image_failed) }
             }
         }
@@ -2280,8 +2309,10 @@ class GalleryViewModel(
     /** Back to the plain color: the app's copy of the picture goes too. */
     fun removeBackgroundImage(context: Context, target: dev.ander.alexet.data.BackgroundTarget) {
         val appContext = context.applicationContext
+        val previous = backgroundImageJobs[target]
         updateBackground(target) { it.copy(imagePath = null) }
-        viewModelScope.launch(Dispatchers.IO) {
+        backgroundImageJobs[target] = viewModelScope.launch(Dispatchers.IO) {
+            previous?.cancelAndJoin()
             runCatching { backgroundFile(appContext, target).delete() }
         }
     }
@@ -2723,42 +2754,70 @@ class GalleryViewModel(
     private fun closeLockedSecureFolders() {
         val ix = interaction.value
         val viewerBucket = uiState.value.viewerMedia?.bucketId ?: AlbumIds.NONE
-        val candidates = setOf(ix.phoneFolderId, ix.sessionFolderId, viewerBucket) + ix.openFolderIds
+        val cachedViewerBucket = lastActiveViewerMedia?.bucketId ?: AlbumIds.NONE
+        val candidates = setOf(
+            ix.phoneFolderId,
+            ix.sessionFolderId,
+            ix.contentOrderFolderId,
+            viewerBucket,
+            cachedViewerBucket,
+        ) + ix.openFolderIds + repository.folderMedia.value.keys
         val locked = candidates.filterTo(HashSet()) { id ->
             id != AlbumIds.NONE && id != AlbumIds.TRASH && id != AlbumIds.FAVORITES &&
                 SecureFolderManager.isSecureBucketLocked(id)
         }
         if (locked.isEmpty()) return
         AppLog.event("Secure") { "locked private folder(s) closed on screen: ${locked.size}" }
-        if (viewerBucket in locked) closeViewer()
+        if (viewerBucket in locked || cachedViewerBucket in locked) closeViewer()
         val lockedFiles = locked.flatMapTo(HashSet()) { id -> uiState.value.folderMedia[id].orEmpty().map { it.id } }
         if (ix.selectedFileIds.any { it in lockedFiles }) clearSelection()
         if (store.settings.value.lastOpenedFolderId in locked) store.setLastOpenedFolder(AlbumIds.NONE)
         val updated = interaction.updateAndGet { current ->
             val open = current.openFolderIds.filterNot { it in locked }
+            val clearOrder = current.contentOrderFolderId in locked
             current.copy(
                 phoneFolderId = if (current.phoneFolderId in locked) AlbumIds.NONE else current.phoneFolderId,
                 sessionFolderId = if (current.sessionFolderId in locked) open.lastOrNull() ?: AlbumIds.NONE else current.sessionFolderId,
                 openFolderIds = open,
                 clickedFolderId = if (current.clickedFolderId in locked) AlbumIds.NONE else current.clickedFolderId,
                 highlightedFolderId = if (current.highlightedFolderId in locked) AlbumIds.NONE else current.highlightedFolderId,
+                contentOrderMode = if (clearOrder) false else current.contentOrderMode,
+                contentOrderDraftIds = if (clearOrder) emptyList() else current.contentOrderDraftIds,
+                contentOrderFolderId = if (clearOrder) AlbumIds.NONE else current.contentOrderFolderId,
+                contentOrderRenameNumeric = if (clearOrder) false else current.contentOrderRenameNumeric,
             ).let { if (open.size != current.openFolderIds.size) it.resetSplitIfNeeded(open) else it }
         }
         if (ix.openFolderIds.any { it in locked }) persistOpenFolders(updated.openFolderIds)
         repository.forgetFolderMedia(locked)
+        UiStateMemo.clear()
+        FolderSortCache.clear()
     }
 
     private fun lockSecureFolderIfLeaving(folderId: Long) {
         if (folderId == AlbumIds.NONE || folderId == AlbumIds.TRASH || folderId == AlbumIds.FAVORITES) return
+        val unlockedPaths = SecureFolderManager.unlockedFolderPaths.value
         val album = uiState.value.allAlbums.firstOrNull { it.id == folderId }
         // An ordinary folder with nothing unlocked: no disk lookups on the main thread for it.
-        if (album?.isSecure != true && SecureFolderManager.unlockedFolderPaths.value.isEmpty()) return
-        val dir = album?.let {
-            File(it.relativePath).takeIf { f -> f.isDirectory }
-                ?: NomediaScanner.directoryForRelativePath(it.relativePath)
+        if (album?.isSecure != true && unlockedPaths.isEmpty()) return
+        val matchedPath = unlockedPaths.firstOrNull { path ->
+            NomediaScanner.syntheticBucketId(path.trimEnd('/')) == folderId
         }
-        if (dir != null) {
-            if (SecureFolderManager.isFolderSecure(dir) || SecureFolderManager.isFolderUnlocked(dir)) {
+        if (matchedPath == null && album?.isSecure != true) return
+        // Immediately drop decrypted metadata/caches from RAM so locked private items never linger.
+        repository.forgetFolderMedia(setOf(folderId))
+        UiStateMemo.clear()
+        FolderSortCache.clear()
+        synchronized(viewerCacheLock) {
+            if (lastActiveViewerMedia?.bucketId == folderId || lastActiveViewerMedia?.isEncrypted == true) {
+                lastActiveViewerMedia = null
+            }
+        }
+        val pathHint = matchedPath ?: album?.relativePath ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = File(pathHint).takeIf { it.isDirectory }
+                ?: NomediaScanner.directoryForRelativePath(pathHint)
+                ?: File(pathHint)
+            if (SecureFolderManager.isFolderUnlocked(dir) || SecureFolderManager.isFolderSecure(dir)) {
                 SecureFolderManager.lockFolder(dir)
             }
         }
@@ -2777,12 +2836,14 @@ class GalleryViewModel(
         store.setLastOpenedFolder(id)
         // For "last used" in the folder's info.
         dev.ander.alexet.data.FolderUsage.markOpened(getApplication(), id)
+        openUriJob?.cancel()
         interaction.update {
             it.copy(
                 phoneFolderId = if (fromPhone) id else if (it.phoneFolderId == AlbumIds.TRASH) AlbumIds.NONE else it.phoneFolderId,
                 sessionFolderId = id,
                 viewerMediaId = null,
                 viewerAsPlayer = false,
+                pendingUri = null,
             )
         }
         loadFolderMediaFast(id)
@@ -2791,6 +2852,7 @@ class GalleryViewModel(
     fun closePhoneFolder() {
         val currentPhoneFolderId = uiState.value.phoneFolderId
         lockSecureFolderIfLeaving(currentPhoneFolderId)
+        openUriJob?.cancel()
         if (store.settings.value.contentViewMode == ContentViewMode.LAST_FOLDER) {
             store.setLastOpenedFolder(AlbumIds.NONE)
         }
@@ -2802,6 +2864,7 @@ class GalleryViewModel(
                 clickedFolderId = AlbumIds.NONE,
                 pendingHitboxAlbumId = AlbumIds.NONE,
                 highlightedFolderId = AlbumIds.NONE,
+                pendingUri = null,
             ).resetSplitIfNeeded(emptyList())
         }
         persistOpenFolders(emptyList())
@@ -2813,6 +2876,7 @@ class GalleryViewModel(
         if (currentPhoneFolderId != AlbumIds.NONE && currentPhoneFolderId != id) {
             lockSecureFolderIfLeaving(currentPhoneFolderId)
         }
+        openUriJob?.cancel()
         store.setLastOpenedFolder(id)
         // Settings are written after the update: its lambda can run more than once.
         persistOpenFolders(listOf(id))
@@ -2823,6 +2887,7 @@ class GalleryViewModel(
                 phoneFolderId = AlbumIds.NONE,
                 viewerMediaId = null,
                 viewerAsPlayer = false,
+                pendingUri = null,
             )
         }
         loadFolderMediaFast(id)
@@ -2839,9 +2904,42 @@ class GalleryViewModel(
         val ix = interaction.value
         if (store.settings.value.foldShowsFolders) {
             // The outer screen shows the folders; the unfolded panes are kept for the way back.
-            foldClosedFolder = ix.phoneFolderId != AlbumIds.NONE || ix.openFolderIds.isNotEmpty() ||
-                ix.sessionFolderId != AlbumIds.NONE
-            if (ix.phoneFolderId != AlbumIds.NONE) interaction.update { it.copy(phoneFolderId = AlbumIds.NONE) }
+            // Private folders must be locked and cleared so they do not remain unlocked on the outer screen.
+            val unlockedPaths = SecureFolderManager.unlockedFolderPaths.value
+            val allAlbums = uiState.value.allAlbums
+            fun isSecureId(id: Long): Boolean {
+                if (id == AlbumIds.NONE || id == AlbumIds.TRASH || id == AlbumIds.FAVORITES) return false
+                if (allAlbums.any { it.id == id && it.isSecure }) return true
+                if (SecureFolderManager.isSecureBucketLocked(id)) return true
+                return unlockedPaths.any { NomediaScanner.syntheticBucketId(it.trimEnd('/')) == id }
+            }
+            val secureIds = (setOf(ix.phoneFolderId, ix.sessionFolderId, ix.contentOrderFolderId) + ix.openFolderIds)
+                .filterTo(HashSet(), ::isSecureId)
+            secureIds.forEach { lockSecureFolderIfLeaving(it) }
+            val keptOpen = ix.openFolderIds.filterNot { it in secureIds }
+            val keptSession = if (ix.sessionFolderId in secureIds) keptOpen.lastOrNull() ?: AlbumIds.NONE else ix.sessionFolderId
+            foldClosedFolder = (ix.phoneFolderId != AlbumIds.NONE && ix.phoneFolderId !in secureIds) ||
+                keptOpen.isNotEmpty() || keptSession != AlbumIds.NONE
+            if (ix.phoneFolderId != AlbumIds.NONE || secureIds.isNotEmpty()) {
+                val updated = interaction.updateAndGet { current ->
+                    val nextOpen = current.openFolderIds.filterNot { it in secureIds }
+                    val clearOrder = current.contentOrderFolderId in secureIds
+                    current.copy(
+                        phoneFolderId = AlbumIds.NONE,
+                        sessionFolderId = if (current.sessionFolderId in secureIds) nextOpen.lastOrNull() ?: AlbumIds.NONE else current.sessionFolderId,
+                        openFolderIds = nextOpen,
+                        clickedFolderId = if (current.clickedFolderId in secureIds) AlbumIds.NONE else current.clickedFolderId,
+                        highlightedFolderId = if (current.highlightedFolderId in secureIds) AlbumIds.NONE else current.highlightedFolderId,
+                        contentOrderMode = if (clearOrder) false else current.contentOrderMode,
+                        contentOrderDraftIds = if (clearOrder) emptyList() else current.contentOrderDraftIds,
+                        contentOrderFolderId = if (clearOrder) AlbumIds.NONE else current.contentOrderFolderId,
+                        contentOrderRenameNumeric = if (clearOrder) false else current.contentOrderRenameNumeric,
+                    ).let { if (nextOpen.size != current.openFolderIds.size) it.resetSplitIfNeeded(nextOpen) else it }
+                }
+                if (secureIds.isNotEmpty() && ix.openFolderIds.any { it in secureIds }) {
+                    persistOpenFolders(updated.openFolderIds)
+                }
+            }
             return
         }
         foldClosedFolder = false
@@ -3400,7 +3498,11 @@ class GalleryViewModel(
         }
         viewModelScope.launch(fileOperationErrors(R.string.content_order_failed) { _transferProgress.value = null }) {
             val state = uiState.value
-            val byId = state.media.associateBy { it.id }
+            val folderFiles = state.filesIn(folderId)
+            val byId = HashMap<Long, GalleryMedia>((folderFiles.size + state.media.size) * 2).also { map ->
+                folderFiles.forEach { map.putIfAbsent(it.id, it) }
+                state.media.forEach { map.putIfAbsent(it.id, it) }
+            }
             val ordered = draftIds.mapNotNull { byId[it] }
 
             val files = withContext(Dispatchers.IO) { ordered.mapNotNull { repository.fileForMedia(it) } }
@@ -3642,14 +3744,17 @@ class GalleryViewModel(
     init {
         // Numbered folders follow every change of their files, a moment after it settles.
         viewModelScope.launch {
-            uiState
-                .map { s ->
-                    s.settings.numberedFolderIds.associateWith { id -> s.filesIn(id).map { it.id to it.displayName } }
-                }
+            combine(
+                uiState.map { s ->
+                    val folders = s.settings.numberedFolderIds.associateWith { id -> s.filesIn(id).map { it.id to it.displayName } }
+                    val orderingNumbered = s.contentOrderMode && s.contentOrderFolderId in s.settings.numberedFolderIds
+                    folders to orderingNumbered
+                }.distinctUntilChanged(),
+                _transferProgress.map { it != null }.distinctUntilChanged(),
+            ) { (folders, orderingNumbered), transferBusy -> Triple(folders, orderingNumbered, transferBusy) }
                 .flowOn(Dispatchers.Default)
-                .distinctUntilChanged()
-                .collectLatest { folders ->
-                    if (folders.isEmpty()) return@collectLatest
+                .collectLatest { (folders, orderingNumbered, transferBusy) ->
+                    if (folders.isEmpty() || orderingNumbered || transferBusy) return@collectLatest
                     delay(NUMBERING_SETTLE_MS)
                     folders.keys.forEach { keepFolderNumbered(it) }
                 }
@@ -3754,8 +3859,9 @@ class GalleryViewModel(
         }
         // Decoding starts now, while the viewer is being built.
         dev.ander.alexet.ui.components.ViewerPrefetch.start(getApplication(), item, viewModelScope)
+        openUriJob?.cancel()
         lastActiveViewerMedia = item
-        interaction.update { it.copy(viewerMediaId = item.id, viewerAsPlayer = asPlayer && item.isVideo) }
+        interaction.update { it.copy(viewerMediaId = item.id, viewerAsPlayer = asPlayer && item.isVideo, pendingUri = null) }
     }
 
     /** A document, an archive, an app…: opened in the app the phone has for it. */
@@ -4023,6 +4129,7 @@ class GalleryViewModel(
 
     fun closeViewer() {
         AppLog.event("Action") { "closeViewer" }
+        openUriJob?.cancel()
         synchronized(viewerCacheLock) {
             lastActiveViewerMedia = null
             interaction.update { it.copy(viewerMediaId = null, viewerAsPlayer = false, pendingUri = null, externalMedia = null) }
@@ -4057,10 +4164,13 @@ class GalleryViewModel(
         }
     }
 
+    private var openUriJob: Job? = null
+
     fun openUri(uri: Uri) {
         AppLog.event("Action") { "openUri $uri" }
+        openUriJob?.cancel()
         interaction.update { it.copy(pendingUri = uri, viewerMediaId = null, viewerAsPlayer = false) }
-        viewModelScope.launch {
+        openUriJob = viewModelScope.launch {
             // Fast path (like editUri): match against the in-memory index first instead of stalling
             // 0.3-3 s behind a full MediaStore sync on cold start / widget tap.
             val existing = repository.media.value.ifEmpty {
@@ -4071,10 +4181,11 @@ class GalleryViewModel(
                 val refreshed = repository.refresh()
                 match = withContext(Dispatchers.Default) { matchIncomingUri(uri, refreshed) }
             }
+            if (interaction.value.pendingUri != uri) return@launch
             if (match != null) {
                 store.setLastOpenedFolder(match.bucketId)
-                interaction.update {
-                    it.copy(
+                interaction.update { ix ->
+                    if (ix.pendingUri != uri) ix else ix.copy(
                         viewerMediaId = match.id,
                         viewerAsPlayer = false,
                         sessionFolderId = match.bucketId,
@@ -4085,8 +4196,9 @@ class GalleryViewModel(
             } else {
                 // Provider query + image bounds: slow providers would freeze the UI on Main.
                 val extItem = withContext(Dispatchers.IO) { externalMediaFor(uri) }
-                interaction.update {
-                    it.copy(
+                if (interaction.value.pendingUri != uri) return@launch
+                interaction.update { ix ->
+                    if (ix.pendingUri != uri) ix else ix.copy(
                         viewerMediaId = extItem.id,
                         viewerAsPlayer = false,
                         externalMedia = extItem,
@@ -4915,6 +5027,7 @@ class GalleryViewModel(
     @Volatile
     var externalDragFiles: ExternalDragFiles? = null
         private set
+    @Volatile
     private var externalDragJob: Job? = null
 
     /**
@@ -4926,8 +5039,7 @@ class GalleryViewModel(
         val items = selectedMedia().filter { !repository.isDownloading(it) }
         if (items.isEmpty()) return
         val app = context.applicationContext
-        var job: Job? = null
-        job = viewModelScope.launch(Dispatchers.IO) {
+        val job = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             cleanOldShareCache(app)
             val ready = ArrayList<Pair<Uri, String>>(items.size)
             for (item in items) {
@@ -4938,7 +5050,7 @@ class GalleryViewModel(
             if (ready.isEmpty()) return@launch
             val thumb = dragThumbnail(app, items.first())
             ensureActive()
-            if (externalDragJob !== job) return@launch
+            if (externalDragJob !== coroutineContext[Job]) return@launch
             externalDragFiles = ExternalDragFiles(
                 uris = ready.map { it.first },
                 mimeTypes = ready.map { it.second }.distinct(),
@@ -4946,6 +5058,7 @@ class GalleryViewModel(
             )
         }
         externalDragJob = job
+        job.start()
     }
 
     fun clearExternalDrag() {
@@ -5180,11 +5293,12 @@ class GalleryViewModel(
 
     fun stripTildePriority(launchWrite: ((android.content.IntentSender) -> Unit)? = null) {
         val state = uiState.value
-        if (state.phoneFolderId == AlbumIds.NONE) {
+        val targetFolderId = state.sortTargetAlbumId
+        if (targetFolderId == AlbumIds.NONE) {
             toast(R.string.strip_priority_no_files)
             return
         }
-        val folderItems = state.visibleFilesIn(state.phoneFolderId)
+        val folderItems = state.visibleFilesIn(targetFolderId)
         if (folderItems.isEmpty()) {
             toast(R.string.strip_priority_no_files)
             return
@@ -5243,9 +5357,50 @@ class GalleryViewModel(
         viewModelScope.launch {
             val ok = repository.renameAlbum(album, newName)
             if (ok) {
-                val parent = album.relativePath.trim().trim('/').substringBeforeLast('/', "")
-                val newRel = if (parent.isEmpty()) newName.trim() else "$parent/${newName.trim()}"
-                store.moveAllFilesFolder(album.id, NomediaScanner.syntheticBucketId(newRel))
+                val cleanName = newName.trim()
+                val oldId = album.id
+                val newId = if (album.isSecure) {
+                    val parent = File(album.relativePath).parentFile
+                    val target = if (parent != null) File(parent, cleanName) else File(cleanName)
+                    val targetCanonical = withContext(Dispatchers.IO) {
+                        runCatching { target.canonicalPath }.getOrDefault(target.absolutePath)
+                    }
+                    NomediaScanner.syntheticBucketId(targetCanonical)
+                } else {
+                    val parent = album.relativePath.trim().trim('/').substringBeforeLast('/', "")
+                    val newRel = if (parent.isEmpty()) cleanName else "$parent/$cleanName"
+                    NomediaScanner.syntheticBucketId(newRel)
+                }
+                store.moveAllFilesFolder(oldId, newId)
+                store.update { s ->
+                    var updated = s
+                    if (oldId in updated.albumOrder) {
+                        updated = updated.copy(albumOrder = updated.albumOrder.map { if (it == oldId) newId else it })
+                    }
+                    val savedScroll = updated.savedFolderScrolls[oldId]
+                    if (savedScroll != null) {
+                        updated = updated.copy(savedFolderScrolls = (updated.savedFolderScrolls - oldId) + (newId to savedScroll))
+                    }
+                    if (updated.lastOpenedFolderId == oldId) {
+                        updated = updated.copy(lastOpenedFolderId = newId)
+                    }
+                    if (oldId in updated.rememberedOpenFolders) {
+                        updated = updated.copy(rememberedOpenFolders = updated.rememberedOpenFolders.map { if (it == oldId) newId else it })
+                    }
+                    updated
+                }
+                synchronized(folderScrollLru) {
+                    folderScrollLru.remove(oldId)?.let { pos -> folderScrollLru[newId] = pos }
+                }
+                interaction.update { ix ->
+                    ix.copy(
+                        phoneFolderId = if (ix.phoneFolderId == oldId) newId else ix.phoneFolderId,
+                        sessionFolderId = if (ix.sessionFolderId == oldId) newId else ix.sessionFolderId,
+                        openFolderIds = ix.openFolderIds.map { if (it == oldId) newId else it },
+                        clickedFolderId = if (ix.clickedFolderId == oldId) newId else ix.clickedFolderId,
+                        highlightedFolderId = if (ix.highlightedFolderId == oldId) newId else ix.highlightedFolderId,
+                    )
+                }
                 toast(R.string.folder_renamed)
                 clearSelection()
             } else {
@@ -5727,11 +5882,7 @@ class GalleryViewModel(
             toast(R.string.cannot_delete_external_file)
             return
         }
-        val isTrashedItem = uiState.value.inTrash ||
-            item.bucketId == AlbumIds.TRASH ||
-            item.absolutePath?.let { dev.ander.alexet.data.hasTrashMarker(it) } == true ||
-            item.bucketName.equals(".alexet_trash", ignoreCase = true) ||
-            uiState.value.trashedItems.any { it.id == item.id }
+        val isTrashedItem = uiState.value.isTrashedMedia(item)
 
         // The viewer moves on at once; a failed delete puts it back on this file. Kept for this
         // delete only: in a shared field the next delete started meanwhile took it over.
@@ -5855,10 +6006,10 @@ class GalleryViewModel(
                                 pendingTrashRollback = null
                                 pendingDeleteRollbackIds = null
                                 pendingViewerRollbackId = null
+                                toast(R.string.moved_to_trash_count, trashed.size)
                                 viewModelScope.launch { repository.requestRefresh() }
                             }
-                            pendingViewerRollbackId = null
-                            toast(R.string.moved_to_trash_count, trashed.size)
+                            pendingViewerRollbackId = viewerRollback
                             launchDelete(sender)
                             return@launch
                         }
@@ -5872,11 +6023,11 @@ class GalleryViewModel(
                                     pendingTrashRollback = null
                                     pendingDeleteRollbackIds = null
                                     pendingViewerRollbackId = null
+                                    toast(R.string.moved_to_trash_count, trashed.size)
                                     repository.requestRefresh()
                                 }
                             }
-                            pendingViewerRollbackId = null
-                            toast(R.string.moved_to_trash_count, trashed.size)
+                            pendingViewerRollbackId = viewerRollback
                             launchDelete(recoverable)
                             return@launch
                         }
@@ -5892,6 +6043,9 @@ class GalleryViewModel(
                             // live file, so it would shadow it) and show the file again.
                             trashManager.rollbackDeniedDelete(trashed)
                             repository.unmarkPendingDeletes(setOf(item.id))
+                            if (viewerRollback != null) {
+                                interaction.update { it.copy(viewerMediaId = viewerRollback) }
+                            }
                             toast(R.string.move_failed)
                         } else {
                             toast(R.string.trash_pending_mediastore_delete)
@@ -5908,34 +6062,39 @@ class GalleryViewModel(
         skipTrash: Boolean,
         launchDelete: (android.content.IntentSender) -> Unit,
     ) {
-        AppLog.event("Action") { "deleteSelectionWithOption skipTrash=$skipTrash " + "selected=${uiState.value.selectionCount}" }
-        if (!uiState.value.inTrash && deleteFoldersInBackground(skipTrash)) return
-        val trashedInSelection = uiState.value.trashedItems.filter { it.id in uiState.value.selectedFileIds }
-        val directTrashFiles = uiState.value.selectedFiles.filter {
-            it.bucketId == AlbumIds.TRASH ||
-            it.absolutePath?.let { dev.ander.alexet.data.hasTrashMarker(it) } == true ||
-            it.bucketName.equals(".alexet_trash", ignoreCase = true)
+        val state = uiState.value
+        AppLog.event("Action") { "deleteSelectionWithOption skipTrash=$skipTrash " + "selected=${state.selectionCount}" }
+        if (!state.inTrash && deleteFoldersInBackground(skipTrash)) return
+        val allSelected = selectedMedia()
+        val trashedInSelection = state.trashedItems.filter { it.id in state.selectedFileIds }
+        val trashedIds = trashedInSelection.mapTo(HashSet()) { it.id }
+        val directTrashFiles = state.selectedFiles.filter {
+            it.id !in trashedIds && (
+                it.bucketId == AlbumIds.TRASH ||
+                it.absolutePath?.let { p -> dev.ander.alexet.data.hasTrashMarker(p) } == true ||
+                it.bucketName.equals(".alexet_trash", ignoreCase = true)
+            )
         }
+        val handledIds = HashSet(trashedIds).apply { directTrashFiles.mapTo(this) { it.id } }
 
-        if (uiState.value.inTrash || trashedInSelection.isNotEmpty() || directTrashFiles.isNotEmpty()) {
+        if (trashedInSelection.isNotEmpty() || directTrashFiles.isNotEmpty()) {
             if (trashedInSelection.isNotEmpty()) {
-                deleteSelectedTrashPermanently()
+                val ids = trashedInSelection.map { it.id }
+                trashManager.markPendingDelete(ids)
+                viewModelScope.launch(fileOperationErrors(R.string.delete_failed) { trashManager.unmarkPendingDelete(ids) }) {
+                    trashManager.deletePermanently(trashedInSelection)
+                }
             }
             if (directTrashFiles.isNotEmpty()) {
                 val directTrashIds = directTrashFiles.map { it.id }
                 repository.markPendingDeletes(directTrashFiles)
-                clearSelection()
                 viewModelScope.launch(fileOperationErrors(R.string.delete_failed) { repository.unmarkPendingDeletes(directTrashIds) }) {
                     repository.deleteDirect(directTrashFiles)
                     repository.requestRefresh()
                 }
             }
-            val handledIds = trashedInSelection.mapTo(HashSet()) { it.id }.apply { directTrashFiles.mapTo(this) { it.id } }
-            if (uiState.value.selectedFileIds.all { it in handledIds }) {
-                return
-            }
         }
-        val items = excludeDownloading(selectedMedia())
+        val items = excludeDownloading(allSelected.filter { it.id !in handledIds })
         if (items.isEmpty()) {
             clearSelection()
             return
@@ -6031,9 +6190,9 @@ class GalleryViewModel(
                         pendingAfterDelete = {
                             pendingTrashRollback = null
                             pendingDeleteRollbackIds = null
+                            toast(R.string.moved_to_trash_count, trashed.size)
                             viewModelScope.launch { repository.requestRefresh() }
                         }
-                        toast(R.string.moved_to_trash_count, trashed.size)
                         launchDelete(sender)
                         return@launch
                     }
@@ -6047,10 +6206,10 @@ class GalleryViewModel(
                                 repository.deleteDirect(storeItems)
                                 pendingTrashRollback = null
                                 pendingDeleteRollbackIds = null
+                                toast(R.string.moved_to_trash_count, trashed.size)
                                 repository.requestRefresh()
                             }
                         }
-                        toast(R.string.moved_to_trash_count, trashed.size)
                         launchDelete(recoverable)
                         return@launch
                     }
@@ -6576,11 +6735,14 @@ class GalleryViewModel(
                     var n = 1
                     while (out.exists()) out = File(folder, "mozaika_${stamp}_${n++}.jpg")
                     repository.noteOwnWrite(out)
-                    val ok = dev.ander.alexet.data.MosaicRenderer.render(pieces, out)
-                    repository.endOwnWrite(out)
-                    if (ok && out.length() > 0L) out else {
-                        out.delete()
-                        null
+                    var succeeded = false
+                    try {
+                        val ok = dev.ander.alexet.data.MosaicRenderer.render(pieces, out)
+                        succeeded = ok && out.length() > 0L
+                        if (succeeded) out else null
+                    } finally {
+                        repository.endOwnWrite(out)
+                        if (!succeeded) out.delete()
                     }
                 }.getOrNull()
             }
@@ -6803,9 +6965,15 @@ class GalleryViewModel(
         }
         if (!directSaved) return false
         val now = System.currentTimeMillis()
-        val newSize = newContent.length()
-        if (sourceFile != null && sourceFile.exists()) {
-            runCatching { sourceFile.setLastModified(now) }
+        val (newSize, sourceExists) = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+            val size = newContent.length()
+            val exists = sourceFile != null && sourceFile.exists()
+            if (exists) {
+                runCatching { sourceFile.setLastModified(now) }
+            }
+            size to exists
+        }
+        if (sourceExists && sourceFile != null) {
             MediaScannerConnection.scanFile(app, arrayOf(sourceFile.absolutePath), null) { _, _ ->
                 repository.requestRefresh()
             }
@@ -6926,7 +7094,9 @@ class GalleryViewModel(
             return
         }
         // One video or GIF at a time: a second export would share the notification and the forge.
-        if ((media.isVideo || dev.ander.alexet.data.QuickEdit.isGif(media)) && _quickEditTarget.value != null) {
+        if ((media.isVideo || dev.ander.alexet.data.QuickEdit.isGif(media)) &&
+            (_quickEditTarget.value != null || _isExportingVideo.value)
+        ) {
             toast(R.string.quick_edit_busy)
             return
         }
@@ -7108,76 +7278,93 @@ class GalleryViewModel(
         failureToast: (dev.ander.alexet.data.ExportResult?) -> Int,
         runExport: suspend (app: Application, sourceFile: File?, output: File, onPercent: (Int) -> Unit) -> dev.ander.alexet.data.ExportResult,
     ) {
+        if (_quickEditTarget.value != null || _isExportingVideo.value) {
+            toast(R.string.quick_edit_busy)
+            return
+        }
         _quickEditPercent.value = 0
         quickEditFinishing = false
+        _quickEditTarget.value = dev.ander.alexet.data.QuickEditTarget(media, null)
         quickEditJob = viewModelScope.launch {
             val app = getApplication<Application>()
-            val sourceFile = withContext(Dispatchers.IO) { repository.fileForMedia(media) }
             // In place only into the same container: another gets a new copy and the original
             // goes to the trash.
             val inPlace = overwrite && media.displayName.endsWith(".$ext", ignoreCase = true)
-            // A copy is written where it will stay: its tile is there from the start (with the
-            // forge) and nothing is copied at the end. Elsewhere (no write access): a temp file.
-            val folder = sourceFile?.parentFile?.takeIf { !inPlace && it.isDirectory && it.canWrite() }
-            val output = if (folder != null) {
-                uniqueEditFile(folder, media.displayName.substringBeforeLast('.'), ext)
-            } else {
-                File(app.cacheDir, "alexet_quick_${System.currentTimeMillis()}.$ext")
-            }
-            val direct = folder != null
-            _quickEditTarget.value = dev.ander.alexet.data.QuickEditTarget(media, output.absolutePath.takeIf { direct })
-            // Keeps the process alive when the user leaves the app during a long export, and
-            // shows its progress with "Cancel".
-            dev.ander.alexet.integration.ExportService.cancelHandler = { cancelQuickEditSave() }
-            dev.ander.alexet.integration.ExportService.start(
-                app,
-                title = app.getString(R.string.quick_edit_notification_running, media.displayName),
-                cancelable = true,
-            )
-            if (direct) {
-                // Not a download: the folder watch must not lock it. A crash mid-way leaves no
-                // broken file (the next start removes it).
-                repository.noteOwnWrite(output)
-                dev.ander.alexet.data.StartupRecovery.notePartial(app, output)
-            }
+            var output: File? = null
+            var direct = false
+            var serviceStarted = false
             var saved = false
             var cancelled = false
             var listedEarly = false
             try {
-                val exportResult = runExport(app, sourceFile, output) { pct ->
+                val (sourceFile, resolvedOutput, isDirect) = withContext(Dispatchers.IO) {
+                    val src = repository.fileForMedia(media)
+                    // A copy is written where it will stay: its tile is there from the start (with the
+                    // forge) and nothing is copied at the end. Elsewhere (no write access): a temp file.
+                    val folder = src?.parentFile?.takeIf { !inPlace && it.isDirectory && it.canWrite() }
+                    val out = if (folder != null) {
+                        uniqueEditFile(folder, media.displayName.substringBeforeLast('.'), ext)
+                    } else {
+                        File(app.cacheDir, "alexet_quick_${System.currentTimeMillis()}.$ext")
+                    }
+                    Triple(src, out, folder != null)
+                }
+                output = resolvedOutput
+                direct = isDirect
+                _quickEditTarget.value = dev.ander.alexet.data.QuickEditTarget(media, resolvedOutput.absolutePath.takeIf { isDirect })
+                // Keeps the process alive when the user leaves the app during a long export, and
+                // shows its progress with "Cancel".
+                dev.ander.alexet.integration.ExportService.cancelHandler = { cancelQuickEditSave() }
+                dev.ander.alexet.integration.ExportService.start(
+                    app,
+                    title = app.getString(R.string.quick_edit_notification_running, media.displayName),
+                    cancelable = true,
+                )
+                serviceStarted = true
+                if (direct) {
+                    // Not a download: the folder watch must not lock it. A crash mid-way leaves no
+                    // broken file (the next start removes it).
+                    repository.noteOwnWrite(resolvedOutput)
+                    withContext(Dispatchers.IO) { dev.ander.alexet.data.StartupRecovery.notePartial(app, resolvedOutput) }
+                }
+                val exportResult = runExport(app, sourceFile, resolvedOutput) { pct ->
                     val clamped = pct.coerceIn(0, 100)
                     _quickEditPercent.value = clamped
                     dev.ander.alexet.integration.ExportService.update(app, clamped)
                     if (direct) {
                         // Still Alexet's own write (the mark lasts seconds).
-                        repository.noteOwnWrite(output)
-                        if (!listedEarly && output.exists()) {
+                        repository.noteOwnWrite(resolvedOutput)
+                        if (!listedEarly && resolvedOutput.exists()) {
                             // The new file's tile shows up now, where it will stay.
                             listedEarly = true
-                            MediaScannerConnection.scanFile(app, arrayOf(output.absolutePath), null) { _, _ ->
+                            MediaScannerConnection.scanFile(app, arrayOf(resolvedOutput.absolutePath), null) { _, _ ->
                                 repository.requestRefresh()
                             }
                         }
                     }
                 }
-                if (exportResult == dev.ander.alexet.data.ExportResult.SAVED && output.exists() && output.length() > 0L) {
+                val outputReady = exportResult == dev.ander.alexet.data.ExportResult.SAVED &&
+                    withContext(Dispatchers.IO) { resolvedOutput.exists() && resolvedOutput.length() > 0L }
+                if (outputReady) {
                     quickEditFinishing = true
                     saved = withContext(kotlinx.coroutines.NonCancellable) {
                         when {
                             direct -> {
-                                runCatching { output.setLastModified(System.currentTimeMillis()) }
-                                repository.endOwnWrite(output)
-                                dev.ander.alexet.data.StartupRecovery.donePartial(app, output)
+                                withContext(Dispatchers.IO) {
+                                    runCatching { resolvedOutput.setLastModified(System.currentTimeMillis()) }
+                                    repository.endOwnWrite(resolvedOutput)
+                                    dev.ander.alexet.data.StartupRecovery.donePartial(app, resolvedOutput)
+                                }
                                 // In the list before the notification says it is done.
-                                scanAndWait(app, output)
+                                scanAndWait(app, resolvedOutput)
                                 repository.requestRefresh()
                                 // The folder's cover (the new file, shown with the original's
                                 // picture until now) loads the finished file's.
                                 bumpFolderCovers(listOf(media.bucketId))
                                 true
                             }
-                            inPlace -> replaceOriginalInPlace(app, media, sourceFile, output, durationMsForReplace)
-                            else -> saveViaStorage(app, output, sourceFile)
+                            inPlace -> replaceOriginalInPlace(app, media, sourceFile, resolvedOutput, durationMsForReplace)
+                            else -> saveViaStorage(app, resolvedOutput, sourceFile)
                         }
                     }
                     if (saved && overwrite && !inPlace) {
@@ -7193,22 +7380,31 @@ class GalleryViewModel(
                 AppLog.e("QuickEdit", "$ext not saved", e)
                 toast(failureToast(null))
             } finally {
-                withContext(kotlinx.coroutines.NonCancellable) {
-                    if (direct && !saved) {
-                        // Cancelled or failed: no half-made file is left, nor its row in the list.
-                        withContext(Dispatchers.IO) { output.delete() }
-                        repository.endOwnWrite(output)
-                        dev.ander.alexet.data.StartupRecovery.donePartial(app, output)
-                        scanAndWait(app, output)
-                        repository.requestRefresh()
-                    } else if (!direct) {
-                        withContext(Dispatchers.IO) { output.delete() }
+                val out = output
+                if (out != null) {
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        if (direct && !saved) {
+                            // Cancelled or failed: no half-made file is left, nor its row in the list.
+                            withContext(Dispatchers.IO) {
+                                out.delete()
+                                repository.endOwnWrite(out)
+                                dev.ander.alexet.data.StartupRecovery.donePartial(app, out)
+                            }
+                            scanAndWait(app, out)
+                            repository.requestRefresh()
+                        } else if (!direct) {
+                            withContext(Dispatchers.IO) { out.delete() }
+                        }
                     }
                 }
                 quickEditFinishing = false
                 _quickEditTarget.value = null
-                dev.ander.alexet.integration.ExportService.cancelHandler = null
-                dev.ander.alexet.integration.ExportService.stop(app)
+                if (serviceStarted) {
+                    dev.ander.alexet.integration.ExportService.cancelHandler = null
+                    if (!_isExportingVideo.value) {
+                        dev.ander.alexet.integration.ExportService.stop(app)
+                    }
+                }
                 if (!cancelled) {
                     // Done (the bar at 100%) or failed: a tap shows the folder of the file.
                     dev.ander.alexet.integration.ExportService.notifyResult(
@@ -7581,6 +7777,10 @@ class GalleryViewModel(
         config: dev.ander.alexet.data.videoeditor.VideoExportConfig,
     ) {
         if (_isExportingVideo.value) return
+        if (_quickEditTarget.value != null) {
+            toast(R.string.quick_edit_busy)
+            return
+        }
         _isExportingVideo.value = true
         _exportVideoProgress.value = 0
         val session = _editingVideoList.value
@@ -7591,35 +7791,45 @@ class GalleryViewModel(
             dev.ander.alexet.integration.ExportService.start(app)
             val ext = config.format.extension
             val firstClipMedia = project.clips.firstOrNull()?.media
-            val sourceFile = firstClipMedia?.let { repository.fileForMedia(it) }
-            val preferredFolder = sourceFile?.parentFile?.takeIf { it.exists() && it.canWrite() }
-            val directInFolder = preferredFolder != null
-            val tempExportFile = if (directInFolder) {
-                File(preferredFolder, ".alexet_export_${System.currentTimeMillis()}.$ext.part")
-            } else {
-                File(app.cacheDir, "alexet_export_${System.currentTimeMillis()}.$ext")
-            }
-            if (directInFolder) dev.ander.alexet.data.StartupRecovery.notePartial(app, tempExportFile)
+            var tempExportFile: File? = null
+            var directInFolder = false
             try {
+                val (sourceFile, preparedTemp, isDirect) = withContext(Dispatchers.IO) {
+                    val src = firstClipMedia?.let { repository.fileForMedia(it) }
+                    val preferredFolder = src?.parentFile?.takeIf { it.exists() && it.canWrite() }
+                    val direct = preferredFolder != null
+                    val temp = if (direct) {
+                        File(preferredFolder, ".alexet_export_${System.currentTimeMillis()}.$ext.part")
+                    } else {
+                        File(app.cacheDir, "alexet_export_${System.currentTimeMillis()}.$ext")
+                    }
+                    if (direct) dev.ander.alexet.data.StartupRecovery.notePartial(app, temp)
+                    Triple(src, temp, direct)
+                }
+                tempExportFile = preparedTemp
+                directInFolder = isDirect
                 val baseName = firstClipMedia?.displayName?.substringBeforeLast('.') ?: "video"
 
                 val success = dev.ander.alexet.data.videoeditor.VideoExportEngine.exportVideo(
                     context = app,
                     project = project,
                     config = config,
-                    outputFile = tempExportFile,
+                    outputFile = preparedTemp,
                     onProgress = { pct ->
                         _exportVideoProgress.value = pct
                         dev.ander.alexet.integration.ExportService.update(app, pct)
                     },
                 )
 
-                if (success && tempExportFile.exists() && tempExportFile.length() > 0L) {
+                val hasOutput = success && withContext(Dispatchers.IO) {
+                    preparedTemp.exists() && preparedTemp.length() > 0L
+                }
+                if (hasOutput) {
                     videoExportSaving = true
                     val saved = withContext(kotlinx.coroutines.NonCancellable) {
                         saveExportedMediaToStorage(
                             context = app,
-                            tempFile = tempExportFile,
+                            tempFile = preparedTemp,
                             baseName = baseName,
                             ext = ext,
                             format = config.format,
@@ -7643,10 +7853,17 @@ class GalleryViewModel(
                 toast(R.string.export_failed)
             } finally {
                 videoExportSaving = false
-                tempExportFile.delete()
-                if (directInFolder) dev.ander.alexet.data.StartupRecovery.donePartial(app, tempExportFile)
+                val temp = tempExportFile
+                if (temp != null) {
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                        temp.delete()
+                        if (directInFolder) dev.ander.alexet.data.StartupRecovery.donePartial(app, temp)
+                    }
+                }
                 _isExportingVideo.value = false
-                dev.ander.alexet.integration.ExportService.stop(app)
+                if (_quickEditTarget.value == null) {
+                    dev.ander.alexet.integration.ExportService.stop(app)
+                }
             }
         }
     }

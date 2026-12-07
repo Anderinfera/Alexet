@@ -462,6 +462,8 @@ fun GalleryApp(
     ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val isBook = foldable.isBook || foldable.isVerticalSeparating
+    val isHorizontalFold = foldable.isTabletop ||
+        foldable.foldingFeature?.orientation == androidx.window.layout.FoldingFeature.Orientation.HORIZONTAL
     val panelSplitPercent = uiState.settings.panelSplitPercent
     val autoFoldSplitEnabled = uiState.settings.autoFoldSplitEnabled
     val foldSplitAngleThreshold = uiState.settings.foldSplitAngleThreshold
@@ -470,6 +472,7 @@ fun GalleryApp(
     val foldSplitTarget by remember(
         panelSplitPercent,
         isBook,
+        isHorizontalFold,
         autoFoldSplitEnabled,
         foldSplitAngleThreshold,
         foldable.hingeAngleState,
@@ -481,6 +484,7 @@ fun GalleryApp(
                 autoFoldSplitEnabled = autoFoldSplitEnabled,
                 hingeAngle = foldable.hingeAngleState.angle,
                 foldSplitAngleThreshold = foldSplitAngleThreshold,
+                isTabletop = isHorizontalFold,
             )
         }
     }
@@ -524,11 +528,14 @@ fun GalleryApp(
         viewModel.recordScreenResolution(isWide = wide, width = w, height = h)
     }
 
-    LaunchedEffect(uiState.phoneFolderId, uiState.phoneFolder, uiState.isLoading, uiState.albums.isNotEmpty()) {
+    val phoneFolderLoading = uiState.isFolderLoading(uiState.phoneFolderId)
+    LaunchedEffect(uiState.phoneFolderId, uiState.phoneFolder, uiState.isLoading, phoneFolderLoading, uiState.albums.isNotEmpty()) {
         if (uiState.phoneFolderId != AlbumIds.NONE &&
             uiState.phoneFolderId != AlbumIds.TRASH &&
+            uiState.phoneFolderId != AlbumIds.FAVORITES &&
             uiState.phoneFolder == null &&
             !uiState.isLoading &&
+            !phoneFolderLoading &&
             uiState.albums.isNotEmpty()
         ) {
             viewModel.closePhoneFolder()
@@ -548,11 +555,15 @@ fun GalleryApp(
     val folderGridLruKeys = remember { mutableListOf<Long>() }
     var lastActiveFolderId by remember { mutableStateOf(uiState.phoneFolderId) }
 
-    LaunchedEffect(uiState.phoneFolderId, uiState.openFolderIds) {
+    LaunchedEffect(uiState.phoneFolderId, uiState.openFolderIds, uiState.contentFolderId) {
         val current = uiState.phoneFolderId
+        val currentContent = uiState.contentFolderId
         val currentOpen = uiState.openFolderIds.toSet()
         if (!uiState.settings.rememberFolderScrollAcrossSessions) {
-            if (lastActiveFolderId != current) {
+            if (lastActiveFolderId != current &&
+                lastActiveFolderId != currentContent &&
+                lastActiveFolderId !in currentOpen
+            ) {
                 // The folder left starts at the top next time. The one entered keeps the state its
                 // grid took in this very composition (this effect runs after it): dropping it gave
                 // the grid a new state at the top on its next recomposition (the end of the first
@@ -560,7 +571,9 @@ fun GalleryApp(
                 folderGridStates.remove(lastActiveFolderId)
                 folderGridLruKeys.remove(lastActiveFolderId)
             }
-            val toRemove = folderGridStates.keys.filter { it != current && it !in currentOpen }
+            val toRemove = folderGridStates.keys.filter {
+                it != current && it != currentContent && it !in currentOpen
+            }
             toRemove.forEach { id ->
                 folderGridStates.remove(id)
                 folderGridLruKeys.remove(id)
@@ -591,9 +604,12 @@ fun GalleryApp(
     val inMultiWindow = remember(androidx.compose.ui.platform.LocalConfiguration.current) {
         context.findActivity()?.isInMultiWindowMode == true
     }
+    val inMultiWindowRef = rememberUpdatedState(inMultiWindow)
     var externalDragStarted by remember { mutableStateOf(false) }
     val dragAccent = MaterialTheme.colorScheme.primary.toArgb()
     val dragOnAccent = MaterialTheme.colorScheme.onPrimary.toArgb()
+    val dragAccentRef = rememberUpdatedState(dragAccent)
+    val dragOnAccentRef = rememberUpdatedState(dragOnAccent)
     var rootInWindow by remember { mutableStateOf(Offset.Zero) }
     var rootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val dragKindRef = rememberUpdatedState(uiState.dragKind)
@@ -702,14 +718,14 @@ fun GalleryApp(
 
     fun onPointerMove(window: Offset) {
         if (externalDragStarted) return
-        if (inMultiWindow) {
+        if (inMultiWindowRef.value) {
             // Into the other app: at once on one pane, or once the fingers leave Alexet's window
             // while the panes can still take the files themselves.
             val files = viewModel.externalDragFiles
             val inApp = viewModel.uiState.value.dragKind == DragKind.FILES
             val outside = window.x < 0f || window.y < 0f || window.x > rootView.width || window.y > rootView.height
             if (files != null && (!inApp || outside) &&
-                startExternalFileDrag(rootView, files, dragAccent, dragOnAccent)
+                startExternalFileDrag(rootView, files, dragAccentRef.value, dragOnAccentRef.value)
             ) {
                 externalDragStarted = true
                 pointerWindow = Offset.Unspecified
@@ -758,6 +774,8 @@ fun GalleryApp(
         }
         pointerWindow = Offset.Unspecified
     }
+    val onPointerMoveRef = rememberUpdatedState(::onPointerMove)
+    val onPointerEndRef = rememberUpdatedState(::onPointerEnd)
 
     var viewerDeleteTarget by remember { mutableStateOf<GalleryMedia?>(null) }
     // Survives recreation (unlike the target): a dialog opened for one viewed photo must not come
@@ -1018,7 +1036,9 @@ fun GalleryApp(
                 onDelete = {
                     viewerDeleteTarget = null
                     deleteFromViewer = false
-                    if (uiState.inTrash) {
+                    val selectionIsTrash = uiState.selectedFiles.isNotEmpty() &&
+                        uiState.selectedFiles.all(uiState::isTrashedMedia)
+                    if (selectionIsTrash) {
                         showDelete = true
                     } else if (viewModel.sessionSkipDeleteConfirm) {
                         viewModel.deleteSelectionWithOption(skipTrash = viewModel.sessionSkipTrash) { sender ->
@@ -1041,12 +1061,12 @@ fun GalleryApp(
                 },
                 onHide = viewModel::hideSelection,
                 onUnhide = viewModel::unhideSelection,
-                isAnonymousFolder = uiState.phoneFolderId in uiState.settings.anonymousFolderIds,
-                onToggleAnonymousFolder = if (uiState.phoneFolderId != AlbumIds.NONE) {
-                    { viewModel.toggleAnonymousFolder(uiState.phoneFolderId) }
+                isAnonymousFolder = uiState.sortTargetAlbumId in uiState.settings.anonymousFolderIds,
+                onToggleAnonymousFolder = if (uiState.sortTargetAlbumId != AlbumIds.NONE) {
+                    { viewModel.toggleAnonymousFolder(uiState.sortTargetAlbumId) }
                 } else null,
                 onMixNames = {
-                    viewModel.mixFileNamesInFolder(uiState.phoneFolderId) { sender ->
+                    viewModel.mixFileNamesInFolder(uiState.sortTargetAlbumId) { sender ->
                         viewModel.requestWriteConsent(sender)
                     }
                 },
@@ -1062,12 +1082,10 @@ fun GalleryApp(
                     { showSetPrivateDialog = true }
                 } else null,
                 onSelectAll = viewModel::selectAllVisible,
-                onSetAs = {
-                    val selectedPhoto = uiState.selectedFiles.singleOrNull { !it.isVideo }
-                    if (selectedPhoto != null && uiState.selectedAlbumIds.isEmpty()) {
-                        setAsMediaId = selectedPhoto.id
-                    }
-                },
+                onSetAs = uiState.selectedFiles
+                    .singleOrNull { !it.isVideo && !it.isOtherFile }
+                    ?.takeIf { uiState.selectedAlbumIds.isEmpty() && uiState.selectedFiles.size == 1 }
+                    ?.let { selectedPhoto -> { setAsMediaId = selectedPhoto.id } },
                 onEdit = run {
                     val summary = uiState.selectionSummary
                     // Other files (apk, pdf...) have no editor.
@@ -1169,14 +1187,11 @@ fun GalleryApp(
                             } ?: continue
                             val coords = rootCoords
                             if (coords != null && coords.isAttached) {
-                                onPointerMove(coords.localToWindow(change.position))
+                                onPointerMoveRef.value(coords.localToWindow(change.position))
                             }
                             if (event.changes.none { pointer -> pointer.pressed }) {
                                 folderDragLive = false
-                                viewModel.endDrag { sender ->
-                                    viewModel.requestWriteConsent(sender)
-                                }
-                                pointerWindow = Offset.Unspecified
+                                onPointerEndRef.value()
                             }
                         }
                     }
@@ -1254,6 +1269,10 @@ fun GalleryApp(
                                 wide -> 4
                                 else -> 5
                             },
+                            hiddenAlbumIds = remember(uiState.settings.hiddenAlbumIds, uiState.albums) {
+                                uiState.settings.hiddenAlbumIds + uiState.albums.filter { it.isHidden }.map { it.id }
+                            },
+                            anonymousAlbumIds = uiState.settings.anonymousFolderIds,
                             onMove = viewModel::moveFolderReorder,
                             containerColor = if (uiState.settings.background.folders.isSet) {
                                 Color.Transparent
@@ -1586,10 +1605,24 @@ fun GalleryApp(
             onDismiss = viewModel::closeQuickEdit,
         )
     }
-        var lastViewer by remember { mutableStateOf<GalleryMedia?>(null) }
+    var lastViewer by remember { mutableStateOf<GalleryMedia?>(null) }
     var lastViewerList by remember { mutableStateOf<List<GalleryMedia>>(emptyList()) }
     // Kept while the viewer fades out, like its list.
     var lastViewerAsPlayer by remember { mutableStateOf(false) }
+    val unlockedVaultPaths by SecureFolderManager.unlockedFolderPaths.collectAsStateWithLifecycle()
+    LaunchedEffect(unlockedVaultPaths) {
+        fun isLockedEncrypted(item: GalleryMedia): Boolean {
+            if (!item.isEncrypted) return false
+            val path = item.absolutePath ?: return true
+            return unlockedVaultPaths.none { dir -> path.startsWith(dir.trimEnd('/') + "/", ignoreCase = true) }
+        }
+        if (lastViewer?.let(::isLockedEncrypted) == true) {
+            lastViewer = null
+        }
+        if (lastViewerList.any(::isLockedEncrypted)) {
+            lastViewerList = emptyList()
+        }
+    }
     if (viewer != null) {
         lastViewer = viewer
         lastViewerAsPlayer = uiState.viewerAsPlayer
@@ -1628,7 +1661,7 @@ fun GalleryApp(
                 onDelete = { media ->
                     viewerDeleteTarget = media
                     deleteFromViewer = true
-                    if (uiState.inTrash) {
+                    if (uiState.isTrashedMedia(media)) {
                         showDelete = true
                     } else if (viewModel.sessionSkipDeleteConfirm) {
                         viewModel.deleteMediaItem(media, skipTrash = viewModel.sessionSkipTrash) { sender ->
@@ -1859,7 +1892,8 @@ fun GalleryApp(
     // After a process restart the dialogs come back but the selection does not: a dialog left
     // with nothing to act on closes instead of offering to delete or rename zero files.
     val nothingSelected = uiState.selectionCount == 0 && uiState.selectedAlbums.isEmpty()
-    LaunchedEffect(nothingSelected, showDelete, showRename, showInfo, viewerDeleteTarget) {
+    LaunchedEffect(nothingSelected, uiState.selectedAlbums.isEmpty(), showDelete, showRename, showInfo, showSetPrivateDialog, viewerDeleteTarget) {
+        if (uiState.selectedAlbums.isEmpty() && showSetPrivateDialog) showSetPrivateDialog = false
         if (!nothingSelected) return@LaunchedEffect
         if (showDelete && viewerDeleteTarget == null && !deleteFromViewer) showDelete = false
         if (showRename) showRename = false
@@ -1872,17 +1906,11 @@ fun GalleryApp(
         }
     } else if (showDelete) {
         val target = viewerDeleteTarget
-        val isTrash = uiState.inTrash ||
-            target?.bucketId == AlbumIds.TRASH ||
-            target?.absolutePath?.let { dev.ander.alexet.data.hasTrashMarker(it) } == true ||
-            target?.bucketName?.equals(".alexet_trash", ignoreCase = true) == true ||
-            (target != null && uiState.trashedItems.any { it.id == target.id }) ||
-            (target == null && uiState.selectedFiles.isNotEmpty() && uiState.selectedFiles.all {
-                it.bucketId == AlbumIds.TRASH ||
-                it.absolutePath?.let { dev.ander.alexet.data.hasTrashMarker(it) } == true ||
-                it.bucketName.equals(".alexet_trash", ignoreCase = true) ||
-                uiState.trashedItems.any { t -> t.id == it.id }
-            })
+        val isTrash = if (target != null) {
+            uiState.isTrashedMedia(target)
+        } else {
+            uiState.selectedFiles.isNotEmpty() && uiState.selectedFiles.all(uiState::isTrashedMedia)
+        }
 
         DeleteConfirmDialog(
             itemName = target?.displayName,
@@ -1940,7 +1968,7 @@ fun GalleryApp(
                 onDismiss = { showRenameFolder = false },
             )
         } else {
-            showRenameFolder = false
+            LaunchedEffect(Unit) { showRenameFolder = false }
         }
     }
     if (showInfo) {
@@ -1963,7 +1991,7 @@ fun GalleryApp(
                 onDismiss = { showFolderInfo = false },
             )
         } else {
-            showFolderInfo = false
+            LaunchedEffect(Unit) { showFolderInfo = false }
         }
     }
     setAsMedia?.let { media ->
@@ -2127,6 +2155,8 @@ fun GalleryApp(
                 },
                 onDismiss = { showSetPrivateDialog = false },
             )
+        } else {
+            LaunchedEffect(Unit) { showSetPrivateDialog = false }
         }
     }
     albumToDecrypt?.let { album ->
@@ -2577,6 +2607,7 @@ private fun GalleryBody(
         ) {
             Box(Modifier.fillMaxSize()) {
                 GalleryBackdrop(layerBackground, uiState.settings.background, Modifier.matchParentSize())
+                behindLayer()
                 folderLayer(Modifier.fillMaxSize())
             }
         }
@@ -2818,7 +2849,9 @@ private fun GalleryLeftPaneForEditor(
         Box(Modifier.fillMaxSize()) {
             if (inFolder) {
                 val visibleFiles = uiState.visibleFilesIn(folderId)
-                val files = remember(visibleFiles) { visibleFiles.distinctBy { it.id } }
+                val files = remember(visibleFiles) {
+                    visibleFiles.filter { !it.isVideo && !it.isOtherFile && !it.isEncrypted }.distinctBy { it.id }
+                }
                 if (files.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         GalleryEmptyState(
@@ -2883,7 +2916,9 @@ private fun GalleryLeftPaneForEditor(
                     selectionEnabled = false,
                     folderDragEnabled = false,
                     dimmed = false,
-                    hiddenAlbumIds = uiState.settings.hiddenAlbumIds,
+                    hiddenAlbumIds = remember(uiState.settings.hiddenAlbumIds, uiState.albums) {
+                        uiState.settings.hiddenAlbumIds + uiState.albums.filter { it.isHidden }.map { it.id }
+                    },
                     anonymousAlbumIds = uiState.settings.anonymousFolderIds,
                     highlightedAlbumId = AlbumIds.NONE,
                     onAlbumClick = onAlbumClick,

@@ -118,7 +118,7 @@ object ExternalPlayer {
         return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(startUri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(launchFlags(context))
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(API_TITLE, start.displayName)
             if (videoUris.size > 1) {
                 putParcelableArrayListExtra(API_PLAYLIST, ArrayList(videoUris))
@@ -155,14 +155,26 @@ object ExternalPlayer {
 
     private fun start(context: Context, intent: Intent): Boolean =
         runCatching {
-            context.startActivity(intent)
+            val launchIntent = Intent(intent).apply {
+                addFlags(launchFlags(context))
+            }
+            context.startActivity(launchIntent)
             true
         }.getOrDefault(false)
 
-    private fun launchFlags(context: Context): Int {
+    internal fun launchFlags(context: Context): Int {
         var flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        if (context !is Activity) flags = flags or Intent.FLAG_ACTIVITY_NEW_TASK
+        if (!isActivityContext(context)) flags = flags or Intent.FLAG_ACTIVITY_NEW_TASK
         return flags
+    }
+
+    private fun isActivityContext(context: Context): Boolean {
+        var current: Context? = context
+        while (current is android.content.ContextWrapper) {
+            if (current is Activity) return true
+            current = current.baseContext
+        }
+        return current is Activity
     }
 
     private fun clipFor(uris: List<Uri>, mime: String): ClipData {

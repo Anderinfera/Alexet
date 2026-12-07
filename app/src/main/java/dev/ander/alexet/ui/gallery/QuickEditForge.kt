@@ -64,6 +64,7 @@ val LocalQuickEditTile = compositionLocalOf<QuickEditTile?> { null }
 fun QuickEditForgeOverlay(tile: QuickEditTile, modifier: Modifier = Modifier) {
     val percent by tile.percent.collectAsStateWithLifecycle()
     val progress = (percent / 100f).coerceIn(0f, 1f)
+    val lightMode = LocalLightMode.current
     Box(
         modifier
             .clip(ForgeOverlayShape)
@@ -81,7 +82,15 @@ fun QuickEditForgeOverlay(tile: QuickEditTile, modifier: Modifier = Modifier) {
                         scaleType = ImageView.ScaleType.FIT_CENTER
                         val forge = ContextCompat.getDrawable(context, R.drawable.hammer_anvil_anim)
                         setImageDrawable(forge)
-                        (forge as? Animatable)?.start()
+                        if (!lightMode) (forge as? Animatable)?.start()
+                    }
+                },
+                update = { view ->
+                    val anim = view.drawable as? Animatable ?: return@AndroidView
+                    if (lightMode) {
+                        if (anim.isRunning) anim.stop()
+                    } else if (!anim.isRunning) {
+                        anim.start()
                     }
                 },
                 // Off screen (the tile scrolled away or the export ended): the animation stops.
@@ -104,7 +113,7 @@ fun QuickEditForgeOverlay(tile: QuickEditTile, modifier: Modifier = Modifier) {
                 )
             }
         }
-        if (LocalLightMode.current) {
+        if (lightMode) {
             LinearProgressIndicator(
                 progress = { progress },
                 strokeCap = StrokeCap.Round,

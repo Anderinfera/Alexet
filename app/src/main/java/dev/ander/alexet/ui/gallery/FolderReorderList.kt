@@ -74,16 +74,19 @@ fun FolderReorderList(
     /** The whole order as shown after a drag: indexes alone broke when the list changed meanwhile. */
     onMove: (orderedIds: List<Long>) -> Unit,
     modifier: Modifier = Modifier,
+    hiddenAlbumIds: Set<Long> = emptySet(),
+    anonymousAlbumIds: Set<Long> = emptySet(),
     /** Under the tiles; clear when a background picture lies below the grid. */
     containerColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val scroll = rememberScrollState()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val albumsRef = rememberUpdatedState(albums)
+    val uniqueAlbums = remember(albums) { albums.distinctBy { it.id } }
+    val albumsRef = rememberUpdatedState(uniqueAlbums)
     val onMoveRef = rememberUpdatedState(onMove)
 
-    val items = remember { mutableStateListOf<Album>().also { it.addAll(albums) } }
+    val items = remember { mutableStateListOf<Album>().also { it.addAll(uniqueAlbums) } }
     var draggingId by remember { mutableStateOf<Long?>(null) }
     var fromIndex by remember { mutableIntStateOf(-1) }
     var hoverIndex by remember { mutableIntStateOf(-1) }
@@ -91,9 +94,9 @@ fun FolderReorderList(
     var grabInItem by remember { mutableStateOf(Offset.Zero) }
     var viewportOrigin by remember { mutableStateOf(Offset.Zero) }
     var viewportHeight by remember { mutableFloatStateOf(0f) }
-    val incomingIds = albums.map { it.id }
+    val incomingIds = remember(uniqueAlbums) { uniqueAlbums.map { it.id } }
 
-    LaunchedEffect(incomingIds) {
+    LaunchedEffect(incomingIds, draggingId == null) {
         if (draggingId != null) return@LaunchedEffect
         if (items.map { it.id } == incomingIds) return@LaunchedEffect
         items.clear()
@@ -110,7 +113,7 @@ fun FolderReorderList(
                 viewportHeight = coords.size.height.toFloat()
             },
     ) {
-        val cols = columns.coerceIn(2, 6)
+        val cols = columns.coerceIn(1, 30)
         val gap = folderGridGap(cols)
         val cardCorner = folderCardCorner(cols)
         val cardShape = remember(cardCorner) { RoundedCornerShape(cardCorner) }
@@ -237,6 +240,8 @@ fun FolderReorderList(
                             album = album,
                             shape = cardShape,
                             compact = compact,
+                            hidden = album.isHidden || album.id in hiddenAlbumIds || album.legacyBucketIds.any { it in hiddenAlbumIds },
+                            isAnonymous = album.id in anonymousAlbumIds,
                             dragging = dragging,
                             restX = restX,
                             restY = restY,
@@ -249,6 +254,7 @@ fun FolderReorderList(
                             scrollYProvider = { scroll.value.toFloat() },
                             onDragStart = { window, grab ->
                                 val startIndex = items.indexOfFirst { it.id == album.id }
+                                if (startIndex < 0) return@FolderReorderSlot
                                 draggingId = album.id
                                 fromIndex = startIndex
                                 hoverIndex = startIndex
@@ -293,6 +299,8 @@ private fun FolderReorderSlot(
     album: Album,
     shape: Shape,
     compact: Boolean,
+    hidden: Boolean,
+    isAnonymous: Boolean,
     dragging: Boolean,
     restX: Float,
     restY: Float,
@@ -327,9 +335,9 @@ private fun FolderReorderSlot(
     // Only the dragged slot follows the finger; it keeps x/y on it so it settles from there.
     LaunchedEffect(dragging, grabInItem, viewportOrigin) {
         if (!dragging) return@LaunchedEffect
-        snapshotFlow { pointerWindow() }.collect { finger ->
+        snapshotFlow { pointerWindow() to scrollYProvider() }.collect { (finger, scrollY) ->
             x.snapTo(finger.x - grabInItem.x - viewportOrigin.x)
-            y.snapTo(finger.y - grabInItem.y - viewportOrigin.y + scrollYProvider())
+            y.snapTo(finger.y - grabInItem.y - viewportOrigin.y + scrollY)
         }
     }
 
@@ -349,20 +357,11 @@ private fun FolderReorderSlot(
             }
             .size(with(LocalDensity.current) { widthPx.toDp() }, height)
             .zIndex(if (dragging) 8f else 0f)
-            .graphicsLayer {
-                if (dragging) {
-                    scaleX = 1.05f
-                    scaleY = 1.05f
-                    shadowElevation = 16.dp.toPx()
-                    this.shape = shape
-                    clip = true
-                }
-            }
             .onGloballyPositioned { coords = it }
             .pointerInput(album.id) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset ->
-                        val window = coords?.localToWindow(offset) ?: offset
+                        val window = coords?.takeIf { it.isAttached }?.localToWindow(offset) ?: offset
                         startRef.value(window, offset)
                     },
                     onDragEnd = { endRef.value() },
@@ -372,12 +371,23 @@ private fun FolderReorderSlot(
                         dragRef.value(amount)
                     },
                 )
+            }
+            .graphicsLayer {
+                if (dragging) {
+                    scaleX = 1.05f
+                    scaleY = 1.05f
+                    shadowElevation = 16.dp.toPx()
+                    this.shape = shape
+                    clip = true
+                }
             },
     ) {
         FolderCover(
             album = album,
             shape = shape,
             compact = compact,
+            hidden = hidden,
+            isAnonymous = isAnonymous,
         )
         if (!dragging) {
             Box(

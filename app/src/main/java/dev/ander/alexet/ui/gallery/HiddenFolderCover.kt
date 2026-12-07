@@ -53,6 +53,7 @@ fun HiddenFolderCover(
     cover: GalleryMedia?,
     config: HiddenCoverConfig,
     modifier: Modifier = Modifier,
+    thumbGeneration: Int = dev.ander.alexet.ui.components.LocalFolderThumbEpoch.current,
 ) {
     // Light mode: no RenderEffect blur, the pre-Android 12 stretched picture instead.
     val light = dev.ander.alexet.ui.components.LocalLightMode.current
@@ -60,7 +61,7 @@ fun HiddenFolderCover(
         when (config.style) {
             HiddenCoverStyle.OFF -> Unit
             HiddenCoverStyle.PIXELATE -> if (cover != null) {
-                DownscaledCover(cover, sidePx = config.pixels, smooth = false, modifier = Modifier.fillMaxSize())
+                DownscaledCover(cover, sidePx = config.pixels, smooth = false, thumbGeneration = thumbGeneration, modifier = Modifier.fillMaxSize())
             } else {
                 PlainColor(config.color)
             }
@@ -71,6 +72,7 @@ fun HiddenFolderCover(
                         cover,
                         sidePx = 48,
                         smooth = true,
+                        thumbGeneration = thumbGeneration,
                         modifier = Modifier
                             .fillMaxSize()
                             .blur((config.blur * 1.6f).dp, BlurredEdgeTreatment.Rectangle),
@@ -78,7 +80,7 @@ fun HiddenFolderCover(
                 } else {
                     // No blur before Android 12: a smaller picture smoothly stretched instead.
                     val side = (48f / (1f + config.blur / 3f)).toInt().coerceAtLeast(2)
-                    DownscaledCover(cover, sidePx = side, smooth = true, modifier = Modifier.fillMaxSize())
+                    DownscaledCover(cover, sidePx = side, smooth = true, thumbGeneration = thumbGeneration, modifier = Modifier.fillMaxSize())
                 }
             } else {
                 PlainColor(config.color)
@@ -117,14 +119,12 @@ fun HiddenFolderCover(
             HiddenCoverStyle.COLOR -> PlainColor(config.color)
             HiddenCoverStyle.STRIPES, HiddenCoverStyle.CHECKER -> {
                 val look = remember(config) { HiddenCoverSession.look(config) }
-                // Over the folder's own picture; an empty folder gets the ground color under them.
+                // Over the folder's own picture (memory-only, no disk cache); an empty folder gets the ground color.
                 if (cover != null) {
-                    dev.ander.alexet.ui.components.MediaThumbnail(
-                        media = cover,
+                    MemoryOnlyCover(
+                        cover = cover,
+                        thumbGeneration = thumbGeneration,
                         modifier = Modifier.fillMaxSize(),
-                        showPlayIcon = false,
-                        showDuration = false,
-                        shape = androidx.compose.ui.graphics.RectangleShape,
                     )
                 }
                 val ground = if (cover == null) Color(look.colorB) else null
@@ -158,18 +158,39 @@ private fun coverDecodeSize(cover: GalleryMedia, sidePx: Int): Int {
     return maxOf(kotlin.math.ceil(sidePx * aspect * 1.2f).toInt(), sidePx * 2, 128).coerceAtMost(1024)
 }
 
+/** Full-resolution hidden cover kept strictly in memory (never written to Coil's disk cache). */
+@Composable
+private fun MemoryOnlyCover(cover: GalleryMedia, thumbGeneration: Int, modifier: Modifier) {
+    val context = LocalContext.current
+    val thumbPx = dev.ander.alexet.ui.components.LocalThumbnailPx.current.coerceAtLeast(128)
+    val request = remember(cover.id, cover.dateModifiedMs, thumbGeneration, thumbPx) {
+        ImageRequest.Builder(context)
+            .data(MediaThumb(uri = cover.uri, id = cover.id, isVideo = cover.isVideo, path = cover.absolutePath))
+            .size(thumbPx)
+            .memoryCacheKey("hidden-cover-pattern-${cover.id}-${cover.dateModifiedMs}-g$thumbGeneration-s$thumbPx")
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier,
+    )
+}
+
 /** The cover decoded down to [sidePx] on its shorter side and stretched back over the tile. */
 @Composable
-private fun DownscaledCover(cover: GalleryMedia, sidePx: Int, smooth: Boolean, modifier: Modifier) {
+private fun DownscaledCover(cover: GalleryMedia, sidePx: Int, smooth: Boolean, thumbGeneration: Int, modifier: Modifier) {
     val context = LocalContext.current
-    val request = remember(cover.id, cover.dateModifiedMs, sidePx) {
+    val request = remember(cover.id, cover.dateModifiedMs, sidePx, thumbGeneration) {
         ImageRequest.Builder(context)
             .data(MediaThumb(uri = cover.uri, id = cover.id, isVideo = cover.isVideo, path = cover.absolutePath))
             // Decoded small (it ends up [sidePx] wide anyway): the tile's own size was decoded and
             // then thrown away. Over 96 so older Androids give the whole picture, not a square crop.
             .size(coverDecodeSize(cover, sidePx))
             .transformations(DownscaleTransformation(sidePx))
-            .memoryCacheKey("hidden-cover-${cover.id}-${cover.dateModifiedMs}-$sidePx")
+            .memoryCacheKey("hidden-cover-${cover.id}-${cover.dateModifiedMs}-$sidePx-g$thumbGeneration")
             // Only in memory: nothing of a hidden folder is written to the cache on disk.
             .diskCachePolicy(CachePolicy.DISABLED)
             .build()
@@ -197,13 +218,18 @@ private class DownscaleTransformation(private val sidePx: Int) : Transformation(
     }
 }
 
+private const val MAX_STRIPE_STEPS = 256
+private const val MAX_CHECKER_STEPS = 128
+
 /** [count] stripes across the tile, each [widthFraction] of its period, turned by [angle]; [ground] null: what is under shows between them. */
 internal fun DrawScope.drawStripes(count: Int, widthFraction: Float, angle: Float, stripe: Color, ground: Color?) {
     ground?.let { drawRect(it) }
+    if (size.minDimension < 1f) return
     val diagonal = sqrt(size.width * size.width + size.height * size.height)
     val period = size.minDimension / count.coerceAtLeast(1)
+    if (period < 1f) return
     val stripeW = period * widthFraction
-    val n = ceil(diagonal / period).toInt() + 2
+    val n = (ceil(diagonal / period).toInt() + 2).coerceAtMost(MAX_STRIPE_STEPS)
     rotate(angle, pivot = center) {
         val left = center.x - diagonal / 2f
         val top = center.y - diagonal / 2f
@@ -216,9 +242,11 @@ internal fun DrawScope.drawStripes(count: Int, widthFraction: Float, angle: Floa
 /** A checkerboard of [cells] squares along the tile's shorter side, turned by [angle]; [ground] null: every other square shows what is under it. */
 internal fun DrawScope.drawChecker(cells: Int, angle: Float, square: Color, ground: Color?) {
     ground?.let { drawRect(it) }
+    if (size.minDimension < 1f) return
     val diagonal = sqrt(size.width * size.width + size.height * size.height)
     val cell = size.minDimension / cells.coerceAtLeast(1)
-    val n = ceil(diagonal / cell).toInt() + 2
+    if (cell < 1f) return
+    val n = (ceil(diagonal / cell).toInt() + 2).coerceAtMost(MAX_CHECKER_STEPS)
     rotate(angle, pivot = center) {
         // Lined up on the centre, so a turn spins the board about the tile's middle.
         val origin = center - Offset(cell * (n / 2), cell * (n / 2))

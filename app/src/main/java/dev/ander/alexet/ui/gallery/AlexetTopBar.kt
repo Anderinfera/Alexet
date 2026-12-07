@@ -214,7 +214,7 @@ fun AlexetTopBar(
     onCopy: () -> Unit = {},
     onMove: () -> Unit = {},
     onSelectAll: () -> Unit = {},
-    onSetAs: () -> Unit = {},
+    onSetAs: (() -> Unit)? = null,
     onStripExif: () -> Unit = {},
     onEdit: (() -> Unit)? = null,
     editLabelRes: Int? = null,
@@ -445,8 +445,8 @@ private fun NormalTopBar(
                         mutableStateOf(TextFieldValue(text = query, selection = TextRange(query.length)))
                     }
 
-                    LaunchedEffect(query) {
-                        if (query.isEmpty() && textFieldValue.text.isNotEmpty()) {
+                    LaunchedEffect(searching, query) {
+                        if (!searching || (query.isEmpty() && textFieldValue.text.isNotEmpty())) {
                             textFieldValue = TextFieldValue("", selection = TextRange.Zero)
                         }
                     }
@@ -455,7 +455,8 @@ private fun NormalTopBar(
                     // the whole library and rebuilds the grid. Clearing goes through at once.
                     val currentQuery by rememberUpdatedState(query)
                     val currentOnQueryChange by rememberUpdatedState(onQueryChange)
-                    LaunchedEffect(textFieldValue.text) {
+                    LaunchedEffect(textFieldValue.text, searching) {
+                        if (!searching) return@LaunchedEffect
                         val text = textFieldValue.text
                         if (text == currentQuery) return@LaunchedEffect
                         if (text.isNotEmpty()) delay(SEARCH_DEBOUNCE_MS)
@@ -495,7 +496,9 @@ private fun NormalTopBar(
                             onSearch = {
                                 keyboardController?.hide()
                                 focusManager.clearFocus(force = true)
-                                onSearchSubmit?.invoke(query)
+                                val submitted = textFieldValue.text
+                                if (submitted != currentQuery) currentOnQueryChange(submitted)
+                                onSearchSubmit?.invoke(submitted)
                             },
                         ),
                         shape = if (smart) RoundedCornerShape(AI_FIELD_RADIUS) else CircleShape,
@@ -565,7 +568,7 @@ private fun NormalTopBar(
                 second = searching,
                 first = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (showUp && !searching) {
+                if (showUp) {
                     IconButton(onClick = onSearchToggle) {
                         Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.search))
                     }
@@ -853,7 +856,7 @@ private fun SelectionTopBar(
     onCopy: () -> Unit,
     onMove: () -> Unit,
     onSelectAll: () -> Unit,
-    onSetAs: () -> Unit = {},
+    onSetAs: (() -> Unit)? = null,
     onFolderOrder: () -> Unit,
     onContentOrder: () -> Unit = {},
     onRefresh: () -> Unit = {},
@@ -930,7 +933,8 @@ private fun SelectionTopBar(
                     when (action) {
                         SelectionAction.EDIT -> onEdit != null
                         SelectionAction.QUICK_EDIT -> onQuickEdit != null
-                        SelectionAction.SET_AS -> count == 1 && !hasSelectedFolders
+                        SelectionAction.SET_AS -> count == 1 && !hasSelectedFolders && onSetAs != null
+                        SelectionAction.STRIP_EXIF -> !hasSelectedFolders
                         SelectionAction.CONTENT_ORDER -> !hasSelectedFolders
                         SelectionAction.RENAME -> !hasSelectedFolders || count == 1
                         SelectionAction.SET_PRIVATE -> hasSelectedFolders && onSetPrivate != null
@@ -938,8 +942,8 @@ private fun SelectionTopBar(
                     }
                 }
                 val barActions = activeBarActions.filter(isAvailable)
-                val cards = menuCards.map { card -> card.filter(isAvailable) }
-                val needsOverflow = cards.any { it.isNotEmpty() } || hasSelectedFolders
+                val cards = menuCards.map { card -> card.filter(isAvailable) }.filter { it.isNotEmpty() }
+                val needsOverflow = cards.isNotEmpty() || hasSelectedFolders
 
                 barActions.forEach { action ->
                     SelectionBarActionIcon(
@@ -1615,7 +1619,7 @@ private fun SelectionBarActionIcon(
     onHide: () -> Unit,
     onUnhide: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onSetAs: () -> Unit,
+    onSetAs: (() -> Unit)?,
     onStripExif: () -> Unit,
     onContentOrder: () -> Unit,
     onSetPrivate: (() -> Unit)?,
@@ -1637,7 +1641,7 @@ private fun SelectionBarActionIcon(
             Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.rename))
         }
         SelectionAction.EDIT -> if (onEdit != null) {
-            val isVideo = editLabelRes == R.string.edit_video
+            val isVideo = editLabelRes == R.string.edit_video || editLabelRes == R.string.merge_and_edit_videos
             IconButton(onClick = onEdit) {
                 Icon(
                     if (isVideo) Icons.Rounded.MovieFilter else Icons.Rounded.AutoFixHigh,
@@ -1669,7 +1673,7 @@ private fun SelectionBarActionIcon(
                 contentDescription = stringResource(if (isAllFavorites) R.string.remove_from_favorites else R.string.add_to_favorites),
             )
         }
-        SelectionAction.SET_AS -> if (count == 1 && !hasSelectedFolders) {
+        SelectionAction.SET_AS -> if (count == 1 && !hasSelectedFolders && onSetAs != null) {
             IconButton(onClick = onSetAs) {
                 Icon(Icons.Rounded.Wallpaper, contentDescription = stringResource(R.string.set_as))
             }
@@ -1713,7 +1717,7 @@ private fun SelectionOverflowActionMenuItem(
     onHide: () -> Unit,
     onUnhide: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onSetAs: () -> Unit,
+    onSetAs: (() -> Unit)?,
     onStripExif: () -> Unit,
     onContentOrder: () -> Unit,
     onSetPrivate: (() -> Unit)?,
@@ -1745,7 +1749,7 @@ private fun SelectionOverflowActionMenuItem(
             leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
         )
         SelectionAction.EDIT -> if (onEdit != null) {
-            val isVideo = editLabelRes == R.string.edit_video
+            val isVideo = editLabelRes == R.string.edit_video || editLabelRes == R.string.merge_and_edit_videos
             DropdownMenuItem(
                 text = { Text(stringResource(editLabelRes ?: R.string.edit_photo)) },
                 onClick = { onDismissMenu(); onEdit() },
@@ -1795,7 +1799,7 @@ private fun SelectionOverflowActionMenuItem(
                 )
             },
         )
-        SelectionAction.SET_AS -> if (count == 1 && !hasSelectedFolders) {
+        SelectionAction.SET_AS -> if (count == 1 && !hasSelectedFolders && onSetAs != null) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.set_as)) },
                 onClick = { onDismissMenu(); onSetAs() },

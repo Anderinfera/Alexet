@@ -426,8 +426,12 @@ private fun LazyGridItemScope.FolderTile(
         label = "folderStampedScale",
     )
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val onBoundsRef = rememberUpdatedState(onBounds)
     val dragStart = rememberUpdatedState(onDragStart)
     val drag = rememberUpdatedState(onDrag)
+    LaunchedEffect(deleting != null, coords) {
+        coords?.takeIf { it.isAttached }?.let { onBoundsRef.value(it) }
+    }
     Box(
         modifier = Modifier
             .aspectRatio(1f)
@@ -454,7 +458,7 @@ private fun LazyGridItemScope.FolderTile(
                         onClick = onClick,
                         onLongClick = {
                             dragStart.value()
-                            coords?.let { layout ->
+                            coords?.takeIf { it.isAttached }?.let { layout ->
                                 val center = Offset(
                                     layout.size.width / 2f,
                                     layout.size.height / 2f,
@@ -601,7 +605,14 @@ fun FolderCover(
         val cover = album.cover
         val hiddenCover = LocalHiddenCoverConfig.current
         if ((album.isHidden || hidden) && !album.isSecure && hiddenCover.style != dev.ander.alexet.data.HiddenCoverStyle.OFF) {
-            HiddenFolderCover(cover = cover, config = hiddenCover, modifier = Modifier.fillMaxSize())
+            val epoch = LocalFolderThumbEpoch.current
+            val bump = LocalFolderCoverBumps.current[album.id] ?: 0
+            HiddenFolderCover(
+                cover = cover,
+                config = hiddenCover,
+                thumbGeneration = if (bump > 0) bump else epoch,
+                modifier = Modifier.fillMaxSize(),
+            )
         } else if (album.isSecure) {
             Box(
                 Modifier
@@ -730,7 +741,7 @@ fun FolderCover(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (hidden) HiddenBadge()
+            if (album.isHidden || hidden) HiddenBadge()
             if (isAnonymous) NameMixerBadge()
             // Most tiles never show downloads: nothing is set up until one first does.
             dev.ander.alexet.ui.components.DeferredAnimatedVisibility(

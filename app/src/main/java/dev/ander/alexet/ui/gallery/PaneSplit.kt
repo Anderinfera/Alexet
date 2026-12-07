@@ -105,9 +105,10 @@ internal fun targetPanelSplitRatio(
     autoFoldSplitEnabled: Boolean = true,
     hingeAngle: Float? = null,
     foldSplitAngleThreshold: Float = 20f,
+    isTabletop: Boolean = false,
 ): Float {
     val customRatio = panelSplitPercent.coerceIn(10, 90) / 100f
-    if (!autoFoldSplitEnabled) {
+    if (!autoFoldSplitEnabled || isTabletop) {
         return customRatio
     }
     val isFolded = isBookMode || (hingeAngle != null && hingeAngle <= (180f - foldSplitAngleThreshold) && hingeAngle > 5f)
