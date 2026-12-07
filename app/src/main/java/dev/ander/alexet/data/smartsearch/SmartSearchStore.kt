@@ -67,43 +67,44 @@ class SmartSearchStore(context: Context) {
     /**
      * Streams rows directly from SQLite without holding a transient List<Row> (~25+ MB),
      * using keyset pagination (PK range seek) so the 2 MB CursorWindow never refills quadratically.
+     * Returns true if the full read succeeded, false if a database error interrupted it.
      */
     fun loadAllStream(
         modelId: String,
         onCount: ((Int) -> Unit)? = null,
         onRow: (mediaId: Long, portablePath: String?, sizeBytes: Long, dateModifiedMs: Long, scale: Float, vec: ByteArray?) -> Unit,
-    ) {
-        runCatching {
-            val db = helper.writableDatabase
-            pruneOtherModels(db, modelId)
-            if (onCount != null) {
-                val count = db.compileStatement("SELECT COUNT(*) FROM embedding").use { it.simpleQueryForLong().toInt() }
-                onCount(count)
-            }
-            var lastId = Long.MIN_VALUE
-            var first = true
-            while (true) {
-                var fetched = 0
-                val selection = if (first) null else "media_id > ?"
-                val args = if (first) null else arrayOf(lastId.toString())
-                first = false
-                db.query("embedding", COLUMNS, selection, args, null, null, "media_id ASC", "2000").use { c ->
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                        (c as? android.database.AbstractWindowedCursor)?.window =
-                            android.database.CursorWindow("smart_search", 8L shl 20)
-                    }
-                    while (c.moveToNext()) {
-                        val id = c.getLong(0)
-                        lastId = id
-                        fetched++
-                        val vec = c.getBlob(5)
-                        onRow(id, c.getString(1), c.getLong(2), c.getLong(3), c.getFloat(4), vec)
-                    }
+    ): Boolean = runCatching {
+        val db = helper.writableDatabase
+        pruneOtherModels(db, modelId)
+        if (onCount != null) {
+            val count = db.compileStatement("SELECT COUNT(*) FROM embedding").use { it.simpleQueryForLong().toInt() }
+            onCount(count)
+        }
+        var lastId = Long.MIN_VALUE
+        var first = true
+        while (true) {
+            var fetched = 0
+            val selection = if (first) null else "media_id > ?"
+            val args = if (first) null else arrayOf(lastId.toString())
+            first = false
+            db.query("embedding", COLUMNS, selection, args, null, null, "media_id ASC", "2000").use { c ->
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    (c as? android.database.AbstractWindowedCursor)?.window =
+                        android.database.CursorWindow("smart_search", 8L shl 20)
                 }
-                if (fetched < 2000) break
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    lastId = id
+                    fetched++
+                    val vec = c.getBlob(5)
+                    onRow(id, c.getString(1), c.getLong(2), c.getLong(3), c.getFloat(4), vec)
+                }
             }
-        }.onFailure { Log.e(TAG, "Loading the smart search index failed", it) }
-    }
+            if (fetched < 2000) break
+        }
+        true
+    }.onFailure { Log.e(TAG, "Loading the smart search index failed", it) }
+        .getOrDefault(false)
 
     fun upsert(rows: List<Row>, modelId: String) {
         if (rows.isEmpty()) return

@@ -38,7 +38,15 @@ data class MediaThumb(
     val maxPx: Int = 512,
     /** High-resolution thumbnails: decoded from the file, MediaStore's small JPEG only as a fallback. */
     val highRes: Boolean = false,
+    /** Skip MediaStore's cached thumbnail and decode from the file first (e.g. pull-to-refresh). */
+    val skipStore: Boolean = false,
 )
+
+internal fun isEncryptedThumbPath(path: String?, uriPath: String?): Boolean =
+    path?.endsWith(SecureFolderManager.ENC_EXTENSION, ignoreCase = true) == true ||
+        uriPath?.endsWith(SecureFolderManager.ENC_EXTENSION, ignoreCase = true) == true
+
+internal fun MediaThumb.isEncryptedFile(): Boolean = isEncryptedThumbPath(path, uri.path)
 
 /**
  * Durations read while making video thumbnails, for files MediaStore could not parse
@@ -72,12 +80,13 @@ class MediaStoreThumbnailFetcher(
             options.size.width.pxOrElse { 256 },
             options.size.height.pxOrElse { 256 },
         ).coerceIn(96, data.maxPx.coerceAtLeast(96))
+        if (data.generation > 0) ThumbnailCache.recordGeneration(data.generation)
         // Thumbnails are kept on disk: the next start reads the finished picture instead of
         // decoding the original again (one Alexet made) or asking MediaStore for it (its own
         // thumbnail, kept byte for byte). Never for private files (their pictures must not be
         // written anywhere).
-        val diskKey = options.diskCacheKey
-            ?.takeIf { data.path?.endsWith(SecureFolderManager.ENC_EXTENSION) != true }
+        val encrypted = data.isEncryptedFile()
+        val diskKey = options.diskCacheKey?.takeIf { !encrypted }
         val cache = if (diskKey != null) diskCache.value else null
         if (cache != null && diskKey != null && options.diskCachePolicy.readEnabled) {
             val cached = storeDecodeSemaphore.withPermit {
@@ -86,24 +95,31 @@ class MediaStoreThumbnailFetcher(
             }
             if (cached != null) return result(cached)
         }
+        val fetchEpoch = ThumbDiskCache.currentEpoch()
         val signal = android.os.CancellationSignal()
         val loaded = try {
             coroutineScope {
                 val job = coroutineContext.job
                 job.invokeOnCompletion { if (job.isCancelled) signal.cancel() }
                 withContext(Dispatchers.IO) {
-                    // MediaStore thumbnails are small: the viewer goes to the file directly.
-                    loadThumbnail(options.context, data, requested, signal, skipStoreThumb = data.highRes || requested > 512)
+                    // MediaStore thumbnails are small: the viewer and explicit refreshes go to the file directly.
+                    loadThumbnail(
+                        options.context,
+                        data,
+                        requested,
+                        signal,
+                        skipStoreThumb = data.highRes || data.skipStore || requested > 512,
+                    )
                 }
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             null
         } ?: return null
-        if (loaded.cacheable && cache != null && diskKey != null && options.diskCachePolicy.writeEnabled) {
+        if (!encrypted && loaded.cacheable && cache != null && diskKey != null && options.diskCachePolicy.writeEnabled) {
             when {
-                loaded.madeHere -> ThumbDiskCache.write(cache, diskKey, loaded.bitmap)
-                loaded.storeRaw != null -> ThumbDiskCache.writeStore(cache, diskKey, loaded.storeRaw)
+                loaded.madeHere -> ThumbDiskCache.write(cache, diskKey, loaded.bitmap, fetchEpoch)
+                loaded.storeRaw != null -> ThumbDiskCache.writeStore(cache, diskKey, loaded.storeRaw, fetchEpoch)
             }
         }
         return result(loaded.bitmap)
@@ -203,7 +219,14 @@ internal object ThumbDiskCache {
     private const val KIND_MADE = "lossless"
     private const val THUMB_WEBP_EFFORT = 25
     private const val MAX_QUEUED_WRITES = 32
+    private const val MAX_INVALIDATED_PREFIXES = 1024
     private val pendingKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val writeEpoch = java.util.concurrent.atomic.AtomicLong(0L)
+    private val commitLock = Any()
+    private val invalidatedPrefixes = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+            size > MAX_INVALIDATED_PREFIXES
+    }
     private val writer = java.util.concurrent.ThreadPoolExecutor(
         1,
         1,
@@ -216,8 +239,48 @@ internal object ThumbDiskCache {
                 r.run()
             }, "alexet-thumb-store").apply { isDaemon = true }
         },
-        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy(),
+        java.util.concurrent.ThreadPoolExecutor.AbortPolicy(),
     )
+
+    fun currentEpoch(): Long = writeEpoch.get()
+
+    internal fun keyPrefix(key: String): String? {
+        val d1 = key.indexOf('-')
+        if (d1 < 0 || d1 + 1 >= key.length) return null
+        val searchFrom = if (key[d1 + 1] == '-') d1 + 2 else d1 + 1
+        val d2 = key.indexOf('-', searchFrom)
+        return if (d2 > searchFrom) key.substring(0, d2 + 1) else null
+    }
+
+    private fun isInvalidatedLocked(key: String, epoch: Long): Boolean {
+        if (invalidatedPrefixes.isEmpty()) return false
+        val exact = invalidatedPrefixes[key]
+        if (exact != null && epoch < exact) return true
+        val prefix = keyPrefix(key) ?: return false
+        val at = invalidatedPrefixes[prefix] ?: return false
+        return epoch < at
+    }
+
+    internal fun isInvalidated(key: String, epoch: Long): Boolean =
+        synchronized(commitLock) { isInvalidatedLocked(key, epoch) }
+
+    fun invalidateAndRemove(disk: coil3.disk.DiskCache?, prefixes: Collection<String>, keys: Collection<String>) {
+        synchronized(commitLock) {
+            val epoch = writeEpoch.incrementAndGet()
+            for (prefix in prefixes) {
+                invalidatedPrefixes[prefix] = epoch
+            }
+            if (disk != null) {
+                for (key in keys) {
+                    runCatching { disk.remove(key) }
+                }
+            }
+        }
+    }
+
+    internal fun clearInvalidationsForTests() = synchronized(commitLock) {
+        invalidatedPrefixes.clear()
+    }
 
     fun read(cache: coil3.disk.DiskCache, key: String, isVideo: Boolean, sizePx: Int): Bitmap? {
         val snapshot = runCatching { cache.openSnapshot(key) }.getOrNull() ?: return null
@@ -269,55 +332,66 @@ internal object ThumbDiskCache {
         return bitmap
     }
 
-    fun write(cache: coil3.disk.DiskCache, key: String, bitmap: Bitmap) {
+    fun write(cache: coil3.disk.DiskCache, key: String, bitmap: Bitmap, epoch: Long = currentEpoch()) {
+        if (isInvalidated(key, epoch)) return
         if (!pendingKeys.add(key)) return
-        if (writer.queue.remainingCapacity() == 0) {
-            pendingKeys.remove(key)
-            return
-        }
-        writer.execute {
-            try {
-                if (bitmap.isRecycled) return@execute
-                val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return@execute
-                val ok = runCatching {
-                    File(editor.metadata.toString()).writeText(KIND_MADE)
-                    java.io.FileOutputStream(editor.data.toString()).use { out ->
-                        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            Bitmap.CompressFormat.WEBP_LOSSLESS
-                        } else {
-                            Bitmap.CompressFormat.PNG
+        try {
+            writer.execute {
+                try {
+                    if (bitmap.isRecycled || isInvalidated(key, epoch)) return@execute
+                    val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return@execute
+                    val ok = runCatching {
+                        File(editor.metadata.toString()).writeText(KIND_MADE)
+                        java.io.FileOutputStream(editor.data.toString()).use { out ->
+                            val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                Bitmap.CompressFormat.WEBP_LOSSLESS
+                            } else {
+                                Bitmap.CompressFormat.PNG
+                            }
+                            // Lossless either way (the same pixels come back): for WebP the number is only the
+                            // effort, and 100 (the slowest) took hundreds of ms per picture on older phones
+                            // for a slightly smaller file. PNG ignores it.
+                            bitmap.compress(format, THUMB_WEBP_EFFORT, out)
                         }
-                        // Lossless either way (the same pixels come back): for WebP the number is only the
-                        // effort, and 100 (the slowest) took hundreds of ms per picture on older phones
-                        // for a slightly smaller file. PNG ignores it.
-                        bitmap.compress(format, THUMB_WEBP_EFFORT, out)
+                    }.getOrDefault(false)
+                    synchronized(commitLock) {
+                        runCatching {
+                            if (ok && !isInvalidatedLocked(key, epoch)) editor.commit() else editor.abort()
+                        }
                     }
-                }.getOrDefault(false)
-                runCatching { if (ok) editor.commit() else editor.abort() }
-            } finally {
-                pendingKeys.remove(key)
+                } finally {
+                    pendingKeys.remove(key)
+                }
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            pendingKeys.remove(key)
         }
     }
 
-    fun writeStore(cache: coil3.disk.DiskCache, key: String, raw: StoreRaw) {
+    fun writeStore(cache: coil3.disk.DiskCache, key: String, raw: StoreRaw, epoch: Long = currentEpoch()) {
+        if (isInvalidated(key, epoch)) return
         if (!pendingKeys.add(key)) return
-        if (writer.queue.remainingCapacity() == 0) {
-            pendingKeys.remove(key)
-            return
-        }
-        writer.execute {
-            try {
-                val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return@execute
-                val ok = runCatching {
-                    File(editor.metadata.toString()).writeText("$KIND_STORE ${raw.orientation}")
-                    File(editor.data.toString()).writeBytes(raw.bytes)
-                    true
-                }.getOrDefault(false)
-                runCatching { if (ok) editor.commit() else editor.abort() }
-            } finally {
-                pendingKeys.remove(key)
+        try {
+            writer.execute {
+                try {
+                    if (isInvalidated(key, epoch)) return@execute
+                    val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return@execute
+                    val ok = runCatching {
+                        File(editor.metadata.toString()).writeText("$KIND_STORE ${raw.orientation}")
+                        File(editor.data.toString()).writeBytes(raw.bytes)
+                        true
+                    }.getOrDefault(false)
+                    synchronized(commitLock) {
+                        runCatching {
+                            if (ok && !isInvalidatedLocked(key, epoch)) editor.commit() else editor.abort()
+                        }
+                    }
+                } finally {
+                    pendingKeys.remove(key)
+                }
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            pendingKeys.remove(key)
         }
     }
 }
@@ -329,9 +403,10 @@ private suspend fun loadThumbnail(
     signal: android.os.CancellationSignal? = null,
     skipStoreThumb: Boolean = false,
 ): LoadedThumb? {
-    if (data.path?.endsWith(SecureFolderManager.ENC_EXTENSION) == true) {
-        val file = File(data.path)
-        if (file.exists()) {
+    if (data.isEncryptedFile()) {
+        val encPath = data.path ?: data.uri.takeIf { it.scheme == "file" }?.path
+        val file = encPath?.let(::File)
+        if (file != null && file.exists()) {
             if (signal?.isCanceled == true) return null
             // Each private tile decrypts its whole file: a few at a time, or a fast fling allocates
             // dozens of full-size copies at once.
@@ -549,7 +624,7 @@ private fun embeddedEncryptedThumb(file: File, key: javax.crypto.SecretKey, size
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
     // JPEG only: its EXIF is in the first few KB, and ExifInterface stops there. For other formats
     // it reads through much of the file (and keeps what it read): those are decrypted as before.
-    val originalName = file.name.removeSuffix(SecureFolderManager.ENC_EXTENSION).lowercase()
+    val originalName = file.name.lowercase().removeSuffix(SecureFolderManager.ENC_EXTENSION.lowercase())
     if (!originalName.endsWith(".jpg") && !originalName.endsWith(".jpeg")) return null
     val reader = runCatching { dev.ander.alexet.data.EncryptedFormat.openRandomAccess(file, key, cachedChunks = 1) }.getOrNull()
         ?: return null

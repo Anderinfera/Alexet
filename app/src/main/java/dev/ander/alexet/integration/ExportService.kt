@@ -37,6 +37,10 @@ class ExportService : Service() {
         if (intent?.action == ACTION_CANCEL) {
             // The notification's "Cancel": the export stops, and with it this service.
             cancelHandler?.invoke()
+            if (!inForeground) {
+                cancelProgressNotification(this)
+                stopSelfResult(startId)
+            }
             return START_NOT_STICKY
         }
         // Every startForegroundService needs its startForeground, also when already running.
@@ -50,6 +54,7 @@ class ExportService : Service() {
         }.onFailure { AppLog.e(TAG, "startForeground failed", it) }.isSuccess
         if (!started) {
             // The export goes on in the app; only the guarantee after leaving it is lost.
+            cancelProgressNotification(this)
             stopSelfResult(startId)
             return START_NOT_STICKY
         }
@@ -74,6 +79,14 @@ class ExportService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         AppLog.w(TAG, "Foreground time limit reached")
         finish()
+    }
+
+    override fun onDestroy() {
+        if (inForeground) {
+            inForeground = false
+            foreground = false
+        }
+        super.onDestroy()
     }
 
     companion object {
@@ -125,7 +138,16 @@ class ExportService : Service() {
             if (!boundary && now - lastNotifyAtMs < UPDATE_MIN_INTERVAL_MS) return
             progress = percent
             lastNotifyAtMs = now
-            FolderDeleteNotifications.notify(context, NOTIFICATION_ID, notification(context, percent))
+            if (foreground) {
+                FolderDeleteNotifications.notify(context, NOTIFICATION_ID, notification(context, percent))
+            }
+        }
+
+        private fun cancelProgressNotification(context: Context) {
+            runCatching {
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+                    ?.cancel(NOTIFICATION_ID)
+            }
         }
 
         fun stop(context: Context) {

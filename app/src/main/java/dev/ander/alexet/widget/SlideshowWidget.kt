@@ -153,6 +153,17 @@ class SlideshowWidget : AppWidgetProvider() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        internal fun isAllowedWhenHiding(
+            mediaId: Long?,
+            bucketId: Long?,
+            hiddenMediaIds: Set<Long>,
+            hiddenAlbumIds: Set<Long>,
+        ): Boolean {
+            if (mediaId != null && mediaId in hiddenMediaIds) return false
+            if (bucketId != null && bucketId in hiddenAlbumIds) return false
+            return true
+        }
+
         internal fun log(message: String, error: Throwable? = null) {
             Log.w(TAG, message, error)
         }
@@ -205,10 +216,15 @@ private class SlideshowFactory(private val context: Context, private val widgetI
     override fun onCreate() = Unit
 
     override fun onDataSetChanged() {
-        // Photos deleted or moved since they were chosen are left out, and hidden folders' photos
-        // while "Show hidden" is off.
-        val showHidden = runCatching { dev.ander.alexet.data.AppGraph.settings(context).settings.value.showHidden }.getOrDefault(false)
-        photos = SlideshowWidgetStore.photos(context, widgetId).filter { (showHidden || it.scheme != "file") && exists(it) }
+        // Photos deleted or moved since they were chosen are left out, and hidden folders' or
+        // hidden photos while "Show hidden" is off.
+        val settings = runCatching { dev.ander.alexet.data.AppGraph.settings(context).settings.value }.getOrNull()
+        val showHidden = settings?.showHidden == true
+        val hiddenMediaIds = if (showHidden) emptySet() else settings?.hiddenMediaIds.orEmpty()
+        val hiddenAlbumIds = if (showHidden) emptySet() else settings?.hiddenAlbumIds.orEmpty()
+        photos = SlideshowWidgetStore.photos(context, widgetId).filter { uri ->
+            isVisiblePhoto(uri, showHidden, hiddenMediaIds, hiddenAlbumIds)
+        }
         val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(widgetId)
         val density = context.resources.displayMetrics.density
         val wDp = max(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH), options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH))
@@ -248,12 +264,31 @@ private class SlideshowFactory(private val context: Context, private val widgetI
 
     override fun hasStableIds(): Boolean = true
 
-    private fun exists(uri: Uri): Boolean = runCatching {
-        if (uri.scheme == "file") {
-            java.io.File(uri.path.orEmpty()).isFile
-        } else {
-            context.contentResolver.query(uri, arrayOf(android.provider.BaseColumns._ID), null, null, null)?.use { it.moveToFirst() } == true
+    private fun isVisiblePhoto(
+        uri: Uri,
+        showHidden: Boolean,
+        hiddenMediaIds: Set<Long>,
+        hiddenAlbumIds: Set<Long>,
+    ): Boolean = runCatching {
+        if (uri.path?.endsWith(dev.ander.alexet.data.SecureFolderManager.ENC_EXTENSION, ignoreCase = true) == true) {
+            return false
         }
+        if (uri.scheme == "file") {
+            return showHidden && java.io.File(uri.path.orEmpty()).isFile
+        }
+        val projection = arrayOf(
+            android.provider.MediaStore.Images.Media._ID,
+            android.provider.MediaStore.Images.Media.BUCKET_ID,
+        )
+        context.contentResolver.query(uri, projection, null, null, null)?.use { c ->
+            if (!c.moveToFirst()) return false
+            if (showHidden) return true
+            val idIdx = c.getColumnIndex(android.provider.MediaStore.Images.Media._ID)
+            val bucketIdx = c.getColumnIndex(android.provider.MediaStore.Images.Media.BUCKET_ID)
+            val mediaId = if (idIdx >= 0 && !c.isNull(idIdx)) c.getLong(idIdx) else null
+            val bucketId = if (bucketIdx >= 0 && !c.isNull(bucketIdx)) c.getLong(bucketIdx) else null
+            SlideshowWidget.isAllowedWhenHiding(mediaId, bucketId, hiddenMediaIds, hiddenAlbumIds)
+        } == true
     }.getOrDefault(false)
 
     /** The photo covering the widget (cropped in the middle), upright, never larger than needed. */

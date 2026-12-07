@@ -116,7 +116,7 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
     private val indexedKeys = HashMap<Long, IndexedKey>()
     /** Lowercase file name per indexed media id, used to carry over embeddings across ID changes (e.g. hide/unhide/move). */
     private val indexedFileNames = HashMap<Long, String>()
-    private var loadedModelId: String? = null
+    @Volatile private var loadedModelId: String? = null
     @Volatile private var lastQueryAt = 0L
 
     private val appVisible = MutableStateFlow(false)
@@ -344,13 +344,14 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         scope.launch(Dispatchers.IO) {
             runCatching {
                 ensureIndexLoaded(manifest)
-                lastQueryAt = System.currentTimeMillis()
                 textLock.withLock {
+                    if ((_status.value.model as? ModelState.Ready)?.manifest?.modelId != manifest.modelId) return@withLock
+                    lastQueryAt = System.currentTimeMillis()
                     if (textEncoder == null) {
                         textEncoder = SmartTextEncoder(modelDir, manifest)
                     }
+                    scheduleTextReleaseLocked()
                 }
-                scheduleTextRelease()
             }
         }
     }
@@ -425,7 +426,7 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
     private suspend fun reconcile(input: Inputs) {
         val manifest = (_status.value.model as? ModelState.Ready)?.manifest ?: return
         _status.update { it.copy(paused = input.paused) }
-        ensureIndexLoaded(manifest)
+        if (!ensureIndexLoaded(manifest)) return
         val secureDirs = SmartIndexPlanner.secureDirKeys(SecureFolderManager.getKnownSecurePaths())
         // Photos of folders taken out of the selection are in toDelete: they leave the index.
         // Only the copy of the index's keys is made under the lock: the planning itself (31,000
@@ -442,6 +443,7 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
             val carried = ArrayList<SmartSearchStore.Row>()
             val remaining = ArrayList<GalleryMedia>(toIndex.size)
             storeLock.withLock {
+                if (loadedModelId != manifest.modelId || index == null) return@withLock
                 // Reuse existing embeddings when a photo changed MediaStore/synthetic ID
                 // (e.g. hiding/unhiding a folder via .nomedia or moving between folders) while
                 // keeping the exact same (sizeBytes, dateModifiedMs, fileName).
@@ -500,8 +502,12 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         val total = plan.eligible
         _status.update { it.copy(total = total, indexed = (total - toIndex.size).coerceAtLeast(0)) }
         if (!input.scanning || input.media.isNotEmpty()) planned.value = true
-        if (toIndex.isEmpty() || input.paused) {
+        if (input.paused || (!input.scanning && toIndex.isEmpty())) {
             SmartIndexJobService.cancel(appContext)
+            _status.update { it.copy(indexing = false) }
+            return
+        }
+        if (toIndex.isEmpty()) {
             _status.update { it.copy(indexing = false) }
             return
         }
@@ -519,30 +525,36 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         }
     }
 
-    private suspend fun ensureIndexLoaded(manifest: SmartManifest) = withContext(Dispatchers.IO) {
-        if (loadedModelId == manifest.modelId && index != null) return@withContext
+    private suspend fun ensureIndexLoaded(manifest: SmartManifest): Boolean = withContext(Dispatchers.IO) {
+        if (loadedModelId == manifest.modelId && index != null) return@withContext true
         storeLock.withLock {
-            if (loadedModelId == manifest.modelId && index != null) return@withLock
+            if (loadedModelId == manifest.modelId && index != null) return@withLock true
             var idx: SmartIndex? = null
             var rowCount = 0
-            indexedKeys.clear()
-            indexedFileNames.clear()
-            store.loadAllStream(
+            val newKeys = HashMap<Long, IndexedKey>()
+            val newFileNames = HashMap<Long, String>()
+            val ok = store.loadAllStream(
                 modelId = manifest.modelId,
                 onCount = { count -> idx = SmartIndex(manifest.dim, initialCapacity = count.coerceAtLeast(256)) },
             ) { mediaId, portablePath, sizeBytes, dateModifiedMs, scale, vec ->
                 rowCount++
                 val target = idx ?: SmartIndex(manifest.dim).also { idx = it }
-                indexedKeys[mediaId] = IndexedKey(sizeBytes, dateModifiedMs)
-                portablePath?.substringAfterLast('/')?.lowercase()?.let { indexedFileNames[mediaId] = it }
-                if (vec != null && vec.size == manifest.dim) {
+                newKeys[mediaId] = IndexedKey(sizeBytes, dateModifiedMs)
+                portablePath?.substringAfterLast('/')?.lowercase()?.let { newFileNames[mediaId] = it }
+                if (vec != null && vec.size == manifest.dim && scale.isFinite()) {
                     target.put(mediaId, QuantizedVector(vec, scale))
                 }
             }
+            if (!ok) return@withLock false
+            indexedKeys.clear()
+            indexedKeys.putAll(newKeys)
+            indexedFileNames.clear()
+            indexedFileNames.putAll(newFileNames)
             val finalIdx = idx ?: SmartIndex(manifest.dim)
             index = finalIdx
             loadedModelId = manifest.modelId
             Log.d(TAG, "Index loaded: ${finalIdx.size} vectors, $rowCount rows")
+            true
         }
     }
 
@@ -604,9 +616,19 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
                             } else {
                                 null
                             }
+                            var modelSwapped = false
                             val vector = argb?.let { pixels ->
-                                imageLock.withLock { imageEncoderLocked(manifest).encode(pixels) }
+                                imageLock.withLock {
+                                    val encoder = imageEncoderLocked(manifest)
+                                    if (encoder == null) {
+                                        modelSwapped = true
+                                        null
+                                    } else {
+                                        encoder.encode(pixels)
+                                    }
+                                }
                             }?.let(QuantizedVector::of)
+                            if (modelSwapped) break
                             rows += SmartSearchStore.Row(media.id, MediaRefs.portablePath(media), media.sizeBytes, media.dateModifiedMs, vector)
                             throttleForThermalAndBattery()
                         }
@@ -631,8 +653,9 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
 
     /** Into the database and the index; false when the index is gone (the model was removed meanwhile). */
     private suspend fun saveRows(rows: List<SmartSearchStore.Row>, manifest: SmartManifest): Boolean = storeLock.withLock {
+        val idx = index
+        if (idx == null || loadedModelId != manifest.modelId) return@withLock false
         store.upsert(rows, manifest.modelId)
-        val idx = index ?: return@withLock false
         for (row in rows) {
             indexedKeys[row.mediaId] = row.key
             row.portablePath?.substringAfterLast('/')?.lowercase()?.let { indexedFileNames[row.mediaId] = it }
@@ -641,9 +664,11 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         true
     }
 
-    private fun imageEncoderLocked(manifest: SmartManifest): SmartImageEncoder {
+    private fun imageEncoderLocked(manifest: SmartManifest): SmartImageEncoder? {
+        val ready = _status.value.model as? ModelState.Ready ?: return null
+        if (ready.manifest.modelId != manifest.modelId) return null
         imageEncoder?.let { return it }
-        val accelerator = (_status.value.model as? ModelState.Ready)?.accelerator ?: Accelerator.CPU
+        val accelerator = ready.accelerator
         val encoder = runCatching { SmartImageEncoder(modelDir, manifest, accelerator, gpuCacheDir) }.getOrElse {
             if (accelerator == Accelerator.CPU) throw it
             Log.w(TAG, "Image encoder on $accelerator failed, using the CPU", it)
@@ -660,24 +685,26 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
         val text = query.trim()
         if (text.isEmpty()) return@withContext emptyList()
         val manifest = (_status.value.model as? ModelState.Ready)?.manifest ?: return@withContext emptyList()
-        ensureIndexLoaded(manifest)
-        lastQueryAt = System.currentTimeMillis()
+        if (!ensureIndexLoaded(manifest)) return@withContext emptyList()
         val vector = textLock.withLock {
+            if ((_status.value.model as? ModelState.Ready)?.manifest?.modelId != manifest.modelId) return@withLock null
+            lastQueryAt = System.currentTimeMillis()
             // The same query again (searched again as photos get indexed): no encoder needed.
             val cached = queryCache?.takeIf { it.modelId == manifest.modelId && it.text == text }
-            cached?.vector ?: run {
+            val result = cached?.vector ?: run {
                 val encoder = textEncoder ?: SmartTextEncoder(modelDir, manifest).also { textEncoder = it }
                 encoder.encode(text).also { queryCache = QueryVector(manifest.modelId, text, it) }
             }
-        }
-        scheduleTextRelease()
-        index?.search(vector, limit, minCosine(manifest)) ?: emptyList()
+            scheduleTextReleaseLocked()
+            result
+        } ?: return@withContext emptyList()
+        index?.takeIf { it.dim == vector.size }?.search(vector, limit, minCosine(manifest)) ?: emptyList()
     }
 
     /** The indexed photos' embeddings (a copy), or null without a model or an index. */
     suspend fun embeddings(): dev.ander.alexet.data.DuplicateFinder.Embeddings? = withContext(Dispatchers.Default) {
         val manifest = (_status.value.model as? ModelState.Ready)?.manifest ?: return@withContext null
-        ensureIndexLoaded(manifest)
+        if (!ensureIndexLoaded(manifest)) return@withContext null
         index?.snapshot()
     }
 
@@ -686,15 +713,16 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
 
     private var releaseJob: Job? = null
 
-    /** The text encoder is freed a while after the last query. */
-    private fun scheduleTextRelease() {
+    /** The text encoder is freed a while after the last query. Under [textLock]. */
+    private fun scheduleTextReleaseLocked() {
         releaseJob?.cancel()
-        releaseJob = scope.launch {
+        releaseJob = if (textEncoder == null) null else scope.launch {
             delay(TEXT_IDLE_MS)
             textLock.withLock {
                 if (System.currentTimeMillis() - lastQueryAt >= TEXT_IDLE_MS) {
                     textEncoder?.close()
                     textEncoder = null
+                    releaseJob = null
                 }
             }
         }
@@ -758,16 +786,19 @@ class SmartSearch(context: Context, private val settings: SettingsStore, private
             data.readLong()
             val scale = data.readFloat()
             val vec = ByteArray(dim).also { data.readFully(it) }
+            if (!scale.isFinite()) return@repeat
             val local = byPath[MediaRefs.key(path)] ?: return@repeat
             if (local.sizeBytes != size || !SmartIndexPlanner.isEligible(local, secureDirs)) return@repeat
             rows += SmartSearchStore.Row(local.id, path, local.sizeBytes, local.dateModifiedMs, QuantizedVector(vec, scale))
         }
-        storeLock.withLock {
+        val imported = storeLock.withLock {
+            if ((_status.value.model as? ModelState.Ready)?.manifest?.modelId != manifest.modelId) return@withLock 0
             store.upsert(rows, manifest.modelId)
             loadedModelId = null
+            rows.size
         }
-        replan.update { it + 1 }
-        rows.size
+        if (imported > 0) replan.update { it + 1 }
+        imported
     }
 
     companion object {

@@ -53,30 +53,35 @@ object SmartConfigBundle {
         var config: String? = null
         var writer: SmartPackWriter? = null
         var index: File? = null
-        ZipInputStream(input.buffered(SmartPackWriter.BUFFER)).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                val name = entry.name
-                when {
-                    entry.isDirectory -> Unit
-                    name == CONFIG_ENTRY -> {
-                        if (config != null) throw IOException("Duplicate $CONFIG_ENTRY")
-                        config = readLimited(zip, MAX_CONFIG_BYTES).toString(Charsets.UTF_8)
+        try {
+            ZipInputStream(input.buffered(SmartPackWriter.BUFFER)).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val name = entry.name
+                    when {
+                        entry.isDirectory -> Unit
+                        name == CONFIG_ENTRY -> {
+                            if (config != null) throw IOException("Duplicate $CONFIG_ENTRY")
+                            config = readLimited(zip, MAX_CONFIG_BYTES).toString(Charsets.UTF_8)
+                        }
+                        name.startsWith(SmartSearch.MODEL_PREFIX) -> {
+                            val w = writer ?: SmartPackWriter(staging()).also { writer = it }
+                            w.accept(name.removePrefix(SmartSearch.MODEL_PREFIX), zip)
+                        }
+                        name == SmartSearch.INDEX_ENTRY -> {
+                            if (index != null) throw IOException("Duplicate ${SmartSearch.INDEX_ENTRY}")
+                            val file = File(tempDir, "smart-index-import.bin")
+                            index = file
+                            file.outputStream().use { copyLimited(zip, it, MAX_INDEX_BYTES) { _, _ -> } }
+                        }
                     }
-                    name.startsWith(SmartSearch.MODEL_PREFIX) -> {
-                        val w = writer ?: SmartPackWriter(staging()).also { writer = it }
-                        w.accept(name.removePrefix(SmartSearch.MODEL_PREFIX), zip)
-                    }
-                    name == SmartSearch.INDEX_ENTRY -> {
-                        if (index != null) throw IOException("Duplicate ${SmartSearch.INDEX_ENTRY}")
-                        val file = File(tempDir, "smart-index-import.bin")
-                        file.outputStream().use { copyLimited(zip, it, MAX_INDEX_BYTES) { _, _ -> } }
-                        index = file
-                    }
+                    zip.closeEntry()
                 }
-                zip.closeEntry()
             }
+            return Imported(config, writer?.finish(), index)
+        } catch (e: Throwable) {
+            index?.delete()
+            throw e
         }
-        return Imported(config, writer?.finish(), index)
     }
 }

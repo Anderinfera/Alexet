@@ -38,6 +38,17 @@ internal object ThumbnailFailures {
         }
     }
 
+    fun forgetPrefix(prefix: String) {
+        if (!hasEntries || prefix.isEmpty()) return
+        synchronized(failedAt) {
+            val it = failedAt.entries.iterator()
+            while (it.hasNext()) {
+                if (it.next().key.startsWith(prefix)) it.remove()
+            }
+            hasEntries = failedAt.isNotEmpty()
+        }
+    }
+
     internal fun clearForTests() = synchronized(failedAt) {
         failedAt.clear()
         hasEntries = false

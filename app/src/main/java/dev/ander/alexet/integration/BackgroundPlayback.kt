@@ -57,6 +57,14 @@ object BackgroundPlayback {
         active.release()
     }
 
+    /** Task swiped away: pause and release the active session so neither MediaSession nor Player leaks. */
+    internal fun releaseSession() {
+        val active = session ?: return
+        session = null
+        runCatching { active.player.pause() }
+        runCatching { active.release() }
+    }
+
     /** The notification opens the app where it was (the activity is single task). */
     private fun openAppIntent(context: Context): PendingIntent? {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
@@ -88,7 +96,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Swiped away from Recents: playback ends with the app.
-        BackgroundPlayback.session?.player?.pause()
+        BackgroundPlayback.releaseSession()
         stopSelf()
     }
 }

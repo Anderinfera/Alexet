@@ -79,4 +79,43 @@ class SmartIndexTest {
         assertEquals(1000, index.size)
         assertEquals(1000, index.ids().size)
     }
+
+    @Test
+    fun quantizedVectorHandlesNaNAndInfinityWithoutCrashing() {
+        val mixed = QuantizedVector.of(floatArrayOf(Float.NaN, 1f, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY))
+        assertTrue(mixed.scale.isFinite())
+        assertEquals(0.toByte(), mixed.vec[0])
+        assertEquals(127.toByte(), mixed.vec[1])
+        assertEquals(0.toByte(), mixed.vec[2])
+        assertEquals(0.toByte(), mixed.vec[3])
+
+        val allBad = QuantizedVector.of(floatArrayOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY))
+        assertEquals(1f, allBad.scale, 0f)
+        assertTrue(allBad.vec.all { it == 0.toByte() })
+
+        val norm = floatArrayOf(Float.NaN, 3f, 4f, Float.POSITIVE_INFINITY).normalizedL2()
+        assertTrue(norm.all { it.isFinite() })
+        assertEquals(0f, norm[0], 1e-6f)
+        assertEquals(0.6f, norm[1], 1e-5f)
+        assertEquals(0.8f, norm[2], 1e-5f)
+        assertEquals(0f, norm[3], 1e-6f)
+    }
+
+    @Test
+    fun searchSkipsNaNAndInfiniteScoresWithoutPoisoningHeap() {
+        val dim = 4
+        val index = SmartIndex(dim)
+        // Corrupt scales inserted BEFORE valid vectors must not crash or poison heap root.
+        index.put(1L, QuantizedVector(byteArrayOf(127, 0, 0, 0), Float.NaN))
+        index.put(2L, QuantizedVector(byteArrayOf(127, 0, 0, 0), Float.POSITIVE_INFINITY))
+        index.put(3L, QuantizedVector(byteArrayOf(127, 0, 0, 0), Float.NEGATIVE_INFINITY))
+        index.put(4L, QuantizedVector.of(floatArrayOf(0.5f, 0.5f, 0f, 0f).normalizedL2()))
+        index.put(5L, QuantizedVector.of(floatArrayOf(1f, 0f, 0f, 0f)))
+        index.put(6L, QuantizedVector.of(floatArrayOf(0.9f, 0.1f, 0f, 0f).normalizedL2()))
+
+        val query = floatArrayOf(1f, 0f, 0f, 0f)
+        val hits = index.search(query, limit = 2, minScore = 0.1f)
+        assertEquals(listOf(5L, 6L), hits.map { it.id })
+        assertTrue(hits.all { it.score.isFinite() })
+    }
 }

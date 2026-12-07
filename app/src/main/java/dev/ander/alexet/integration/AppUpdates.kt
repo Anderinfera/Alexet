@@ -228,15 +228,22 @@ object AppUpdates {
         val pm = context.packageManager
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val flags = PackageManager.GET_SIGNING_CERTIFICATES
-            val mine = pm.getPackageInfo(context.packageName, flags).signingInfo?.apkContentsSigners?.map { it.toByteArray().contentHashCode() }
+            val mine = pm.getPackageInfo(context.packageName, flags).signingInfo?.apkContentsSigners?.map { it.toByteArray() }
             val theirs = pm.getPackageArchiveInfo(apk.path, flags)?.let { info ->
-                if (info.packageName != context.packageName) null else info.signingInfo?.apkContentsSigners?.map { it.toByteArray().contentHashCode() }
+                if (info.packageName != context.packageName) null else info.signingInfo?.apkContentsSigners?.map { it.toByteArray() }
             }
-            mine != null && theirs != null && mine.toSet() == theirs.toSet()
+            signatureBytesMatch(mine, theirs)
         } else {
             // Android 8 does not read an archive's signatures: the installer checks them there.
             pm.getPackageArchiveInfo(apk.path, 0)?.packageName == context.packageName
         }
+    }
+
+    /** Byte-accurate, order-independent signer set comparison; rejects empty or mismatched signer sets. */
+    internal fun signatureBytesMatch(mine: List<ByteArray>?, theirs: List<ByteArray>?): Boolean {
+        if (mine.isNullOrEmpty() || theirs.isNullOrEmpty()) return false
+        return mine.all { m -> theirs.any { t -> m.contentEquals(t) } } &&
+            theirs.all { t -> mine.any { m -> m.contentEquals(t) } }
     }
 
     /** "1.0.10" is newer than "1.0.9"; extra parts count ("1.0.2.1" > "1.0.2"). */

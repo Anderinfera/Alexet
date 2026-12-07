@@ -113,20 +113,18 @@ fun MediaThumbnail(
         (dev.ander.alexet.data.FolderCoverCache.get(coverCacheKey, resolvedKey + sizeSuffix) ?: shownCover[0])
             ?.also { shownCover[0] = it }
     } else null
-    var attempt by remember(media.id, resolvedKey) { mutableIntStateOf(0) }
-    var failed by remember(media.id, resolvedKey, attempt) { mutableStateOf(false) }
+    var attempt by remember(media.id, resolvedKey, reload) { mutableIntStateOf(0) }
+    var failed by remember(media.id, resolvedKey, attempt, reload) { mutableStateOf(false) }
     // Failed every try a moment ago: shown as broken right away, nothing is loaded again.
     val failureKey = "$resolvedKey-${media.sizeBytes}"
-    val knownBroken = remember(failureKey) { ThumbnailFailures.isFailed(failureKey) }
+    val knownBroken = remember(failureKey, reload) { ThumbnailFailures.isFailed(failureKey) }
     // Key of the image last shown here: stays on screen while a new size loads (fold / unfold).
     val shownKey = remember(media.id, resolvedKey) { arrayOfNulls<String>(1) }
     var currentAnimatable by remember { mutableStateOf<Animatable?>(null) }
     // MediaStore had no duration (file it could not parse): use the one read for the thumbnail.
     var fallbackDurationMs by remember(media.id) { mutableLongStateOf(VideoDurationCache.get(media.id)) }
     val durationMs = if (media.durationMs > 0L) media.durationMs else fallbackDurationMs
-    val isEncrypted = media.absolutePath?.endsWith(dev.ander.alexet.data.SecureFolderManager.ENC_EXTENSION, ignoreCase = true) == true ||
-        media.displayName.endsWith(dev.ander.alexet.data.SecureFolderManager.ENC_EXTENSION, ignoreCase = true) ||
-        media.uri.path?.endsWith(dev.ander.alexet.data.SecureFolderManager.ENC_EXTENSION, ignoreCase = true) == true
+    val isEncrypted = isEncryptedMedia(media)
     // Light mode: a thumbnail appears at once, without fading in over two drawn layers.
     val lightMode = LocalLightMode.current
     // The viewer: the grid's thumbnail of this file (same key as its tile) stands in until the full
@@ -135,6 +133,7 @@ fun MediaThumbnail(
     else "thumb-${media.id}-${media.dateModifiedMs}-g${LocalFolderThumbEpoch.current}${thumbSizeSuffix(thumbPx)}"
     val request = remember(media.id, media.isVideo, thumbnail, thumbPx, resolvedKey, thumbGeneration, attempt, media.absolutePath, skipLoad, pinnedCover != null, isEncrypted, knownBroken, lightMode, gridThumbKey, reload) {
         if (skipLoad || pinnedCover != null || knownBroken) return@remember null
+        if (thumbGeneration > 0) ThumbnailCache.recordGeneration(thumbGeneration)
         val resolvedPath = media.absolutePath ?: run {
             val root = android.os.Environment.getExternalStorageDirectory()
             if (root != null && media.relativePath.isNotBlank() && media.displayName.isNotBlank()) {
@@ -152,6 +151,7 @@ fun MediaThumbnail(
                         generation = thumbGeneration,
                         maxPx = maxOf(512, thumbPx),
                         highRes = thumbPx != THUMB_LIGHT_PX,
+                        skipStore = reload > 0,
                     )
                 } else if (isEncrypted && resolvedPath != null) {
                     EncryptedFile(resolvedPath)
@@ -163,13 +163,14 @@ fun MediaThumbnail(
                         isVideo = true,
                         path = resolvedPath,
                         maxPx = 1280,
+                        skipStore = reload > 0,
                     )
                 } else {
                     resolvedPath?.let { java.io.File(it) } ?: media.uri
                 },
             )
             .memoryCacheKey("$resolvedKey-g$thumbGeneration$sizeSuffix")
-            .diskCacheKey("$resolvedKey-g$thumbGeneration$sizeSuffix")
+            .diskCacheKey(if (isEncrypted) null else "$resolvedKey-g$thumbGeneration$sizeSuffix")
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(if (isEncrypted) CachePolicy.DISABLED else CachePolicy.ENABLED)
             .crossfade(thumbnail && attempt == 0 && !lightMode)
@@ -271,7 +272,7 @@ fun MediaThumbnail(
                             IntSize(size.width.roundToInt(), size.height.roundToInt()),
                         )
                     }
-                    if (isFolderCover) {
+                    if (isFolderCover && !isEncrypted) {
                         val bmp = (state.result.image as? coil3.BitmapImage)?.bitmap
                             ?: (state.result.image.asDrawable(context.resources) as? android.graphics.drawable.BitmapDrawable)?.bitmap
                         if (bmp != null) {
@@ -364,6 +365,11 @@ fun formatBytes(bytes: Long): String {
     return String.format(Locale.getDefault(), "%.1f GB", mb / 1024.0)
 }
 
+internal fun isEncryptedMedia(media: GalleryMedia): Boolean =
+    media.absolutePath?.endsWith(dev.ander.alexet.data.SecureFolderManager.ENC_EXTENSION, ignoreCase = true) == true ||
+        media.displayName.endsWith(dev.ander.alexet.data.SecureFolderManager.ENC_EXTENSION, ignoreCase = true) ||
+        media.uri.path?.endsWith(dev.ander.alexet.data.SecureFolderManager.ENC_EXTENSION, ignoreCase = true) == true
+
 /**
  * Warms Coil's memory cache for grid thumbnails. Data, keys and size must stay identical to the
  * `thumbnail = true` request in [MediaThumbnail], otherwise the grid misses the cache.
@@ -376,6 +382,8 @@ suspend fun prefetchThumbnails(context: Context, items: List<Pair<GalleryMedia, 
         items.map { (media, generation) ->
             async {
                 semaphore.withPermit {
+                    val encrypted = isEncryptedMedia(media)
+                    if (generation > 0) ThumbnailCache.recordGeneration(generation)
                     val baseKey = "thumb-${media.id}-${media.dateModifiedMs}"
                     val key = "$baseKey-g$generation${thumbSizeSuffix(thumbPx)}"
                     val request = ImageRequest.Builder(context)
@@ -391,12 +399,13 @@ suspend fun prefetchThumbnails(context: Context, items: List<Pair<GalleryMedia, 
                             ),
                         )
                         .memoryCacheKey(key)
-                        .diskCacheKey(key)
+                        .diskCacheKey(if (encrypted) null else key)
+                        .diskCachePolicy(if (encrypted) CachePolicy.DISABLED else CachePolicy.ENABLED)
                         .size(Size(thumbPx, thumbPx))
                         .precision(coil3.size.Precision.INEXACT)
                         .build()
                     val result = loader.execute(request)
-                    if (result is coil3.request.SuccessResult) {
+                    if (!encrypted && result is coil3.request.SuccessResult) {
                         val bmp = (result.image as? coil3.BitmapImage)?.bitmap
                             ?: (result.image.asDrawable(context.resources) as? android.graphics.drawable.BitmapDrawable)?.bitmap
                         if (bmp != null) {

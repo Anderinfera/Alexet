@@ -29,4 +29,23 @@ class ThumbnailFailuresTest {
         assertFalse(ThumbnailFailures.isFailed("thumb-7-2000-g0-320-4096", now = 10L))
         assertFalse(ThumbnailFailures.isFailed("thumb-7-1000-g0-320-5000", now = 10L))
     }
+
+    @Test
+    fun forgetPrefixClearsMatchingEntriesOnly() {
+        ThumbnailFailures.markFailed("thumb-7-1000-4096", now = 100L)
+        ThumbnailFailures.markFailed("thumb-7-2000-8192", now = 100L)
+        ThumbnailFailures.markFailed("thumb-70-1000-4096", now = 100L)
+        ThumbnailFailures.markFailed("thumb--7-1000-4096", now = 100L)
+
+        ThumbnailFailures.forgetPrefix("thumb-7-")
+
+        assertFalse(ThumbnailFailures.isFailed("thumb-7-1000-4096", now = 200L))
+        assertFalse(ThumbnailFailures.isFailed("thumb-7-2000-8192", now = 200L))
+        assertTrue(ThumbnailFailures.isFailed("thumb-70-1000-4096", now = 200L))
+        assertTrue(ThumbnailFailures.isFailed("thumb--7-1000-4096", now = 200L))
+
+        ThumbnailFailures.forgetPrefix("thumb--7-")
+        assertFalse(ThumbnailFailures.isFailed("thumb--7-1000-4096", now = 200L))
+        assertTrue(ThumbnailFailures.isFailed("thumb-70-1000-4096", now = 200L))
+    }
 }

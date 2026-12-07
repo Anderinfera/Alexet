@@ -76,6 +76,7 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
                     false
                 }
                 if (!configured) {
+                    runCatching { codec.reset() }
                     val fallbackFormat = extractor.getTrackFormat(track)
                     fallbackFormat.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
                     codec.configure(fallbackFormat, null, null, 0)
@@ -95,7 +96,7 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
      * The frame shown at [timeUs] (the nearest one), at most [maxDim] px on its longer side; null
      * when the video has none there. The bitmap belongs to this reader until the next call.
      */
-    fun frameAt(timeUs: Long, maxDim: Int): Bitmap? {
+    fun frameAt(timeUs: Long, maxDim: Int, isActive: () -> Boolean = { true }): Bitmap? {
         val half = frameUs / 2
         val last = lastBitmap
         if (last != null && timeUs >= lastPts - half && timeUs < lastPts + half) return last
@@ -103,7 +104,10 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
         if (lastDecodedPts == UNSET || timeUs < lastDecodedPts - half || timeUs - lastDecodedPts > SEEK_AHEAD_US) seek(timeUs)
         var idle = 0
         while (true) {
-            if (!inputDone) feed()
+            if (!isActive() || Thread.currentThread().isInterrupted) {
+                throw kotlinx.coroutines.CancellationException("Frame decode cancelled")
+            }
+            val fed = if (!inputDone) feed() else false
             val index = codec.dequeueOutputBuffer(info, DEQUEUE_TIMEOUT_US)
             if (index >= 0) {
                 idle = 0
@@ -130,7 +134,14 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
                 // Past its end: the last frame stays on, as with the retriever.
                 if (end) return lastBitmap
             } else if (index == MediaCodec.INFO_TRY_AGAIN_LATER) {
-                if (inputDone && ++idle > MAX_IDLE_POLLS) return lastBitmap
+                if (fed) {
+                    idle = 0
+                } else if (++idle > MAX_IDLE_POLLS) {
+                    if (inputDone) return lastBitmap
+                    throw IllegalStateException("Decoder stalled without output")
+                }
+            } else if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                idle = 0
             }
         }
     }
@@ -142,22 +153,25 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
         lastDecodedPts = UNSET
     }
 
-    private fun feed() {
+    private fun feed(): Boolean {
+        var fed = false
         // Non-blocking (timeout 0): never stall 10 ms waiting for input while output buffers are ready.
         while (!inputDone) {
             val index = codec.dequeueInputBuffer(0L)
-            if (index < 0) return
-            val buffer = codec.getInputBuffer(index) ?: return
+            if (index < 0) return fed
+            val buffer = codec.getInputBuffer(index) ?: return fed
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) {
                 codec.queueInputBuffer(index, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 inputDone = true
-                return
+                return true
             } else {
                 codec.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
                 extractor.advance()
+                fed = true
             }
         }
+        return fed
     }
 
     private fun convert(index: Int, maxDim: Int): Bitmap {

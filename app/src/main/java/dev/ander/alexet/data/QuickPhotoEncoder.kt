@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -15,55 +16,140 @@ import kotlin.math.roundToInt
 /**
  * Size of a quick-edited photo, found by encoding it in memory as it would be saved (exact, not
  * a guess). The turned and cropped picture is kept between calls: moving the quality slider only
- * encodes again. One encode at a time; [clear] frees the pictures when quick edit closes.
+ * encodes again. [clear] frees the pictures when quick edit closes (deferring recycle while any
+ * concurrent probe is still compressing).
  */
-class QuickPhotoEncoder {
+class QuickPhotoEncoder internal constructor(
+    private val renderPicture: (Context?, QuickEditSource, File?, QuickEditSettings) -> EncodableBitmap?,
+    private val scalePicture: (EncodableBitmap, Int, Int) -> EncodableBitmap,
+) {
+    internal interface EncodableBitmap {
+        val width: Int
+        val height: Int
+        val isRecycled: Boolean
+        fun recycle()
+        fun compress(format: Bitmap.CompressFormat, quality: Int, out: OutputStream): Boolean
+    }
+
+    private class AndroidEncodableBitmap(val bitmap: Bitmap) : EncodableBitmap {
+        override val width: Int get() = bitmap.width
+        override val height: Int get() = bitmap.height
+        override val isRecycled: Boolean get() = bitmap.isRecycled
+        override fun recycle() = bitmap.recycle()
+        override fun compress(format: Bitmap.CompressFormat, quality: Int, out: OutputStream): Boolean =
+            bitmap.compress(format, quality, out)
+    }
+
+    constructor() : this(
+        renderPicture = { context, source, file, settings ->
+            val ctx = requireNotNull(context)
+            val decoded = ImageEditEngine.decodeForExport(ctx, file, source.media.uri)
+            if (decoded == null) {
+                null
+            } else {
+                // renderEdits takes the decoded picture over (frees it when it makes a new one).
+                AndroidEncodableBitmap(ImageEditEngine.renderEdits(ctx, decoded, QuickEdit.photoEditState(source, settings)))
+            }
+        },
+        scalePicture = { base, w, h ->
+            val src = (base as AndroidEncodableBitmap).bitmap
+            val created = Bitmap.createScaledBitmap(src, w, h, true)
+            if (created === src) base else AndroidEncodableBitmap(created)
+        },
+    )
+
+    private class SharedBitmap(val bitmap: EncodableBitmap) {
+        var activeUsers = 0
+        var retired = false
+
+        fun acquire(): EncodableBitmap? {
+            if (retired || bitmap.isRecycled) return null
+            activeUsers++
+            return bitmap
+        }
+
+        fun releaseAndTakeIfRecyclable(): EncodableBitmap? {
+            activeUsers--
+            return if (retired && activeUsers == 0) bitmap else null
+        }
+
+        fun retireAndTakeIfRecyclable(): EncodableBitmap? {
+            retired = true
+            return if (activeUsers == 0) bitmap else null
+        }
+    }
+
+    private class EncodedEntry(val key: Any, val bytes: ByteArray)
+
     private val mutex = Mutex()
+    private val stateLock = Any()
+    private var generation = 0L
     private var renderedKey: Any? = null
-    private var rendered: Bitmap? = null
+    private var rendered: SharedBitmap? = null
     private var scaledKey: Float = 1f
-    private var scaled: Bitmap? = null
+    private var scaled: SharedBitmap? = null
     /**
      * Sizes already measured for [rendered]: "fit to size" tries settings that are then set, and
      * the slider comes back to qualities it passed. Cleared with the picture.
      */
-    private val sizes = java.util.concurrent.ConcurrentHashMap<Triple<Float, Int, String>, Long>()
+    private val sizes = HashMap<Triple<Float, Int, String>, Long>()
 
-    @Volatile private var lastEncodedKey: Any? = null
-    @Volatile private var lastEncodedBytes: ByteArray? = null
+    @Volatile private var lastEncoded: EncodedEntry? = null
 
     /** Returns the already-encoded bytes for [source]+[settings] if it was the last preview encoded. */
     fun cachedBytes(source: QuickEditSource, settings: QuickEditSettings): ByteArray? {
         val ext = QuickEdit.photoExtension(source.media, settings.quality)
         val key = listOf(renderedKeyOf(source, settings), settings.scale, settings.quality, ext)
-        return if (lastEncodedKey == key) lastEncodedBytes else null
+        val entry = lastEncoded ?: return null
+        return if (entry.key == key) entry.bytes else null
     }
 
     suspend fun bytes(context: Context, source: QuickEditSource, file: File?, settings: QuickEditSettings): Long? =
+        bytesInternal(context, source, file, settings)
+
+    internal suspend fun bytesInternal(context: Context?, source: QuickEditSource, file: File?, settings: QuickEditSettings): Long? =
         withContext(Dispatchers.IO) {
             try {
                 ensureActive()
                 val ext = QuickEdit.photoExtension(source.media, settings.quality)
                 val rKey = renderedKeyOf(source, settings)
                 val sizeKey = Triple(settings.scale, settings.quality, ext)
-                val picture = mutex.withLock {
-                    if (renderedKey == rKey) sizes[sizeKey]?.let { return@withContext it }
-                    picture(context, source, file, settings)
+                val acquired = mutex.withLock {
+                    synchronized(stateLock) {
+                        if (renderedKey == rKey) sizes[sizeKey]?.let { return@withContext it }
+                    }
+                    val holder = pictureLocked(context, source, file, settings) ?: return@withContext null
+                    synchronized(stateLock) {
+                        val bmp = holder.acquire() ?: return@synchronized null
+                        Triple(holder, bmp, generation)
+                    }
                 } ?: return@withContext null
-                ensureActive()
-                // Compress outside the mutex so parallel trisection probes in QuickEdit.fitToSize run concurrently!
-                val format = formatFor(ext)
-                val out = java.io.ByteArrayOutputStream(64 * 1024)
-                if (!picture.compress(format, settings.quality, out)) return@withContext null
-                val count = out.size().toLong()
-                sizes[sizeKey] = count
-                if (count <= 16L * 1024L * 1024L) {
-                    lastEncodedKey = listOf(rKey, settings.scale, settings.quality, ext)
-                    lastEncodedBytes = out.toByteArray()
+                val (holder, picture, gen) = acquired
+                try {
+                    ensureActive()
+                    // Compress outside the mutex so parallel trisection probes in QuickEdit.fitToSize run concurrently!
+                    val format = formatFor(ext)
+                    val out = java.io.ByteArrayOutputStream(64 * 1024)
+                    if (!picture.compress(format, settings.quality, out)) return@withContext null
+                    val count = out.size().toLong()
+                    val encodedBytes = if (count <= 16L * 1024L * 1024L) out.toByteArray() else null
+                    synchronized(stateLock) {
+                        if (generation == gen && renderedKey == rKey) {
+                            sizes[sizeKey] = count
+                            if (encodedBytes != null) {
+                                lastEncoded = EncodedEntry(listOf(rKey, settings.scale, settings.quality, ext), encodedBytes)
+                            }
+                        }
+                    }
+                    count
+                } finally {
+                    val toRecycle = synchronized(stateLock) { holder.releaseAndTakeIfRecyclable() }
+                    if (toRecycle != null && !toRecycle.isRecycled) toRecycle.recycle()
                 }
-                count
             } catch (_: OutOfMemoryError) {
-                mutex.withLock { clearLocked() }
+                withContext(NonCancellable) {
+                    mutex.withLock { clearLocked() }
+                }
                 null
             }
         }
@@ -73,37 +159,58 @@ class QuickPhotoEncoder {
     private fun renderedKeyOf(source: QuickEditSource, settings: QuickEditSettings): Any =
         listOf(source.media.id, source.media.dateModifiedMs, settings.rotation, settings.ratio, settings.panX, settings.panY)
 
-    private fun picture(context: Context, source: QuickEditSource, file: File?, settings: QuickEditSettings): Bitmap? {
+    private fun pictureLocked(context: Context?, source: QuickEditSource, file: File?, settings: QuickEditSettings): SharedBitmap? {
         val key = renderedKeyOf(source, settings)
-        var base = rendered?.takeIf { renderedKey == key && !it.isRecycled }
-        if (base == null) {
+        var baseHolder = rendered?.takeIf { renderedKey == key && !it.retired && !it.bitmap.isRecycled }
+        if (baseHolder == null) {
             clearLocked()
-            val decoded = ImageEditEngine.decodeForExport(context, file, source.media.uri) ?: return null
-            // renderEdits takes the decoded picture over (frees it when it makes a new one).
-            base = ImageEditEngine.renderEdits(context, decoded, QuickEdit.photoEditState(source, settings))
-            rendered = base
-            renderedKey = key
+            val renderedBitmap = renderPicture(context, source, file, settings) ?: return null
+            baseHolder = SharedBitmap(renderedBitmap)
+            synchronized(stateLock) {
+                rendered = baseHolder
+                renderedKey = key
+                generation++
+            }
         }
-        if (settings.scale >= 0.999f) return base
-        scaled?.takeIf { scaledKey == settings.scale && !it.isRecycled }?.let { return it }
-        scaled?.takeIf { it !== base }?.recycle()
+        val base = baseHolder.bitmap
+        if (settings.scale >= 0.999f) return baseHolder
+        scaled?.takeIf { scaledKey == settings.scale && !it.retired && !it.bitmap.isRecycled }?.let { return it }
+        val oldScaledToRecycle = synchronized(stateLock) {
+            val s = scaled
+            scaled = null
+            if (s != null && s !== baseHolder) s.retireAndTakeIfRecyclable() else null
+        }
+        if (oldScaledToRecycle != null && !oldScaledToRecycle.isRecycled) oldScaledToRecycle.recycle()
         val w = (base.width * settings.scale).roundToInt().coerceAtLeast(1)
         val h = (base.height * settings.scale).roundToInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(base, w, h, true).also {
-            scaled = it
-            scaledKey = settings.scale
-        }
+        val created = scalePicture(base, w, h)
+        val newScaled = if (created === base) baseHolder else SharedBitmap(created)
+        scaled = newScaled
+        scaledKey = settings.scale
+        return newScaled
     }
 
     private fun clearLocked() {
-        scaled?.takeIf { it !== rendered }?.recycle()
-        rendered?.recycle()
-        scaled = null
-        rendered = null
-        renderedKey = null
-        sizes.clear()
-        lastEncodedKey = null
-        lastEncodedBytes = null
+        val toRecycle = ArrayList<EncodableBitmap>(2)
+        synchronized(stateLock) {
+            generation++
+            val s = scaled
+            val r = rendered
+            if (s != null && s !== r) {
+                s.retireAndTakeIfRecyclable()?.let(toRecycle::add)
+            }
+            if (r != null) {
+                r.retireAndTakeIfRecyclable()?.let(toRecycle::add)
+            }
+            scaled = null
+            rendered = null
+            renderedKey = null
+            sizes.clear()
+            lastEncoded = null
+        }
+        for (bmp in toRecycle) {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
     }
 
     private class CountingStream : OutputStream() {

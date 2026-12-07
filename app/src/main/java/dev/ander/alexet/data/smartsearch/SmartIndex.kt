@@ -12,9 +12,22 @@ class QuantizedVector(val vec: ByteArray, val scale: Float) {
     companion object {
         fun of(values: FloatArray): QuantizedVector {
             var max = 0f
-            for (v in values) max = maxOf(max, abs(v))
-            val scale = if (max == 0f) 1f else max / 127f
-            val out = ByteArray(values.size) { i -> (values[i] / scale).roundToInt().coerceIn(-127, 127).toByte() }
+            for (v in values) {
+                if (v.isFinite()) {
+                    val a = abs(v)
+                    if (a > max) max = a
+                }
+            }
+            val scale = if (!max.isFinite() || max == 0f) 1f else max / 127f
+            val out = ByteArray(values.size) { i ->
+                val v = values[i]
+                if (!v.isFinite()) {
+                    0
+                } else {
+                    val scaled = v / scale
+                    if (!scaled.isFinite()) 0 else scaled.roundToInt().coerceIn(-127, 127).toByte()
+                }
+            }
             return QuantizedVector(out, scale)
         }
     }
@@ -22,10 +35,15 @@ class QuantizedVector(val vec: ByteArray, val scale: Float) {
 
 fun FloatArray.normalizedL2(): FloatArray {
     var sum = 0.0
-    for (v in this) sum += v * v
+    for (v in this) {
+        if (v.isFinite()) sum += v.toDouble() * v.toDouble()
+    }
     val norm = sqrt(sum).toFloat()
-    if (norm == 0f) return this
-    return FloatArray(size) { this[it] / norm }
+    if (!norm.isFinite() || norm == 0f) return FloatArray(size)
+    return FloatArray(size) { i ->
+        val v = this[i]
+        if (v.isFinite()) v / norm else 0f
+    }
 }
 
 /**
@@ -128,7 +146,7 @@ class SmartIndex(val dim: Int, initialCapacity: Int = INITIAL) {
                 i++
             }
             val score = dot * scalesArr[slot]
-            if (score < minScore) continue
+            if (!score.isFinite() || !(score >= minScore)) continue
             if (heapSize < cap) {
                 var pos = heapSize++
                 while (pos > 0) {

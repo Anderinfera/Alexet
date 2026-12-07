@@ -72,7 +72,7 @@ object VideoExportEngine {
         // when no re-encoding is needed (10x-100x faster than full decode+encode).
         if (canRemuxFastPath(project, config)) {
             val remuxed = withContext(Dispatchers.IO) {
-                tryRemuxFastPath(context, project.clips[0], config, outputFile, onProgress)
+                tryRemuxFastPath(context, project.clips[0], config, outputFile, onProgress) { isActive }
             }
             if (remuxed) return true
             outputFile.delete()
@@ -698,7 +698,7 @@ object VideoExportEngine {
                     // Decoded near the GIF size (a full 4K/8K frame is 33-132 MB and slow);
                     // twice the size, more when zoomed in, keeps the detail.
                     val maxDim = (maxOf(gifWidth, gifHeight) * 2 * clip.zoomScale.coerceIn(1f, 4f)).roundToInt()
-                    clipFrames.getOrPut(clip.id) { ClipFrames(context, clip) }.frameAt(sourceUs, maxDim)
+                    clipFrames.getOrPut(clip.id) { ClipFrames(context, clip) }.frameAt(sourceUs, maxDim) { isActive }
                 } else {
                     null
                 }
@@ -783,11 +783,12 @@ object VideoExportEngine {
         private var retriever: MediaMetadataRetriever? = null
         private var retrieved: Bitmap? = null
 
-        fun frameAt(sourceUs: Long, maxDim: Int): Bitmap? {
+        fun frameAt(sourceUs: Long, maxDim: Int, isActive: () -> Boolean = { true }): Bitmap? {
             reader?.let { r ->
                 try {
-                    return r.frameAt(sourceUs, maxDim)
+                    return r.frameAt(sourceUs, maxDim, isActive)
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     dev.ander.alexet.data.AppLog.w("VideoExport", "Decoder of clip ${clip.id} failed; frame by frame from here", e)
                     runCatching { r.close() }
                     reader = null
@@ -912,9 +913,9 @@ object VideoExportEngine {
     /**
      * Checks whether a single-clip export can be satisfied by lossless MediaExtractor + MediaMuxer
      * remuxing (10x-100x faster than decode+encode): no overlays, no extra audio tracks, no speed,
-     * no visual/color/framing/resolution/aspect/bitrate overrides, and no mid-GOP video start trim.
+     * no visual/color/framing/resolution/aspect/bitrate/quality overrides, and no mid-GOP video start trim.
      */
-    private fun canRemuxFastPath(project: VideoProjectState, config: VideoExportConfig): Boolean {
+    internal fun canRemuxFastPath(project: VideoProjectState, config: VideoExportConfig): Boolean {
         if (config.format != ExportFormat.MP4 && config.format != ExportFormat.AUDIO_ONLY) return false
         if (project.clips.size != 1 || project.audioTracks.isNotEmpty()) return false
         if (project.textOverlays.isNotEmpty() || project.imageOverlays.isNotEmpty()) return false
@@ -936,7 +937,20 @@ object VideoExportEngine {
         if (Math.floorMod(c.rotation, 90) != 0) return false
         if (config.resolution.targetHeight != null || config.aspectRatio.ratio != null) return false
         if (config.videoBitrate != null || config.constantBitrate) return false
+        // Respect quality slider/preset: only remux untouched video at full 100% / HIGH quality.
+        if (config.qualityPercent < 100 || config.quality != ExportQuality.HIGH) return false
         return true
+    }
+
+    /**
+     * Whether lossless remux can honor [targetFps] for a source track with [sourceFps].
+     * When [targetFps] requests an FPS cap (10..120), unknown/VFR source FPS must fall back
+     * to Transformer (matching [needsFrameDrop]).
+     */
+    internal fun isRemuxFpsCompatible(targetFps: Int, sourceFps: Float?): Boolean {
+        if (targetFps !in 10..120) return true
+        if (sourceFps == null || !sourceFps.isFinite() || sourceFps <= 0f) return false
+        return sourceFps <= targetFps + 0.5f
     }
 
     /**
@@ -949,12 +963,14 @@ object VideoExportEngine {
         config: VideoExportConfig,
         outputFile: File,
         onProgress: (Int) -> Unit,
+        isActive: () -> Boolean,
     ): Boolean {
         val audioOnly = VideoExportPlanner.removesVideoTrack(config.format)
         val dropAudio = clipRemovesAudio(clip)
         val extractor = android.media.MediaExtractor()
         var muxer: android.media.MediaMuxer? = null
         var muxerStarted = false
+        var succeeded = false
         try {
             val path = clip.media.absolutePath
             if (path != null && File(path).canRead()) {
@@ -971,12 +987,14 @@ object VideoExportEngine {
                 if (!audioOnly && videoTrack < 0 && mime.startsWith("video/")) {
                     // Only remux standard MP4-compatible codecs.
                     if (mime != MimeTypes.VIDEO_H264 && mime != MimeTypes.VIDEO_H265) return false
-                    // Respect explicit FPS cap: if source FPS exceeds target FPS, fall back to Transformer.
-                    if (config.fps in 10..120 && fmt.containsKey(android.media.MediaFormat.KEY_FRAME_RATE)) {
-                        val srcFps = runCatching { fmt.getInteger(android.media.MediaFormat.KEY_FRAME_RATE).toFloat() }
-                            .getOrElse { runCatching { fmt.getFloat(android.media.MediaFormat.KEY_FRAME_RATE) }.getOrDefault(0f) }
-                        if (srcFps > config.fps + 0.5f) return false
+                    // Respect explicit FPS cap; fall back to Transformer when source FPS exceeds target or is unknown.
+                    val srcFps = if (fmt.containsKey(android.media.MediaFormat.KEY_FRAME_RATE)) {
+                        runCatching { fmt.getInteger(android.media.MediaFormat.KEY_FRAME_RATE).toFloat() }
+                            .getOrElse { runCatching { fmt.getFloat(android.media.MediaFormat.KEY_FRAME_RATE) }.getOrNull() }
+                    } else {
+                        null
                     }
+                    if (!isRemuxFpsCompatible(config.fps, srcFps)) return false
                     if (fmt.containsKey(android.media.MediaFormat.KEY_ROTATION)) {
                         sourceRotation = Math.floorMod(fmt.getInteger(android.media.MediaFormat.KEY_ROTATION), 360)
                     }
@@ -1023,11 +1041,20 @@ object VideoExportEngine {
             muxerStarted = true
             val buffer = java.nio.ByteBuffer.allocateDirect(maxBuf.coerceIn(256 * 1024, 4 * 1024 * 1024))
             val info = android.media.MediaCodec.BufferInfo()
-            var basePtsUs = -1L
+            // For video remux (startUs == 0), keep original PTS without shifting/clamping so A/V
+            // start offsets stay synced; for audio-only trim, rebase to the first emitted sample.
+            var basePtsUs = if (audioOnly) -1L else 0L
+            var lastVideoPtsUs = Long.MIN_VALUE
+            var lastAudioPtsUs = Long.MIN_VALUE
+            var videoDone = videoTrack < 0
+            var audioDone = audioTrack < 0
+            var videoTailChecked = 0
             var lastPct = -1
             var samplesWritten = 0
             while (true) {
-                if (Thread.currentThread().isInterrupted) return false
+                if (!isActive() || Thread.currentThread().isInterrupted) {
+                    throw kotlinx.coroutines.CancellationException("Remux cancelled")
+                }
                 val srcTrack = extractor.sampleTrackIndex
                 if (srcTrack < 0) break
                 val dstTrack = trackMap[srcTrack]
@@ -1037,23 +1064,46 @@ object VideoExportEngine {
                 }
                 val pts = extractor.sampleTime
                 if (pts < 0L) break
-                if (pts > endUs) {
-                    if (videoTrack >= 0 && audioTrack >= 0) {
-                        // Other track may still have a few samples <= endUs; advance until both pass endUs.
-                        if (pts > endUs + 500_000L) break
+
+                val isVideo = srcTrack == videoTrack
+                if (isVideo) {
+                    // Reject streams with B-frames (out-of-order PTS) or large edit-list offsets;
+                    // Transformer handles ctts/B-frame dependencies and edit lists accurately.
+                    if (lastVideoPtsUs == Long.MIN_VALUE && pts > 500_000L) return false
+                    if (pts < lastVideoPtsUs) return false
+                    lastVideoPtsUs = pts
+                    if (pts > endUs) {
+                        videoDone = true
+                        videoTailChecked++
+                        if (audioDone && (!cutEnd || videoTailChecked >= 4)) break
                         extractor.advance()
                         continue
-                    } else {
-                        break
+                    }
+                    if (videoDone) {
+                        // A sample <= endUs arrived after a sample > endUs (B-frame reordering).
+                        return false
+                    }
+                } else {
+                    if (!audioOnly && lastAudioPtsUs == Long.MIN_VALUE && pts > 500_000L) return false
+                    if (pts < lastAudioPtsUs) return false
+                    lastAudioPtsUs = pts
+                    if (pts > endUs) {
+                        audioDone = true
+                        if (videoDone && (videoTrack < 0 || !cutEnd || videoTailChecked >= 4)) break
+                        extractor.advance()
+                        continue
                     }
                 }
+
                 val size = extractor.readSampleData(buffer, 0)
                 if (size < 0) break
                 if (pts >= startUs) {
                     if (basePtsUs < 0L) basePtsUs = pts
+                    val outPts = pts - basePtsUs
+                    if (outPts < 0L) return false
                     info.offset = 0
                     info.size = size
-                    info.presentationTimeUs = (pts - basePtsUs).coerceAtLeast(0L)
+                    info.presentationTimeUs = outPts
                     val sampleFlags = extractor.sampleFlags
                     var codecFlags = 0
                     if (sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
@@ -1073,6 +1123,7 @@ object VideoExportEngine {
             if (samplesWritten <= 0) return false
             muxer.stop()
             muxerStarted = false
+            succeeded = true
             onProgress(100)
             return true
         } catch (e: Throwable) {
@@ -1083,6 +1134,7 @@ object VideoExportEngine {
             if (muxerStarted) runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
+            if (!succeeded) runCatching { outputFile.delete() }
         }
     }
 

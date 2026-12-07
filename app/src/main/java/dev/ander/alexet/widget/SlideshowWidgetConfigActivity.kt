@@ -57,12 +57,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +82,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import dev.ander.alexet.MainActivity
@@ -157,13 +162,35 @@ private fun SlideshowPicker(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val hasAccess = remember { hasPhotoAccess(context) }
+    var hasAccess by remember { mutableStateOf(hasPhotoAccess(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasAccess = hasPhotoAccess(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var folders by remember { mutableStateOf<List<PickerFolder>?>(null) }
     LaunchedEffect(hasAccess) {
-        folders = if (hasAccess) withContext(Dispatchers.IO) { loadFolders(context) } else emptyList()
+        if (hasAccess) {
+            folders = null
+            folders = withContext(Dispatchers.IO) { loadFolders(context) }
+        } else {
+            folders = emptyList()
+        }
     }
     // In the order they were chosen: the widget shows them in that order.
-    val selected = remember { mutableStateListOf<String>().apply { addAll(initialPhotos) } }
+    val selected = rememberSaveable(
+        saver = listSaver(
+            save = { it.toList() },
+            restore = { mutableStateListOf<String>().apply { addAll(it) } },
+        ),
+    ) {
+        mutableStateListOf<String>().apply { addAll(initialPhotos) }
+    }
     val selectedIndexMap by remember {
         derivedStateOf {
             val map = HashMap<String, Int>(selected.size)
@@ -535,16 +562,25 @@ private fun loadFolders(context: Context): List<PickerFolder> {
     val settings = runCatching { AppGraph.settings(context).settings.value }.getOrNull()
     val showHidden = settings?.showHidden == true
     val hiddenInApp = settings?.hiddenAlbumIds.orEmpty()
+    val hiddenMedia = settings?.hiddenMediaIds.orEmpty()
     val folders = ArrayList<PickerFolder>()
-    folders += systemFolders(context, skip = { !showHidden && it in hiddenInApp })
+    folders += systemFolders(
+        context,
+        skipBucket = { !showHidden && it in hiddenInApp },
+        skipMedia = { !showHidden && it in hiddenMedia },
+    )
     if (showHidden && StorageAccess.canReadAllFiles()) {
         folders += hiddenFolders(context, settings.nomediaFolderPaths)
     }
     return folders.sortedByDescending { it.newestMs }
 }
 
-/** The folders the system lists, without those [skip] names. */
-private fun systemFolders(context: Context, skip: (Long) -> Boolean): List<PickerFolder> {
+/** The folders the system lists, without those [skipBucket] or [skipMedia] names. */
+private fun systemFolders(
+    context: Context,
+    skipBucket: (Long) -> Boolean,
+    skipMedia: (Long) -> Boolean,
+): List<PickerFolder> {
     // Name, newest date, photos: the query gives the newest first.
     val byFolder = LinkedHashMap<Long, Triple<String, Long, MutableList<Uri>>>()
     val projection = arrayOf(
@@ -567,11 +603,13 @@ private fun systemFolders(context: Context, skip: (Long) -> Boolean): List<Picke
             val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
             while (cursor.moveToNext()) {
                 val bucket = cursor.getLong(bucketCol)
-                if (skip(bucket)) continue
+                if (skipBucket(bucket)) continue
+                val id = cursor.getLong(idCol)
+                if (skipMedia(id)) continue
                 val entry = byFolder.getOrPut(bucket) {
                     Triple(cursor.getString(nameCol) ?: "", cursor.getLong(dateCol) * 1000L, mutableListOf())
                 }
-                entry.third += ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cursor.getLong(idCol))
+                entry.third += ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
             }
         }
     }.onFailure { SlideshowWidget.log("photos not listed", it) }

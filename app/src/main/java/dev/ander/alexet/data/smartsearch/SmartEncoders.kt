@@ -18,11 +18,21 @@ import java.nio.channels.FileChannel
 /** The text tower's token embedding table, int8 rows mapped from disk (~200 MB, never read whole). */
 class TokenTable(dir: File, private val manifest: SmartManifest) : Closeable {
     private val file = RandomAccessFile(File(dir, SmartManifest.TOKEN_TABLE), "r")
-    private val table: MappedByteBuffer = file.channel.map(FileChannel.MapMode.READ_ONLY, 0, file.length())
-    private val scales: FloatArray = File(dir, SmartManifest.TOKEN_SCALES).readBytes().let { bytes ->
-        val out = FloatArray(bytes.size / 4)
-        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(out)
-        out
+    private val table: MappedByteBuffer
+    private val scales: FloatArray
+
+    init {
+        try {
+            table = file.channel.map(FileChannel.MapMode.READ_ONLY, 0, file.length())
+            scales = File(dir, SmartManifest.TOKEN_SCALES).readBytes().let { bytes ->
+                val out = FloatArray(bytes.size / 4)
+                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(out)
+                out
+            }
+        } catch (e: Throwable) {
+            runCatching { file.close() }
+            throw e
+        }
     }
 
     private val rowBuf = ByteArray(manifest.dim)
@@ -192,17 +202,37 @@ object SmartImageLoader {
      * preprocessing), as ARGB pixels; null when it can't be decoded.
      */
     fun load(context: Context, media: GalleryMedia, size: Int): IntArray? {
-        val file = media.absolutePath?.let(::File)?.takeIf { it.isFile && it.canRead() }
-        val decoded = runCatching { ImageEditEngine.decodeSourceBitmap(context, file, media.uri, maxDim = size * 2) }.getOrNull()
-            ?: return null
-        val argb = if (decoded.config == Bitmap.Config.ARGB_8888) decoded else decoded.copy(Bitmap.Config.ARGB_8888, false).also { decoded.recycle() }
-        argb ?: return null
-        val scaled = Bitmap.createScaledBitmap(argb, size, size, true)
-        if (scaled !== argb) argb.recycle()
-        val out = IntArray(size * size)
-        scaled.getPixels(out, 0, size, 0, 0, size, size)
-        scaled.recycle()
-        return out
+        var decoded: Bitmap? = null
+        var argb: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            val file = media.absolutePath?.let(::File)?.takeIf { it.isFile && it.canRead() }
+            decoded = ImageEditEngine.decodeSourceBitmap(context, file, media.uri, maxDim = size * 2) ?: return null
+            argb = if (decoded.config == Bitmap.Config.ARGB_8888) {
+                decoded
+            } else {
+                decoded.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+            }
+            if (argb !== decoded) {
+                decoded.recycle()
+                decoded = null
+            }
+            scaled = Bitmap.createScaledBitmap(argb, size, size, true)
+            if (scaled !== argb) {
+                argb.recycle()
+                argb = null
+            }
+            val out = IntArray(size * size)
+            scaled.getPixels(out, 0, size, 0, 0, size, size)
+            out
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        } finally {
+            scaled?.let { if (!it.isRecycled) it.recycle() }
+            argb?.let { if (it !== scaled && !it.isRecycled) it.recycle() }
+            decoded?.let { if (it !== argb && it !== scaled && !it.isRecycled) it.recycle() }
+        }
     }
 }
 

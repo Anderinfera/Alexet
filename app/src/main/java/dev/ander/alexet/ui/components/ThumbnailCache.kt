@@ -7,6 +7,7 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import dev.ander.alexet.data.GalleryMedia
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -16,8 +17,9 @@ import java.util.concurrent.atomic.AtomicLong
  * gets its id from its name): the ready thumbnails then go to the new keys instead.
  */
 object ThumbnailCache {
-    /** Generations tried (see [LocalFolderThumbEpoch]); the same range the repository evicts. */
-    private const val MAX_GENERATION = 10
+    /** Baseline generations tried (see [LocalFolderThumbEpoch]); grows if higher epochs are seen. */
+    private const val MIN_MAX_GENERATION = 10
+    private val maxSeenGeneration = AtomicInteger(MIN_MAX_GENERATION)
 
     /** Suffixes of every grid thumbnail size [thumbnailPx] gives. */
     private val SIZE_SUFFIXES: List<String> =
@@ -25,14 +27,24 @@ object ThumbnailCache {
 
     private val stagedCount = AtomicLong()
 
+    internal fun recordGeneration(generation: Int) {
+        if (generation <= MIN_MAX_GENERATION) return
+        maxSeenGeneration.accumulateAndGet(generation, ::maxOf)
+    }
+
+    internal fun resetMaxGenerationForTests() {
+        maxSeenGeneration.set(MIN_MAX_GENERATION)
+    }
+
     /** A file whose thumbnails' key changes while its picture stays the same. */
     data class Move(val fromId: Long, val fromModifiedMs: Long, val toId: Long, val toModifiedMs: Long)
 
     private class Pending(val key: String, val memory: MemoryCache.Value?, val staged: String?)
 
-    private fun keysOf(id: Long, modifiedMs: Long): List<String> {
-        val out = ArrayList<String>((MAX_GENERATION + 1) * (SIZE_SUFFIXES.size + 1))
-        for (g in 0..MAX_GENERATION) {
+    internal fun keysOf(id: Long, modifiedMs: Long): List<String> {
+        val maxGen = maxSeenGeneration.get()
+        val out = ArrayList<String>((maxGen + 1) * (SIZE_SUFFIXES.size + 1))
+        for (g in 0..maxGen) {
             for (suffix in SIZE_SUFFIXES) out += "thumb-$id-$modifiedMs-g$g$suffix"
             out += "full-$id-$modifiedMs-g$g"
         }
@@ -73,18 +85,27 @@ object ThumbnailCache {
         }
     }
 
-    /** Drops [items]' thumbnails (memory, disk, pinned folder covers): made again when next shown. */
+    /** Drops [items]' thumbnails (memory, disk, failure markers, pinned folder covers): made again when next shown. */
     fun forget(context: Context, items: Collection<GalleryMedia>) {
         if (items.isEmpty()) return
+        val prefixes = ArrayList<String>(items.size * 2)
+        val keys = ArrayList<String>()
+        for (item in items) {
+            val thumbPrefix = "thumb-${item.id}-"
+            val fullPrefix = "full-${item.id}-"
+            prefixes += thumbPrefix
+            prefixes += fullPrefix
+            ThumbnailFailures.forgetPrefix(thumbPrefix)
+            ThumbnailFailures.forgetPrefix(fullPrefix)
+            dev.ander.alexet.data.FolderCoverCache.removeByPrefix("thumb-${item.id}-${item.dateModifiedMs}-")
+            keys += keysOf(item.id, item.dateModifiedMs)
+        }
         runCatching {
             val loader = SingletonImageLoader.get(context)
-            for (item in items) {
-                for (key in keysOf(item.id, item.dateModifiedMs)) {
-                    loader.memoryCache?.remove(MemoryCache.Key(key))
-                    loader.diskCache?.remove(key)
-                }
-                dev.ander.alexet.data.FolderCoverCache.removeByPrefix("thumb-${item.id}-${item.dateModifiedMs}-")
+            for (key in keys) {
+                loader.memoryCache?.remove(MemoryCache.Key(key))
             }
+            ThumbDiskCache.invalidateAndRemove(loader.diskCache, prefixes, keys)
         }
     }
 

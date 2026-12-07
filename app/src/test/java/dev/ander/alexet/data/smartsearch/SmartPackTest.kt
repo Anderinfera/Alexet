@@ -155,4 +155,21 @@ class SmartPackTest {
         assertNull(imported.indexFile)
         assertFalse(SmartConfigBundle.isZip('{'.code, '"'.code))
     }
+
+    @Test
+    fun settingsBundleDeletesTempIndexWhenPackValidationFails() {
+        val staging = tmp.newFolder("bad-staging")
+        val temp = tmp.newFolder("bad-temp")
+        // Index entry arrives BEFORE a broken model (missing files), so finish() throws.
+        val entries = listOf(
+            SmartSearch.INDEX_ENTRY to ByteArray(64) { 3 },
+            SmartSearch.MODEL_PREFIX + SmartManifest.MANIFEST to manifest(packFiles()),
+        )
+        try {
+            SmartConfigBundle.read(ByteArrayInputStream(zip(entries)), { staging }, temp)
+            fail("expected IOException for incomplete model")
+        } catch (_: IOException) {
+        }
+        assertFalse("temp index file leaked on failure", File(temp, "smart-index-import.bin").exists())
+    }
 }
