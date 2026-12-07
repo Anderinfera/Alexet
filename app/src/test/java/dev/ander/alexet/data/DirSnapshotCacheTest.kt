@@ -56,6 +56,10 @@ class DirSnapshotCacheTest {
         assertEquals(4, reads)
         cache.get(dir)
         assertEquals(4, reads)
+        cache.clear()
+        assertEquals(0, cache.size)
+        cache.get(dir)
+        assertEquals(5, reads)
     }
 
     @Test

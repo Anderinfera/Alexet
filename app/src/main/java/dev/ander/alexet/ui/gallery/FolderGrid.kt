@@ -350,7 +350,7 @@ fun FolderGrid(
                     hovered = album.id == hoveredAlbumId,
                     highlighted = album.id == highlightedAlbumId,
                     stamped = album.id in stampedAlbumIds || album.id in displayAlbumIdSet,
-                    hidden = album.id in hiddenAlbumIds,
+                    hidden = album.id in hiddenAlbumIds || album.legacyBucketIds.any { it in hiddenAlbumIds },
                     isAnonymous = album.id in anonymousAlbumIds,
                     downloading = album.id in downloadingAlbumIds,
                     folderDragEnabled = folderDragEnabled && !hasFileSelection && displayAlbumIdSet.isEmpty(),
@@ -600,7 +600,7 @@ fun FolderCover(
     Box(modifier.fillMaxSize().clip(shape)) {
         val cover = album.cover
         val hiddenCover = LocalHiddenCoverConfig.current
-        if (album.isHidden && !album.isSecure && hiddenCover.style != dev.ander.alexet.data.HiddenCoverStyle.OFF) {
+        if ((album.isHidden || hidden) && !album.isSecure && hiddenCover.style != dev.ander.alexet.data.HiddenCoverStyle.OFF) {
             HiddenFolderCover(cover = cover, config = hiddenCover, modifier = Modifier.fillMaxSize())
         } else if (album.isSecure) {
             Box(

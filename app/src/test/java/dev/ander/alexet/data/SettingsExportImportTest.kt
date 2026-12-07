@@ -372,4 +372,54 @@ class SettingsExportImportTest {
         val hidden = m.copy(relativePath = "", absolutePath = "/storage/emulated/0/Download/Secret/x.png")
         assertEquals("download/secret/x.png", MediaRefs.portablePath(hidden))
     }
+
+    @Test
+    fun hiddenCoverStripesWithEmptyPaletteSurvivesImportFlushAndRestart() {
+        val prefs = MemoryPrefs()
+        val store = SettingsStore(FakeContext(prefs))
+        // Simulate an earlier write before import (e.g. first-open / foldable detection).
+        store.markFirstTimeOpened()
+        kotlinx.coroutines.runBlocking { store.flush() }
+
+        val payload = """
+            {
+              "schemaVersion": 1,
+              "showHidden": true,
+              "nomediaFolderPaths": [],
+              "hiddenAlbumIds": [1926592135094448865],
+              "hiddenCover": {
+                "style": "STRIPES",
+                "pixels": 18,
+                "blur": 2,
+                "imageVersion": 0,
+                "color": -13154481,
+                "stripeCount": 8,
+                "stripeWidth": 50,
+                "angle": 57,
+                "checkerCells": 10,
+                "colorA": -16777216,
+                "colorB": -8875876,
+                "random": "NONE",
+                "colorLimit": "NONE",
+                "hueFrom": 0,
+                "hueTo": 120,
+                "palette": []
+              }
+            }
+        """.trimIndent()
+        assertTrue(store.importJson(payload))
+        kotlinx.coroutines.runBlocking { store.flush() }
+
+        val reloaded = SettingsStore(FakeContext(prefs)).settings.value
+        assertTrue(reloaded.showHidden)
+        assertEquals(HiddenCoverStyle.STRIPES, reloaded.hiddenCover.style)
+        assertEquals(8, reloaded.hiddenCover.stripeCount)
+        assertEquals(50, reloaded.hiddenCover.stripeWidth)
+        assertEquals(57, reloaded.hiddenCover.angle)
+        assertEquals(-16777216, reloaded.hiddenCover.colorA)
+        assertEquals(-8875876, reloaded.hiddenCover.colorB)
+        assertEquals(HiddenCoverRandom.NONE, reloaded.hiddenCover.random)
+        assertEquals(HiddenCoverColorLimit.NONE, reloaded.hiddenCover.colorLimit)
+        assertEquals(emptyList<Int>(), reloaded.hiddenCover.palette)
+    }
 }

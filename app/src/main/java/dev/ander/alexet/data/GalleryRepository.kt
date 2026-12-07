@@ -401,13 +401,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             if (nomediaCache == null) {
                 quickNomediaFromIndex()?.let { takeInHiddenRead(it, onlyIfNothingCached = true) }
             }
-            scheduleDeferredNomediaScan()
+            val delayMs = if (settings.settings.value.nomediaFolderPaths.isEmpty()) 0L else 6_000L
+            scheduleDeferredNomediaScan(delayMs = delayMs)
             requestRefresh()
         }
     }
 
-    /** All-files access as last seen; null before the first look. */
-    @Volatile private var hadAllFilesAccess: Boolean? = null
+    /** All-files access as last seen; initialized immediately so the first grant transition is never missed. */
+    @Volatile private var hadAllFilesAccess: Boolean = StorageAccess.canReadAllFiles()
 
     /**
      * Called when the app comes back (the user may have granted all-files access in the system
@@ -418,9 +419,10 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         val now = StorageAccess.canReadAllFiles()
         val before = hadAllFilesAccess
         hadAllFilesAccess = now
-        if (before == false && now) {
+        if (!before && now) {
             AppLog.event("Hidden") { "all-files access granted: hidden folders walked again" }
-            rescanHiddenNow()
+            nomediaScanner.clearCaches()
+            rescanHiddenNow(delayMs = 0L, listAll = true)
             requestRefresh(full = true)
         }
     }
@@ -5302,27 +5304,27 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     }
 
     /** Hidden-folder settings changed from outside (config import): walk the folders now (or after [delayMs]). */
-    fun rescanHiddenNow(delayMs: Long = 0L) {
-        if (!scanHidden.get()) return
+    fun rescanHiddenNow(delayMs: Long = 0L, listAll: Boolean = false) {
+        if (!scanHidden.get() || !StorageAccess.canReadAllFiles()) return
         nomediaFullScanAt = 0L
         hiddenScanJob?.cancel()
-        scheduleDeferredNomediaScan(delayMs = delayMs)
+        scheduleDeferredNomediaScan(delayMs = delayMs, listAll = listAll)
     }
 
     /** The check of [hiddenScanJob] and the start of a new one are one step (two heavy walks otherwise). */
     private val hiddenScanLock = Any()
 
-    fun scheduleDeferredNomediaScan(delayMs: Long = 6_000L): Unit = synchronized(hiddenScanLock) {
-        if (!scanHidden.get()) return
+    fun scheduleDeferredNomediaScan(delayMs: Long = 6_000L, listAll: Boolean = false): Unit = synchronized(hiddenScanLock) {
+        if (!scanHidden.get() || !StorageAccess.canReadAllFiles()) return
         if (hiddenScanJob?.isActive == true) return
         val age = System.currentTimeMillis() - nomediaFullScanAt
         if (nomediaFullScanAt > 0L && age < FULL_NOMEDIA_SCAN_MS) return
         val epoch = nomediaScanEpoch.incrementAndGet()
         hiddenScanJob = ioScope.launch {
             delay(delayMs)
-            if (epoch != nomediaScanEpoch.get() || !scanHidden.get()) return@launch
-            val full = withContext(choresDispatcher) { walkHiddenFolders() }
-            if (epoch != nomediaScanEpoch.get() || !scanHidden.get()) return@launch
+            if (epoch != nomediaScanEpoch.get() || !scanHidden.get() || !StorageAccess.canReadAllFiles()) return@launch
+            val full = withContext(choresDispatcher) { walkHiddenFolders(listAll = listAll) }
+            if (epoch != nomediaScanEpoch.get() || !scanHidden.get() || !StorageAccess.canReadAllFiles()) return@launch
             storeWalk(full)
         }
     }
@@ -5340,6 +5342,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
 
     /** Keeps a walk's result; the lists change only when the hidden folders did. */
     private fun storeWalk(full: NomediaScanResult) {
+        if (!StorageAccess.canReadAllFiles()) return
         nomediaVersion.incrementAndGet()
         nomediaFullScanAt = System.currentTimeMillis()
         settings.setNomediaFolderPaths(full.hiddenRelativePaths)
@@ -5407,14 +5410,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         minAgeMs: Long = FULL_NOMEDIA_SCAN_MS,
         listAll: Boolean = false,
     ): Unit = synchronized(hiddenScanLock) {
-        if (!scanHidden.get()) return
+        if (!scanHidden.get() || !StorageAccess.canReadAllFiles()) return
         if (hiddenScanJob?.isActive == true && !force) return
         val age = System.currentTimeMillis() - nomediaFullScanAt
         if (!force && nomediaFullScanAt > 0L && age < minAgeMs) return
         val epoch = nomediaScanEpoch.incrementAndGet()
         hiddenScanJob = ioScope.launch {
             val full = walkHiddenFolders(listAll)
-            if (epoch != nomediaScanEpoch.get()) return@launch
+            if (epoch != nomediaScanEpoch.get() || !StorageAccess.canReadAllFiles()) return@launch
             storeWalk(full)
         }
     }
@@ -5559,7 +5562,8 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 if (nomediaCache == null) {
                     quickNomediaFromIndex()?.let { takeInHiddenRead(it, onlyIfNothingCached = true) }
                 }
-                scheduleDeferredNomediaScan()
+                val delayMs = if (settings.settings.value.nomediaFolderPaths.isEmpty()) 0L else 6_000L
+                scheduleDeferredNomediaScan(delayMs = delayMs)
             }
 
             merge(

@@ -78,6 +78,11 @@ internal class DirSnapshotCache<T : Any>(
         kept.remove(dir.path)
     }
 
+    /** Drops every kept listing (e.g. after all-files access is granted so FUSE shows hidden entries). */
+    fun clear() {
+        kept.clear()
+    }
+
     val size: Int get() = kept.size
 
     companion object {

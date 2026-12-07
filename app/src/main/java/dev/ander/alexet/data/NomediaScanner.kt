@@ -43,7 +43,10 @@ object StorageAccess {
     }
 }
 
-internal class NomediaScanner(context: Context) {
+internal class NomediaScanner(
+    context: Context,
+    private val uriOf: (File) -> Uri = Uri::fromFile,
+) {
 
     private val appContext = context.applicationContext
 
@@ -64,7 +67,12 @@ internal class NomediaScanner(context: Context) {
      * last walk are not listed again; [force] (the refresh gesture) lists every folder.
      */
     fun scan(force: Boolean = false): NomediaScanResult {
-        val roots = distinctRoots()
+        if (!StorageAccess.canReadAllFiles()) return NomediaScanResult.Empty
+        return scanRoots(distinctRoots(), force = force)
+    }
+
+    /** Walks [roots] for `.nomedia` folders and collects their media (exposed for unit tests). */
+    internal fun scanRoots(roots: List<File>, force: Boolean = false): NomediaScanResult {
         if (roots.isEmpty()) return NomediaScanResult.Empty
         val nomediaDirs = ArrayList<Pair<File, File>>()
         val visited = HashSet<String>()
@@ -88,7 +96,7 @@ internal class NomediaScanner(context: Context) {
         maxFilesPerAlbum: Int = MAX_FILES_PER_ALBUM,
         force: Boolean = false,
     ): NomediaScanResult {
-        if (relativePaths.isEmpty()) return NomediaScanResult.Empty
+        if (relativePaths.isEmpty() || !StorageAccess.canReadAllFiles()) return NomediaScanResult.Empty
         val roots = distinctRoots()
         if (roots.isEmpty()) return NomediaScanResult.Empty
         val media = ArrayList<GalleryMedia>()
@@ -117,6 +125,12 @@ internal class NomediaScanner(context: Context) {
     fun forget(dir: File) {
         contents.invalidate(dir)
         structures.invalidate(dir)
+    }
+
+    /** Drops all cached directory structures and contents (e.g. when all-files access changes). */
+    fun clearCaches() {
+        structures.clear()
+        contents.clear()
     }
 
     fun directoryForRelativePath(relativePath: String): File? = Companion.directoryForRelativePath(relativePath, appContext)
@@ -186,10 +200,7 @@ internal class NomediaScanner(context: Context) {
         // Skip known file extensions before stat(): avoids thousands of FUSE stats on media-heavy folders.
         val subdirs = ArrayList<DirEntry>()
         for (name in names) {
-            if (mimeOf(name) != null ||
-                name.endsWith(SecureFolderManager.ENC_EXTENSION, ignoreCase = true) ||
-                OtherFiles.isListedName(name)
-            ) continue
+            if (isKnownFileName(name)) continue
             val entry = DirSnapshotCache.entryOf(dir, name)
             if (entry != null && entry.isDirectory) subdirs += entry
         }
@@ -257,7 +268,7 @@ internal class NomediaScanner(context: Context) {
         val bucketKey = relativePath.trim().trim('/').ifBlank { albumDir.name }
         return GalleryMedia(
             id = syntheticId(path),
-            uri = Uri.fromFile(File(path)),
+            uri = uriOf(File(path)),
             displayName = entry.name,
             mimeType = mime,
             dateTakenMs = 0L,
@@ -443,6 +454,19 @@ internal class NomediaScanner(context: Context) {
             val ext = if (dot >= 0 && dot < name.length - 1) name.substring(dot + 1).lowercase() else ""
             return MIME_BY_EXTENSION[ext]
         }
+
+        /**
+         * Names carrying a known file extension (media, RAW, encrypted vault files, temp files, or
+         * recognized document/archive/audio/etc. extensions). Used to skip stat() on files during
+         * directory walks without skipping directory names such as "Gallery" or "Anime".
+         */
+        internal fun isKnownFileName(name: String): Boolean =
+            mimeOf(name) != null ||
+                isRawImage(name) ||
+                name.endsWith(SecureFolderManager.ENC_EXTENSION, ignoreCase = true) ||
+                name.endsWith(".tmp_enc", ignoreCase = true) ||
+                name.endsWith(".tmp_dec", ignoreCase = true) ||
+                OtherFiles.kindOf(name) != OtherFiles.Kind.OTHER
 
         /**
          * Same as `mimeOf(name)?.startsWith("video/") == true`, without allocating: asked for every

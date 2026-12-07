@@ -6477,7 +6477,10 @@ class GalleryViewModel(
                     idForPath = { index[it] },
                     onSecurePaths = { paths -> registerImportedSecureFolders(paths) },
                 )
-            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
+            }.onFailure {
+                if (it is CancellationException) throw it
+                dev.ander.alexet.data.AppLog.e("GalleryViewModel", "Config import failed", it)
+            }.getOrDefault(false)
             if (ok) {
                 before?.let { applyImportedSettings(it, store.settings.value) }
                 // The whole imported config on disk now, not ~120 ms later.
@@ -6485,7 +6488,7 @@ class GalleryViewModel(
                 // "Pokaż ukryte" and the hidden folder list may come from the file: apply them now,
                 // not on the next launch.
                 repository.setScanHidden(store.settings.value.showHidden || interaction.value.revealHidden || pickerHiddenHold)
-                repository.rescanHiddenNow()
+                repository.rescanHiddenNow(delayMs = 0L, listAll = true)
             }
             withContext(Dispatchers.Main) {
                 if (ok) toast(R.string.config_imported) else toast(R.string.config_import_failed)

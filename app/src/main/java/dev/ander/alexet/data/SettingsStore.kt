@@ -540,7 +540,7 @@ class SettingsStore(context: Context) {
         val prev = lastWritten
         if (!dirty && (prev == null || prev == value)) return
         if (prev != null && prev == value) {
-            dirty = false
+            dirty = _settings.value != value
             return
         }
         // Already running off Main under writeMutex: commit() avoids QueuedWork stalls on Main at onStop.
@@ -664,7 +664,7 @@ class SettingsStore(context: Context) {
             }
         }
         lastWritten = value
-        dirty = false
+        dirty = _settings.value != value
     }
 
     fun setShowNavArrows(show: Boolean) = update { it.copy(showNavArrows = show) }
