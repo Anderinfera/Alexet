@@ -89,6 +89,8 @@ object DuplicateFinder {
         val total = sameSize.sumOf { it.size }.coerceAtLeast(1)
         val done = java.util.concurrent.atomic.AtomicInteger(0)
         val nextGroup = java.util.concurrent.atomic.AtomicInteger(0)
+        val progressLock = Any()
+        var lastReportedCompleted = 0
         val workers = minOf(4, sameSize.size)
         val byGroup = arrayOfNulls<List<List<GalleryMedia>>>(sameSize.size)
         coroutineScope {
@@ -118,7 +120,12 @@ object DuplicateFinder {
                         }
                         if (found.isNotEmpty()) byGroup[idx] = found
                         val completed = done.addAndGet(group.size)
-                        onProgress(completed.toFloat() / total)
+                        synchronized(progressLock) {
+                            if (completed > lastReportedCompleted) {
+                                lastReportedCompleted = completed
+                                onProgress(completed.toFloat() / total)
+                            }
+                        }
                     }
                 }
             }.awaitAll()

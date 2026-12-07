@@ -92,12 +92,14 @@ object FolderDeleteQueue {
     /** File reads and writes run one at a time, in the order they were asked for. */
     private val fileScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + handler)
     @Volatile private var restoreAsked = false
+    @Volatile private var appContext: Context? = null
 
     fun isDeleting(albumId: Long): Boolean = albumId in _jobs.value
 
     fun enqueue(context: Context, albumId: Long, name: String, items: List<GalleryMedia>, toTrash: Boolean) {
         if (items.isEmpty()) return
         val app = context.applicationContext
+        appContext = app
         synchronized(lock) {
             if (albumId in queued) return
             queued[albumId] = QueuedFolder(albumId, name, toTrash, items.size, items)
@@ -122,6 +124,7 @@ object FolderDeleteQueue {
                 folder
             }
         }
+        appContext?.let { save(it) }
         AppLog.event("Action") { "folderDelete cancel album=$albumId" }
         if (waiting != null) {
             val result = FolderDeleteResult(waiting.albumId, waiting.name, waiting.toTrash, waiting.total,
@@ -139,6 +142,7 @@ object FolderDeleteQueue {
         if (restoreAsked) return
         restoreAsked = true
         val app = context.applicationContext
+        appContext = app
         fileScope.launch {
             val file = File(app.filesDir, FILE_NAME)
             if (!file.exists()) return@launch
@@ -311,7 +315,7 @@ object FolderDeleteQueue {
 
     /** Only from [fileScope] (or code already running there). */
     private fun saveNow(app: Context) {
-        val snapshot = synchronized(lock) { queued.values.toList() }
+        val snapshot = synchronized(lock) { queued.values.filterNot { it.cancelled } }
         val file = File(app.filesDir, FILE_NAME)
         if (snapshot.isEmpty()) {
             file.delete()
@@ -342,14 +346,50 @@ object FolderDeleteQueue {
         return JSONObject().put("version", 1).put("folders", array).toString()
     }
 
-    private fun decode(text: String): List<QueuedFolder> {
+    private fun decode(text: String, parseUri: (String) -> Uri = Uri::parse): List<QueuedFolder> {
         val array = JSONObject(text).getJSONArray("folders")
         return (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
             val itemsJson = o.getJSONArray("items")
-            val items = (0 until itemsJson.length()).map { itemsJson.getJSONObject(it).toQueueMedia() }
+            val items = (0 until itemsJson.length()).map { itemsJson.getJSONObject(it).toQueueMedia(parseUri) }
             QueuedFolder(o.getLong("albumId"), o.getString("name"), o.getBoolean("toTrash"), o.getInt("total"), items)
         }
+    }
+
+    internal fun decodeItemsForTest(text: String, parseUri: (String) -> Uri): Map<Long, List<GalleryMedia>> =
+        decode(text, parseUri).associate { it.albumId to it.allItems }
+
+    internal fun seedForTest(
+        context: Context,
+        albumId: Long,
+        name: String,
+        items: List<GalleryMedia>,
+        toTrash: Boolean,
+        running: Boolean,
+    ) {
+        val app = context.applicationContext
+        appContext = app
+        synchronized(lock) {
+            queued[albumId] = QueuedFolder(albumId, name, toTrash, items.size, items)
+            _jobs.value = _jobs.value + (albumId to FolderDeleteProgress(albumId, name, toTrash, items.size, running = running))
+        }
+        save(app)
+    }
+
+    internal fun flushFileOpsForTest() {
+        kotlinx.coroutines.runBlocking { fileScope.launch {}.join() }
+    }
+
+    internal fun resetForTest() {
+        flushFileOpsForTest()
+        synchronized(lock) {
+            queued.clear()
+            _jobs.value = emptyMap()
+            worker?.cancel()
+            worker = null
+        }
+        restoreAsked = false
+        appContext = null
     }
 
     private fun GalleryMedia.toQueueJson(): JSONObject = JSONObject().apply {
@@ -370,11 +410,12 @@ object FolderDeleteQueue {
         put("hidden", isHidden)
         absolutePath?.let { put("path", it) }
         put("rawBucket", rawBucketId)
+        put("other", isOtherFile)
     }
 
-    private fun JSONObject.toQueueMedia(): GalleryMedia = GalleryMedia(
+    private fun JSONObject.toQueueMedia(parseUri: (String) -> Uri = Uri::parse): GalleryMedia = GalleryMedia(
         id = getLong("id"),
-        uri = Uri.parse(getString("uri")),
+        uri = parseUri(getString("uri")),
         displayName = getString("name"),
         mimeType = optString("mime"),
         dateTakenMs = optLong("taken"),
@@ -390,5 +431,6 @@ object FolderDeleteQueue {
         isHidden = optBoolean("hidden"),
         absolutePath = if (has("path")) getString("path") else null,
         rawBucketId = optLong("rawBucket"),
+        isOtherFile = optBoolean("other"),
     )
 }

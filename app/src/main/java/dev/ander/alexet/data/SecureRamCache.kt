@@ -50,8 +50,15 @@ object SecureRamCache {
                 "(format ${if (EncryptedFormat.isChunked(file)) "v2 chunked" else "v1 single"})"
         }
         if (bytes == null) return null
+        if (synchronized(lock) { lockGeneration != generation }) {
+            Arrays.fill(bytes, 0.toByte())
+            return null
+        }
         if (cache && bytes.size <= MAX_SINGLE_FILE_BYTES) {
-            put(keyOf(file), bytes.copyOf(), generation)
+            if (!put(keyOf(file), bytes.copyOf(), generation)) {
+                Arrays.fill(bytes, 0.toByte())
+                return null
+            }
         }
         return bytes
     }

@@ -71,9 +71,13 @@ class TrashManager(private val context: Context) {
      */
     @Volatile var ownWriteListener: ((file: File, done: Boolean) -> Unit)? = null
 
+    @Volatile private var cachedTrashDir: File? = null
+    @Volatile private var cachedUnderPrimary = false
+
     private fun resolveTrashDir(): File {
         val root = Environment.getExternalStorageDirectory()
-        val dir = if (root != null && root.canWrite()) {
+        val underPrimary = root != null && root.canWrite()
+        val dir = if (underPrimary) {
             File(root, ".alexet_trash")
         } else {
             val extFiles = appContext.getExternalFilesDir(null)
@@ -88,10 +92,21 @@ class TrashManager(private val context: Context) {
         }
         val nomedia = File(dir, ".nomedia")
         if (!nomedia.exists()) runCatching { nomedia.createNewFile() }
+        cachedTrashDir = dir
+        cachedUnderPrimary = underPrimary
         return dir
     }
 
-    private val trashDir: File by lazy { resolveTrashDir() }
+    private val trashDir: File
+        get() {
+            val cached = cachedTrashDir
+            if (cached != null) {
+                if (cachedUnderPrimary) return cached
+                val root = Environment.getExternalStorageDirectory()
+                if (root == null || !root.canWrite()) return cached
+            }
+            return resolveTrashDir()
+        }
 
     /**
      * Trash folders used by earlier runs: the location depends on all-files access, which can be
@@ -110,9 +125,14 @@ class TrashManager(private val context: Context) {
 
     /** Set once the index was read; every operation reads it first so none saves over it unread. */
     private var loaded = false
+    private var loadedTrashDirPath: String? = null
 
     private fun ensureLoadedLocked() {
-        if (!loaded) loadInternal()
+        val currentPath = runCatching { trashDir.canonicalPath }.getOrDefault(trashDir.absolutePath)
+        if (!loaded || loadedTrashDirPath != currentPath) {
+            loadInternal()
+            loadedTrashDirPath = currentPath
+        }
     }
 
     private val indexFile: File
@@ -143,24 +163,44 @@ class TrashManager(private val context: Context) {
         }
     }
 
+    private fun uniqueTrashId(usedIds: MutableSet<Long>, trashFilePath: String): Long {
+        var attempt = 0
+        while (true) {
+            val key = if (attempt == 0) "trash:$trashFilePath" else "trash:$trashFilePath#$attempt"
+            val candidate = NomediaScanner.syntheticId(key)
+            if (usedIds.add(candidate)) return candidate
+            attempt++
+        }
+    }
+
     private fun loadInternal() {
-        val merged = LinkedHashMap<Long, TrashedItem>()
-        readIndex(indexFile).forEach { merged[it.id] = it }
+        val merged = LinkedHashMap<String, TrashedItem>()
+        readIndex(indexFile).forEach { merged[it.trashFilePath] = it }
         val migratedFrom = ArrayList<File>()
         for (dir in otherTrashDirs()) {
             val other = File(dir, INDEX_NAME)
             if (!other.isFile) continue
-            readIndex(other).forEach { merged.putIfAbsent(it.id, it) }
+            readIndex(other).forEach { merged.putIfAbsent(it.trashFilePath, it) }
             migratedFrom += other
         }
         // Files moved in by a batch whose index write never happened (process killed, write
         // failed) or kept by an index that had to be set aside: entries again, so they show in the
         // trash and can be restored or purged.
         val recovered = recoverUnindexed(merged)
-        _indexedItems.value = merged.values.toList()
+        val usedIds = HashSet<Long>(merged.size * 2)
+        var deduped = false
+        val items = merged.values.map { item ->
+            if (usedIds.add(item.id)) {
+                item
+            } else {
+                deduped = true
+                item.copy(id = uniqueTrashId(usedIds, item.trashFilePath))
+            }
+        }
+        _indexedItems.value = items
         loaded = true
-        if (migratedFrom.isNotEmpty() || recovered > 0) {
-            if (saveInternal(merged.values.toList())) pendingJournal.delete()
+        if (migratedFrom.isNotEmpty() || recovered > 0 || deduped) {
+            if (saveInternal(items)) pendingJournal.delete()
             migratedFrom.forEach { old -> old.renameTo(File(old.parentFile, "$INDEX_NAME.merged")) }
         } else if (pendingJournal.exists()) {
             pendingJournal.delete()
@@ -174,44 +214,41 @@ class TrashManager(private val context: Context) {
     private val pendingJournal: File
         get() = File(trashDir, "$INDEX_NAME.pending")
 
-    private fun recoverUnindexed(merged: LinkedHashMap<Long, TrashedItem>): Int {
-        val indexedPaths = merged.values.mapTo(HashSet()) { it.trashFilePath }
+    private fun recoverUnindexed(merged: LinkedHashMap<String, TrashedItem>): Int {
         var recovered = 0
         // 1. The journal knows the original place of every file of the interrupted batch.
         if (pendingJournal.isFile) {
             val planned = runCatching { parseEntries(JSONArray(pendingJournal.readText())) }.getOrDefault(emptyList())
             for (entry in planned) {
-                if (entry.trashFilePath in indexedPaths || !File(entry.trashFilePath).isFile) continue
-                merged[entry.id] = entry
-                indexedPaths += entry.trashFilePath
+                if (entry.trashFilePath in merged || !File(entry.trashFilePath).isFile) continue
+                merged[entry.trashFilePath] = entry
                 recovered++
             }
         }
         // 2. Any other file in the trash folder without an entry (index set aside, older crash):
         // its name is "<trashedAt>_<id>_<name>"; it is restored to Pictures/Restored.
-        val trashDirPath = trashDir.absolutePath
-        val names = trashDir.list().orEmpty()
+        val dir = trashDir
+        val names = dir.list().orEmpty()
         for (rawName in names) {
             if (rawName.startsWith(INDEX_NAME) || rawName.startsWith(".")) continue
-            val fullPath = "$trashDirPath/$rawName"
-            if (fullPath in indexedPaths) continue
+            val file = File(dir, rawName)
+            if (file.absolutePath in merged) continue
             val parts = rawName.split('_', limit = 3)
             val trashedAt = parts.getOrNull(0)?.toLongOrNull() ?: continue
             val id = parts.getOrNull(1)?.toLongOrNull() ?: continue
             val name = parts.getOrNull(2)?.takeIf { it.isNotBlank() } ?: continue
-            if (merged.containsKey(id)) continue
-            val file = File(trashDir, rawName)
             if (!file.isFile) continue
             val mime = android.webkit.MimeTypeMap.getSingleton()
                 .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()).orEmpty()
-            val restoreDir = File(File(Environment.getExternalStorageDirectory(), Environment.DIRECTORY_PICTURES), "Restored")
-            merged[id] = TrashedItem(
+            val picturesDir = Environment.DIRECTORY_PICTURES ?: "Pictures"
+            val restoreDir = File(File(Environment.getExternalStorageDirectory() ?: appContext.filesDir, picturesDir), "Restored")
+            merged[file.absolutePath] = TrashedItem(
                 id = id,
                 originalUriString = "",
                 originalPath = File(restoreDir, name).absolutePath,
                 originalBucketId = 0L,
                 originalBucketName = "Restored",
-                originalRelativePath = "${Environment.DIRECTORY_PICTURES}/Restored/",
+                originalRelativePath = "$picturesDir/Restored/",
                 displayName = name,
                 mimeType = mime,
                 sizeBytes = file.length(),
@@ -221,7 +258,6 @@ class TrashManager(private val context: Context) {
                 sourceRemoved = true,
                 trashUriString = contentUriForTrash(file),
             )
-            indexedPaths += file.absolutePath
             recovered++
         }
         if (recovered > 0) AppLog.w("TrashManager", "Recovered $recovered trash file(s) without an index entry")
@@ -398,12 +434,16 @@ class TrashManager(private val context: Context) {
         }
     }
 
-    private fun copyStreamToFile(input: java.io.InputStream, target: File): Boolean {
+    private fun copyStreamToFile(
+        input: java.io.InputStream,
+        target: File,
+        allowEmpty: Boolean = false,
+    ): Boolean {
         return try {
             input.use { inp ->
                 target.outputStream().use { out -> inp.copyTo(out, bufferSize = 131072) }
             }
-            target.exists() && target.length() > 0L
+            target.exists() && (allowEmpty || target.length() > 0L)
         } catch (_: Exception) {
             false
         }
@@ -427,6 +467,7 @@ class TrashManager(private val context: Context) {
             ensureLoadedLocked()
             if (mediaItems.isEmpty()) return@withContext emptyList()
             val current = _indexedItems.value.toMutableList()
+            val usedIds = current.mapTo(HashSet()) { it.id }
             val trashed = ArrayList<TrashedItem>()
             val now = System.currentTimeMillis()
             val trashRoot = trashDir.canonicalFile
@@ -440,7 +481,7 @@ class TrashManager(private val context: Context) {
                         val srcFile = item.absolutePath?.let { File(it) } ?: fileResolver(item)
                         val safeDisplayName = sanitizeFileName(item.displayName)
                         val targetName = "${now}_${item.id}_${safeDisplayName}"
-                        val targetFile = File(trashDir, targetName)
+                        val targetFile = resolveUniqueTargetFile(trashDir, targetName)
                         val targetCanonical = runCatching { targetFile.canonicalFile }.getOrNull()
                         if (targetCanonical == null ||
                             (targetCanonical != trashRoot &&
@@ -452,12 +493,13 @@ class TrashManager(private val context: Context) {
                         var moved = false
                         var sourceRemoved = false
                         if (srcFile != null && srcFile.exists()) {
+                            val srcEmpty = srcFile.length() == 0L
                             moved = srcFile.renameTo(targetFile)
                             if (moved) {
                                 sourceRemoved = true
                             } else {
                                 val copyOk = runCatching {
-                                    srcFile.inputStream().use { inp -> copyStreamToFile(inp, targetFile) }
+                                    srcFile.inputStream().use { inp -> copyStreamToFile(inp, targetFile, allowEmpty = srcEmpty) }
                                 }.getOrDefault(false)
                                 if (copyOk) {
                                     val deleted = runCatching { srcFile.delete() }.getOrDefault(false)
@@ -479,7 +521,7 @@ class TrashManager(private val context: Context) {
                         } else {
                             val copyOk = runCatching {
                                 appContext.contentResolver.openInputStream(item.uri)?.use { inp ->
-                                    copyStreamToFile(inp, targetFile)
+                                    copyStreamToFile(inp, targetFile, allowEmpty = item.sizeBytes == 0L)
                                 } ?: false
                             }.getOrDefault(false)
                             if (copyOk) {
@@ -515,6 +557,15 @@ class TrashManager(private val context: Context) {
                                 sourceRemoved = sourceRemoved,
                                 trashUriString = contentUriForTrash(targetFile),
                             )
+                            if (!usedIds.add(trashedItem.id)) {
+                                // Re-key existing colliding entry so every trash entry has a unique id
+                                // while the returned entry keeps item.id for caller id-matching.
+                                for (idx in current.indices) {
+                                    if (current[idx].id == trashedItem.id) {
+                                        current[idx] = current[idx].copy(id = uniqueTrashId(usedIds, current[idx].trashFilePath))
+                                    }
+                                }
+                            }
                             trashed += trashedItem
                             current += trashedItem
                         } else {
@@ -621,11 +672,12 @@ class TrashManager(private val context: Context) {
         val extRoot = Environment.getExternalStorageDirectory()
         val originalCanonical = runCatching { original.canonicalPath }.getOrNull()
         val isSafePath = !original.path.contains("..") && originalCanonical != null &&
-            volumeRoots.value.any { root -> originalCanonical.startsWith("$root/") }
+            volumeRoots.value.any { root -> originalCanonical.startsWith("$root${File.separator}") }
         val effectiveOriginal = if (isSafePath) {
             original
         } else {
-            File(File(extRoot ?: appContext.filesDir, Environment.DIRECTORY_PICTURES), "Restored/${original.name.ifBlank { item.displayName }}")
+            val picturesDir = Environment.DIRECTORY_PICTURES ?: "Pictures"
+            File(File(extRoot ?: appContext.filesDir, picturesDir), "Restored/${original.name.ifBlank { item.displayName }}")
         }
         val destDir = effectiveOriginal.parentFile ?: return null
         if (!destDir.exists()) destDir.mkdirs()
@@ -633,11 +685,12 @@ class TrashManager(private val context: Context) {
 
         var actualDestFile = destFile
         ownWriteListener?.invoke(destFile, false)
+        val trashEmpty = trashFile.length() == 0L
         var ok = trashFile.renameTo(destFile)
         var restoredViaInsert = false
         if (!ok) {
             ok = runCatching {
-                val copied = trashFile.inputStream().use { inp -> copyStreamToFile(inp, destFile) }
+                val copied = trashFile.inputStream().use { inp -> copyStreamToFile(inp, destFile, allowEmpty = trashEmpty) }
                 if (copied) {
                     trashFile.delete()
                     true
@@ -746,18 +799,18 @@ class TrashManager(private val context: Context) {
         if (itemsToRestore.isEmpty()) return emptyList()
         val current = _indexedItems.value.toMutableList()
         val restoredFiles = ArrayList<File>()
-        val restoredIds = HashSet<Long>()
+        val restoredPaths = HashSet<String>()
 
         val rootPaths = trashRootPaths()
         val volumeRoots = lazy(LazyThreadSafetyMode.NONE) { volumeRootPaths() }
         for (item in itemsToRestore) {
             val result = restoreOne(item, targetDir, targetRelativePath, rootPaths, volumeRoots) ?: continue
             restoredFiles += result.first
-            restoredIds += item.id
+            restoredPaths += item.trashFilePath
         }
 
-        if (restoredIds.isNotEmpty()) {
-            current.removeAll { it.id in restoredIds }
+        if (restoredPaths.isNotEmpty()) {
+            current.removeAll { it.trashFilePath in restoredPaths }
             saveInternal(current)
         }
         _pendingDeleteIds.update { it - itemsToRestore.map { item -> item.id }.toSet() }
@@ -786,19 +839,19 @@ class TrashManager(private val context: Context) {
     private fun deletePermanentlyInternal(itemsToDelete: List<TrashedItem>): Int {
         if (itemsToDelete.isEmpty()) return 0
         val current = _indexedItems.value.toMutableList()
-        val deletedIds = HashSet<Long>()
+        val deletedPaths = HashSet<String>()
         var deletedCount = 0
 
         val rootPaths = trashRootPaths()
         for (item in itemsToDelete) {
             if (deleteOne(item, rootPaths)) {
                 deletedCount++
-                deletedIds += item.id
+                deletedPaths += item.trashFilePath
             }
         }
 
-        if (deletedIds.isNotEmpty()) {
-            current.removeAll { it.id in deletedIds }
+        if (deletedPaths.isNotEmpty()) {
+            current.removeAll { it.trashFilePath in deletedPaths }
             saveInternal(current)
         }
         _pendingDeleteIds.update { it - itemsToDelete.map { item -> item.id }.toSet() }

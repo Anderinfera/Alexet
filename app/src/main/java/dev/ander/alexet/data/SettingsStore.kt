@@ -2,7 +2,6 @@ package dev.ander.alexet.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -35,16 +34,20 @@ class SettingsStore(context: Context) {
 
     private val _settings = MutableStateFlow(read())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
-    @Volatile private var lastWritten: AppSettings? = null
+    @Volatile private var lastWritten: AppSettings = _settings.value
     @Volatile private var dirty = false
+    @Volatile private var cleanedLegacyKeys = false
 
     init {
         AppLog.enabled = _settings.value.debugLogging
     }
 
     fun update(transform: (AppSettings) -> AppSettings) {
-        val before = _settings.value
-        val after = _settings.updateAndGet(transform)
+        var before = _settings.value
+        val after = _settings.updateAndGet { current ->
+            before = current
+            transform(current)
+        }
         AppLog.enabled = after.debugLogging
         // Nothing changed: nothing to save (an earlier pending write still runs).
         if (after == before) return
@@ -538,133 +541,156 @@ class SettingsStore(context: Context) {
 
     private fun write(value: AppSettings, sync: Boolean = false) {
         val prev = lastWritten
-        if (!dirty && (prev == null || prev == value)) return
-        if (prev != null && prev == value) {
+        if (!dirty && prev == value) return
+        if (prev == value) {
             dirty = _settings.value != value
             return
         }
-        // Already running off Main under writeMutex: commit() avoids QueuedWork stalls on Main at onStop.
-        prefs.edit(commit = sync) {
-            if (prev == null || prev.contentViewMode != value.contentViewMode) putInt(KEY_MODE, value.contentViewMode.ordinal)
-            if (prev == null || prev.panelSplitPercent != value.panelSplitPercent) putInt(KEY_PANEL_SPLIT, value.panelSplitPercent.coerceIn(10, 90))
-            if (prev == null || prev.multiFolderMemory != value.multiFolderMemory) putBoolean(KEY_MULTI_REMEMBER, value.multiFolderMemory == MultiFolderMemory.REMEMBER)
-            if (prev == null || prev.expandColumns != value.expandColumns) putInt(KEY_COLS, value.expandColumns)
-            if (prev == null || prev.expandRows != value.expandRows) putInt(KEY_ROWS, value.expandRows)
-            if (prev == null || prev.gridColumns != value.gridColumns) putInt(KEY_GRID_COLUMNS, value.gridColumns)
-            if (prev == null || prev.fileColumns != value.fileColumns) putInt(KEY_FILE_COLUMNS, value.fileColumns)
-            if (prev == null || prev.foldableFileColumns != value.foldableFileColumns) putInt(KEY_FOLDABLE_FILE_COLUMNS, value.foldableFileColumns)
-            if (prev == null || prev.lastOpenedFolderId != value.lastOpenedFolderId) putLong(KEY_LAST_FOLDER, value.lastOpenedFolderId)
-            if (prev == null || prev.rememberedOpenFolders !== value.rememberedOpenFolders) putString(KEY_OPEN_FOLDERS, value.rememberedOpenFolders.joinToString(","))
-            if (prev == null || prev.showFileNames != value.showFileNames) putBoolean(KEY_SHOW_NAMES, value.showFileNames)
-            if (prev == null || prev.videoDurationFormat != value.videoDurationFormat) putString(KEY_VIDEO_DURATION_FORMAT, value.videoDurationFormat.name)
-            if (prev == null || prev.fileSelectMode != value.fileSelectMode) putString(KEY_FILE_SELECT, value.fileSelectMode.name)
-            if (prev == null || prev.searchFilesFullScreen != value.searchFilesFullScreen) putBoolean(KEY_SEARCH_FULL, value.searchFilesFullScreen)
-            if (prev == null || prev.sort != value.sort) {
-                putString(KEY_SORT_FIELD, value.sort.field.name)
-                putString(KEY_SORT_ORDER, value.sort.order.name)
-            }
-            if (prev == null || prev.folderSorts !== value.folderSorts) {
-                putString(
-                    KEY_FOLDER_SORTS,
-                    JSONObject().apply {
-                        value.folderSorts.forEach { (id, spec) ->
-                            put(id.toString(), "${spec.field.name}:${spec.order.name}")
-                        }
-                    }.toString(),
-                )
-            }
-            if (prev == null || prev.hiddenMediaIds !== value.hiddenMediaIds) putString(KEY_HIDDEN_MEDIA, value.hiddenMediaIds.joinToString(","))
-            if (prev == null || prev.hiddenAlbumIds !== value.hiddenAlbumIds) putString(KEY_HIDDEN_ALBUMS, value.hiddenAlbumIds.joinToString(","))
-            if (prev == null || prev.showAllFiles != value.showAllFiles) putBoolean(KEY_SHOW_ALL_FILES, value.showAllFiles)
-            if (prev == null || prev.showOtherFileFolders != value.showOtherFileFolders) putBoolean(KEY_SHOW_OTHER_FILE_FOLDERS, value.showOtherFileFolders)
-            if (prev == null || prev.hideRawFiles != value.hideRawFiles) putBoolean(KEY_HIDE_RAW_FILES, value.hideRawFiles)
-            if (prev == null || prev.allFilesFolderIds !== value.allFilesFolderIds) putString(KEY_ALL_FILES_FOLDERS, value.allFilesFolderIds.joinToString(","))
-            if (prev == null || prev.showHidden != value.showHidden) putBoolean(KEY_SHOW_HIDDEN, value.showHidden)
-            if (prev == null || prev.albumOrder !== value.albumOrder) putString(KEY_ALBUM_ORDER, value.albumOrder.joinToString(","))
-            if (prev == null || prev.videoDoubleClickToGallery != value.videoDoubleClickToGallery) putBoolean(KEY_VIDEO_DOUBLE_CLICK, value.videoDoubleClickToGallery)
-            if (prev == null || prev.videosOnlyInAlexet != value.videosOnlyInAlexet) putBoolean(KEY_VIDEOS_ONLY_IN_ALEXET, value.videosOnlyInAlexet)
-            if (prev == null || prev.playerLikeExternal != value.playerLikeExternal) putBoolean(KEY_PLAYER_LIKE_EXTERNAL, value.playerLikeExternal)
-            if (prev == null || prev.newpipeFolderRelativePath != value.newpipeFolderRelativePath) putString(KEY_NEWPIPE_FOLDER, value.newpipeFolderRelativePath)
-            if (prev == null || prev.nomediaFolderPaths !== value.nomediaFolderPaths) putString(KEY_NOMEDIA_PATHS, JSONArray(value.nomediaFolderPaths).toString())
-            if (prev == null || prev.favoriteMediaIds !== value.favoriteMediaIds) putString(KEY_FAVORITE_MEDIA, value.favoriteMediaIds.joinToString(","))
-            if (prev == null || prev.hideFavoritesFolder != value.hideFavoritesFolder) putBoolean(KEY_HIDE_FAVORITES, value.hideFavoritesFolder)
-            if (prev == null || prev.barActionSlots !== value.barActionSlots) putString(KEY_BAR_SLOTS, value.barActionSlots.joinToString(",") { it?.name.orEmpty() })
-            if (prev == null || prev.menuActionOrder !== value.menuActionOrder) putString(KEY_MENU_ORDER, value.menuActionOrder.joinToString(",") { it.name })
-            if (prev == null || prev.hiddenSelectionActions !== value.hiddenSelectionActions) putString(KEY_HIDDEN_SELECTION_ACTIONS, value.hiddenSelectionActions.joinToString(",") { it.name })
-            if (prev == null || prev.extraMenuCards !== value.extraMenuCards) putString(KEY_EXTRA_MENU_CARDS, value.extraMenuCards.joinToString(";") { card -> card.joinToString(",") { it.name } })
-            if (prev == null || prev.rememberFolderScrollAcrossSessions != value.rememberFolderScrollAcrossSessions) putBoolean(KEY_REMEMBER_FOLDER_SCROLL, value.rememberFolderScrollAcrossSessions)
-            if (prev == null || prev.newContentScrollsToTop != value.newContentScrollsToTop) putBoolean(KEY_NEW_CONTENT_SCROLLS_TO_TOP, value.newContentScrollsToTop)
-            if (prev == null || prev.savedFolderScrolls !== value.savedFolderScrolls) {
-                putString(
-                    KEY_SAVED_FOLDER_SCROLLS,
-                    JSONObject().apply {
-                        value.savedFolderScrolls.forEach { (id, pos) ->
-                            put(id.toString(), "${pos.index}:${pos.offset}")
-                        }
-                    }.toString(),
-                )
-            }
-            if (prev == null || prev.autoplayGifs != value.autoplayGifs) putBoolean(KEY_AUTOPLAY_GIFS, value.autoplayGifs)
-            if (prev == null || prev.showNavArrows != value.showNavArrows) putBoolean(KEY_SHOW_NAV_ARROWS, value.showNavArrows)
-            if (prev == null || prev.anonymousFolderIds !== value.anonymousFolderIds) putString(KEY_ANONYMOUS_FOLDERS, value.anonymousFolderIds.joinToString(","))
-            if (prev == null || prev.numberedFolderIds !== value.numberedFolderIds) putString(KEY_NUMBERED_FOLDERS, value.numberedFolderIds.joinToString(","))
-            if (prev == null || prev.randomizeFileNamesInPrivateFolders != value.randomizeFileNamesInPrivateFolders) putBoolean(KEY_RANDOMIZE_FILE_NAMES_IN_PRIVATE_FOLDERS, value.randomizeFileNamesInPrivateFolders)
-            if (prev == null || prev.stripExifInPrivateFolders != value.stripExifInPrivateFolders) putBoolean(KEY_STRIP_EXIF_IN_PRIVATE_FOLDERS, value.stripExifInPrivateFolders)
-            if (prev == null || prev.stripExifOnShare != value.stripExifOnShare) putBoolean(KEY_STRIP_EXIF_ON_SHARE, value.stripExifOnShare)
-            if (prev == null || prev.checkUpdates != value.checkUpdates) putBoolean(KEY_CHECK_UPDATES, value.checkUpdates)
-            if (prev == null || prev.operationsFollowSelectionOrder != value.operationsFollowSelectionOrder) putBoolean(KEY_OPERATIONS_FOLLOW_SELECTION_ORDER, value.operationsFollowSelectionOrder)
-            if (prev == null || prev.scrollerOnRight != value.scrollerOnRight) putBoolean(KEY_SCROLLER_ON_RIGHT, value.scrollerOnRight)
-            if (prev == null || prev.scrollerEnabled != value.scrollerEnabled) putBoolean(KEY_SCROLLER_ENABLED, value.scrollerEnabled)
-            if (prev == null || prev.scrollerSmooth != value.scrollerSmooth) putBoolean(KEY_SCROLLER_SMOOTH, value.scrollerSmooth)
-            if (prev == null || prev.highResThumbnails != value.highResThumbnails) putBoolean(KEY_HIGH_RES_THUMBNAILS, value.highResThumbnails)
-            if (prev == null || prev.lightMode != value.lightMode) putBoolean(KEY_LIGHT_MODE, value.lightMode)
-            if (prev == null || prev.firstTimeOpened != value.firstTimeOpened) putInt(KEY_FIRST_TIME_OPENED, value.firstTimeOpened)
-            if (prev == null || prev.folderContentOrders !== value.folderContentOrders) {
-                putString(
-                    KEY_FOLDER_CONTENT_ORDERS,
-                    JSONObject().apply {
-                        value.folderContentOrders.forEach { (id, ids) ->
-                            put(id.toString(), JSONArray(ids))
-                        }
-                    }.toString(),
-                )
-            }
-            if (prev == null || prev.playerConfig !== value.playerConfig) putString(KEY_PLAYER_CONFIG, dev.ander.alexet.integration.AnderLineClient.configToJson(value.playerConfig).toString())
-            if (prev == null || prev.customWallpaperFoldedWidth != value.customWallpaperFoldedWidth) putInt(KEY_CUSTOM_WALLPAPER_FOLDED_W, value.customWallpaperFoldedWidth)
-            if (prev == null || prev.customWallpaperFoldedHeight != value.customWallpaperFoldedHeight) putInt(KEY_CUSTOM_WALLPAPER_FOLDED_H, value.customWallpaperFoldedHeight)
-            if (prev == null || prev.customWallpaperUnfoldedWidth != value.customWallpaperUnfoldedWidth) putInt(KEY_CUSTOM_WALLPAPER_UNFOLDED_W, value.customWallpaperUnfoldedWidth)
-            if (prev == null || prev.customWallpaperUnfoldedHeight != value.customWallpaperUnfoldedHeight) putInt(KEY_CUSTOM_WALLPAPER_UNFOLDED_H, value.customWallpaperUnfoldedHeight)
-            if (prev == null || prev.autoFoldSplitEnabled != value.autoFoldSplitEnabled) putBoolean(KEY_AUTO_FOLD_SPLIT_ENABLED, value.autoFoldSplitEnabled)
-            if (prev == null || prev.foldShowsFolders != value.foldShowsFolders) putBoolean(KEY_FOLD_SHOWS_FOLDERS, value.foldShowsFolders)
-            if (prev == null || prev.foldSplitAngleThreshold != value.foldSplitAngleThreshold) putFloat(KEY_FOLD_SPLIT_ANGLE_THRESHOLD, value.foldSplitAngleThreshold)
-            if (prev == null || prev.dynamicSplit != value.dynamicSplit) putBoolean(KEY_DYNAMIC_SPLIT, value.dynamicSplit)
-            if (prev == null || prev.showFoldableSettings != value.showFoldableSettings) putBoolean(KEY_SHOW_FOLDABLE_SETTINGS, value.showFoldableSettings)
-            if (prev == null || prev.foldableDetected != value.foldableDetected) putBoolean(KEY_FOLDABLE_DETECTED, value.foldableDetected)
-            if (prev == null || prev.debugLogging != value.debugLogging) putBoolean(KEY_DEBUG_LOGGING, value.debugLogging)
-            if (prev == null || prev.smartSearchEnabled != value.smartSearchEnabled) putBoolean(KEY_SMART_SEARCH, value.smartSearchEnabled)
-            if (prev == null || prev.aiEffects !== value.aiEffects) putString(KEY_AI_EFFECTS, value.aiEffects.toJson().toString())
-            if (prev == null || prev.hiddenCover !== value.hiddenCover) putString(KEY_HIDDEN_COVER, value.hiddenCover.toJson().toString())
-            if (prev == null || prev.background !== value.background) putString(KEY_BACKGROUND, value.background.toJson().toString())
-            if (prev == null || prev.smartIndexScope != value.smartIndexScope) putString(KEY_SMART_INDEX_SCOPE, value.smartIndexScope.name)
-            if (prev == null || prev.smartIndexIncludedFolderIds !== value.smartIndexIncludedFolderIds) putString(KEY_SMART_INDEX_INCLUDED, value.smartIndexIncludedFolderIds.joinToString(","))
-            if (prev == null || prev.smartIndexExcludedFolderIds !== value.smartIndexExcludedFolderIds) putString(KEY_SMART_INDEX_EXCLUDED, value.smartIndexExcludedFolderIds.joinToString(","))
-            if (prev == null || prev.smartIndexPaused != value.smartIndexPaused) putBoolean(KEY_SMART_INDEX_PAUSED, value.smartIndexPaused)
-            if (prev == null || prev.pendingMedia !== value.pendingMedia) {
-                if (value.pendingMedia.isEmpty) {
-                    remove(KEY_PENDING_MEDIA)
-                } else {
-                    putString(KEY_PENDING_MEDIA, MediaRefs.toJson(value.pendingMedia).toString())
-                }
-            }
-            if (prev == null) {
-                remove(KEY_DETECTED_WALLPAPER_FOLDED_W)
-                remove(KEY_DETECTED_WALLPAPER_FOLDED_H)
-                remove(KEY_DETECTED_WALLPAPER_UNFOLDED_W)
-                remove(KEY_DETECTED_WALLPAPER_UNFOLDED_H)
-            }
+        val editor = prefs.edit()
+        var changed = false
+        if (prev.contentViewMode != value.contentViewMode) { editor.putInt(KEY_MODE, value.contentViewMode.ordinal); changed = true }
+        if (prev.panelSplitPercent != value.panelSplitPercent) { editor.putInt(KEY_PANEL_SPLIT, value.panelSplitPercent.coerceIn(10, 90)); changed = true }
+        if (prev.multiFolderMemory != value.multiFolderMemory) { editor.putBoolean(KEY_MULTI_REMEMBER, value.multiFolderMemory == MultiFolderMemory.REMEMBER); changed = true }
+        if (prev.expandColumns != value.expandColumns) { editor.putInt(KEY_COLS, value.expandColumns); changed = true }
+        if (prev.expandRows != value.expandRows) { editor.putInt(KEY_ROWS, value.expandRows); changed = true }
+        if (prev.gridColumns != value.gridColumns) { editor.putInt(KEY_GRID_COLUMNS, value.gridColumns); changed = true }
+        // read() falls back to KEY_GRID_COLUMNS when KEY_FILE_COLUMNS is absent, so persist fileColumns whenever gridColumns changes too.
+        if (prev.fileColumns != value.fileColumns || prev.gridColumns != value.gridColumns) { editor.putInt(KEY_FILE_COLUMNS, value.fileColumns); changed = true }
+        if (prev.foldableFileColumns != value.foldableFileColumns) { editor.putInt(KEY_FOLDABLE_FILE_COLUMNS, value.foldableFileColumns); changed = true }
+        if (prev.lastOpenedFolderId != value.lastOpenedFolderId) { editor.putLong(KEY_LAST_FOLDER, value.lastOpenedFolderId); changed = true }
+        if (prev.rememberedOpenFolders !== value.rememberedOpenFolders) { editor.putString(KEY_OPEN_FOLDERS, value.rememberedOpenFolders.joinToString(",")); changed = true }
+        if (prev.showFileNames != value.showFileNames) { editor.putBoolean(KEY_SHOW_NAMES, value.showFileNames); changed = true }
+        if (prev.videoDurationFormat != value.videoDurationFormat) { editor.putString(KEY_VIDEO_DURATION_FORMAT, value.videoDurationFormat.name); changed = true }
+        if (prev.fileSelectMode != value.fileSelectMode) { editor.putString(KEY_FILE_SELECT, value.fileSelectMode.name); changed = true }
+        if (prev.searchFilesFullScreen != value.searchFilesFullScreen) { editor.putBoolean(KEY_SEARCH_FULL, value.searchFilesFullScreen); changed = true }
+        if (prev.sort != value.sort) {
+            editor.putString(KEY_SORT_FIELD, value.sort.field.name)
+            editor.putString(KEY_SORT_ORDER, value.sort.order.name)
+            changed = true
         }
-        lastWritten = value
-        dirty = _settings.value != value
+        if (prev.folderSorts !== value.folderSorts) {
+            editor.putString(
+                KEY_FOLDER_SORTS,
+                JSONObject().apply {
+                    value.folderSorts.forEach { (id, spec) ->
+                        put(id.toString(), "${spec.field.name}:${spec.order.name}")
+                    }
+                }.toString(),
+            )
+            changed = true
+        }
+        if (prev.hiddenMediaIds !== value.hiddenMediaIds) { editor.putString(KEY_HIDDEN_MEDIA, value.hiddenMediaIds.joinToString(",")); changed = true }
+        if (prev.hiddenAlbumIds !== value.hiddenAlbumIds) { editor.putString(KEY_HIDDEN_ALBUMS, value.hiddenAlbumIds.joinToString(",")); changed = true }
+        if (prev.showAllFiles != value.showAllFiles) { editor.putBoolean(KEY_SHOW_ALL_FILES, value.showAllFiles); changed = true }
+        if (prev.showOtherFileFolders != value.showOtherFileFolders) { editor.putBoolean(KEY_SHOW_OTHER_FILE_FOLDERS, value.showOtherFileFolders); changed = true }
+        if (prev.hideRawFiles != value.hideRawFiles) { editor.putBoolean(KEY_HIDE_RAW_FILES, value.hideRawFiles); changed = true }
+        if (prev.allFilesFolderIds !== value.allFilesFolderIds) { editor.putString(KEY_ALL_FILES_FOLDERS, value.allFilesFolderIds.joinToString(",")); changed = true }
+        if (prev.showHidden != value.showHidden) { editor.putBoolean(KEY_SHOW_HIDDEN, value.showHidden); changed = true }
+        if (prev.albumOrder !== value.albumOrder) { editor.putString(KEY_ALBUM_ORDER, value.albumOrder.joinToString(",")); changed = true }
+        if (prev.videoDoubleClickToGallery != value.videoDoubleClickToGallery) { editor.putBoolean(KEY_VIDEO_DOUBLE_CLICK, value.videoDoubleClickToGallery); changed = true }
+        if (prev.videosOnlyInAlexet != value.videosOnlyInAlexet) { editor.putBoolean(KEY_VIDEOS_ONLY_IN_ALEXET, value.videosOnlyInAlexet); changed = true }
+        if (prev.playerLikeExternal != value.playerLikeExternal) { editor.putBoolean(KEY_PLAYER_LIKE_EXTERNAL, value.playerLikeExternal); changed = true }
+        if (prev.newpipeFolderRelativePath != value.newpipeFolderRelativePath) { editor.putString(KEY_NEWPIPE_FOLDER, value.newpipeFolderRelativePath); changed = true }
+        if (prev.nomediaFolderPaths !== value.nomediaFolderPaths) { editor.putString(KEY_NOMEDIA_PATHS, JSONArray(value.nomediaFolderPaths).toString()); changed = true }
+        if (prev.favoriteMediaIds !== value.favoriteMediaIds) { editor.putString(KEY_FAVORITE_MEDIA, value.favoriteMediaIds.joinToString(",")); changed = true }
+        if (prev.hideFavoritesFolder != value.hideFavoritesFolder) { editor.putBoolean(KEY_HIDE_FAVORITES, value.hideFavoritesFolder); changed = true }
+        if (prev.barActionSlots !== value.barActionSlots) { editor.putString(KEY_BAR_SLOTS, value.barActionSlots.joinToString(",") { it?.name.orEmpty() }); changed = true }
+        if (prev.menuActionOrder !== value.menuActionOrder) { editor.putString(KEY_MENU_ORDER, value.menuActionOrder.joinToString(",") { it.name }); changed = true }
+        if (prev.hiddenSelectionActions !== value.hiddenSelectionActions) { editor.putString(KEY_HIDDEN_SELECTION_ACTIONS, value.hiddenSelectionActions.joinToString(",") { it.name }); changed = true }
+        if (prev.extraMenuCards !== value.extraMenuCards) { editor.putString(KEY_EXTRA_MENU_CARDS, value.extraMenuCards.joinToString(";") { card -> card.joinToString(",") { it.name } }); changed = true }
+        if (prev.rememberFolderScrollAcrossSessions != value.rememberFolderScrollAcrossSessions) { editor.putBoolean(KEY_REMEMBER_FOLDER_SCROLL, value.rememberFolderScrollAcrossSessions); changed = true }
+        if (prev.newContentScrollsToTop != value.newContentScrollsToTop) { editor.putBoolean(KEY_NEW_CONTENT_SCROLLS_TO_TOP, value.newContentScrollsToTop); changed = true }
+        if (prev.savedFolderScrolls !== value.savedFolderScrolls) {
+            editor.putString(
+                KEY_SAVED_FOLDER_SCROLLS,
+                JSONObject().apply {
+                    value.savedFolderScrolls.forEach { (id, pos) ->
+                        put(id.toString(), "${pos.index}:${pos.offset}")
+                    }
+                }.toString(),
+            )
+            changed = true
+        }
+        if (prev.autoplayGifs != value.autoplayGifs) { editor.putBoolean(KEY_AUTOPLAY_GIFS, value.autoplayGifs); changed = true }
+        if (prev.showNavArrows != value.showNavArrows) { editor.putBoolean(KEY_SHOW_NAV_ARROWS, value.showNavArrows); changed = true }
+        if (prev.anonymousFolderIds !== value.anonymousFolderIds) { editor.putString(KEY_ANONYMOUS_FOLDERS, value.anonymousFolderIds.joinToString(",")); changed = true }
+        if (prev.numberedFolderIds !== value.numberedFolderIds) { editor.putString(KEY_NUMBERED_FOLDERS, value.numberedFolderIds.joinToString(",")); changed = true }
+        if (prev.randomizeFileNamesInPrivateFolders != value.randomizeFileNamesInPrivateFolders) { editor.putBoolean(KEY_RANDOMIZE_FILE_NAMES_IN_PRIVATE_FOLDERS, value.randomizeFileNamesInPrivateFolders); changed = true }
+        if (prev.stripExifInPrivateFolders != value.stripExifInPrivateFolders) { editor.putBoolean(KEY_STRIP_EXIF_IN_PRIVATE_FOLDERS, value.stripExifInPrivateFolders); changed = true }
+        if (prev.stripExifOnShare != value.stripExifOnShare) { editor.putBoolean(KEY_STRIP_EXIF_ON_SHARE, value.stripExifOnShare); changed = true }
+        if (prev.checkUpdates != value.checkUpdates) { editor.putBoolean(KEY_CHECK_UPDATES, value.checkUpdates); changed = true }
+        if (prev.operationsFollowSelectionOrder != value.operationsFollowSelectionOrder) { editor.putBoolean(KEY_OPERATIONS_FOLLOW_SELECTION_ORDER, value.operationsFollowSelectionOrder); changed = true }
+        if (prev.scrollerOnRight != value.scrollerOnRight) { editor.putBoolean(KEY_SCROLLER_ON_RIGHT, value.scrollerOnRight); changed = true }
+        if (prev.scrollerEnabled != value.scrollerEnabled) { editor.putBoolean(KEY_SCROLLER_ENABLED, value.scrollerEnabled); changed = true }
+        if (prev.scrollerSmooth != value.scrollerSmooth) { editor.putBoolean(KEY_SCROLLER_SMOOTH, value.scrollerSmooth); changed = true }
+        if (prev.highResThumbnails != value.highResThumbnails) { editor.putBoolean(KEY_HIGH_RES_THUMBNAILS, value.highResThumbnails); changed = true }
+        if (prev.lightMode != value.lightMode) { editor.putBoolean(KEY_LIGHT_MODE, value.lightMode); changed = true }
+        if (prev.firstTimeOpened != value.firstTimeOpened) { editor.putInt(KEY_FIRST_TIME_OPENED, value.firstTimeOpened); changed = true }
+        if (prev.folderContentOrders !== value.folderContentOrders) {
+            editor.putString(
+                KEY_FOLDER_CONTENT_ORDERS,
+                JSONObject().apply {
+                    value.folderContentOrders.forEach { (id, ids) ->
+                        put(id.toString(), JSONArray(ids))
+                    }
+                }.toString(),
+            )
+            changed = true
+        }
+        if (prev.playerConfig !== value.playerConfig) { editor.putString(KEY_PLAYER_CONFIG, dev.ander.alexet.integration.AnderLineClient.configToJson(value.playerConfig).toString()); changed = true }
+        if (prev.customWallpaperFoldedWidth != value.customWallpaperFoldedWidth) { editor.putInt(KEY_CUSTOM_WALLPAPER_FOLDED_W, value.customWallpaperFoldedWidth); changed = true }
+        if (prev.customWallpaperFoldedHeight != value.customWallpaperFoldedHeight) { editor.putInt(KEY_CUSTOM_WALLPAPER_FOLDED_H, value.customWallpaperFoldedHeight); changed = true }
+        if (prev.customWallpaperUnfoldedWidth != value.customWallpaperUnfoldedWidth) { editor.putInt(KEY_CUSTOM_WALLPAPER_UNFOLDED_W, value.customWallpaperUnfoldedWidth); changed = true }
+        if (prev.customWallpaperUnfoldedHeight != value.customWallpaperUnfoldedHeight) { editor.putInt(KEY_CUSTOM_WALLPAPER_UNFOLDED_H, value.customWallpaperUnfoldedHeight); changed = true }
+        if (prev.autoFoldSplitEnabled != value.autoFoldSplitEnabled) { editor.putBoolean(KEY_AUTO_FOLD_SPLIT_ENABLED, value.autoFoldSplitEnabled); changed = true }
+        if (prev.foldShowsFolders != value.foldShowsFolders) { editor.putBoolean(KEY_FOLD_SHOWS_FOLDERS, value.foldShowsFolders); changed = true }
+        if (prev.foldSplitAngleThreshold != value.foldSplitAngleThreshold) { editor.putFloat(KEY_FOLD_SPLIT_ANGLE_THRESHOLD, value.foldSplitAngleThreshold); changed = true }
+        if (prev.dynamicSplit != value.dynamicSplit) { editor.putBoolean(KEY_DYNAMIC_SPLIT, value.dynamicSplit); changed = true }
+        if (prev.showFoldableSettings != value.showFoldableSettings) { editor.putBoolean(KEY_SHOW_FOLDABLE_SETTINGS, value.showFoldableSettings); changed = true }
+        if (prev.foldableDetected != value.foldableDetected) { editor.putBoolean(KEY_FOLDABLE_DETECTED, value.foldableDetected); changed = true }
+        if (prev.debugLogging != value.debugLogging) { editor.putBoolean(KEY_DEBUG_LOGGING, value.debugLogging); changed = true }
+        if (prev.smartSearchEnabled != value.smartSearchEnabled) { editor.putBoolean(KEY_SMART_SEARCH, value.smartSearchEnabled); changed = true }
+        if (prev.aiEffects !== value.aiEffects) { editor.putString(KEY_AI_EFFECTS, value.aiEffects.toJson().toString()); changed = true }
+        if (prev.hiddenCover !== value.hiddenCover) { editor.putString(KEY_HIDDEN_COVER, value.hiddenCover.toJson().toString()); changed = true }
+        if (prev.background !== value.background) { editor.putString(KEY_BACKGROUND, value.background.toJson().toString()); changed = true }
+        if (prev.smartIndexScope != value.smartIndexScope) { editor.putString(KEY_SMART_INDEX_SCOPE, value.smartIndexScope.name); changed = true }
+        if (prev.smartIndexIncludedFolderIds !== value.smartIndexIncludedFolderIds) { editor.putString(KEY_SMART_INDEX_INCLUDED, value.smartIndexIncludedFolderIds.joinToString(",")); changed = true }
+        if (prev.smartIndexExcludedFolderIds !== value.smartIndexExcludedFolderIds) { editor.putString(KEY_SMART_INDEX_EXCLUDED, value.smartIndexExcludedFolderIds.joinToString(",")); changed = true }
+        if (prev.smartIndexPaused != value.smartIndexPaused) { editor.putBoolean(KEY_SMART_INDEX_PAUSED, value.smartIndexPaused); changed = true }
+        if (prev.pendingMedia !== value.pendingMedia) {
+            if (value.pendingMedia.isEmpty) {
+                editor.remove(KEY_PENDING_MEDIA)
+            } else {
+                editor.putString(KEY_PENDING_MEDIA, MediaRefs.toJson(value.pendingMedia).toString())
+            }
+            changed = true
+        }
+        if (!changed) {
+            lastWritten = value
+            dirty = _settings.value != value
+            return
+        }
+        if (!cleanedLegacyKeys) {
+            editor.remove(KEY_DETECTED_WALLPAPER_FOLDED_W)
+            editor.remove(KEY_DETECTED_WALLPAPER_FOLDED_H)
+            editor.remove(KEY_DETECTED_WALLPAPER_UNFOLDED_W)
+            editor.remove(KEY_DETECTED_WALLPAPER_UNFOLDED_H)
+        }
+        // Already running off Main under writeMutex: commit() avoids QueuedWork stalls on Main at onStop.
+        val ok = if (sync) {
+            editor.commit()
+        } else {
+            editor.apply()
+            true
+        }
+        if (ok) {
+            cleanedLegacyKeys = true
+            lastWritten = value
+            dirty = _settings.value != value
+        } else {
+            dirty = true
+            AppLog.e("SettingsStore", "SharedPreferences.Editor.commit() returned false")
+        }
     }
 
     fun setShowNavArrows(show: Boolean) = update { it.copy(showNavArrows = show) }

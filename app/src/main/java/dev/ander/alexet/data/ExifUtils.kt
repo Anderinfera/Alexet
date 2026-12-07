@@ -107,13 +107,14 @@ object ExifUtils {
     fun stripExifExceptDate(file: File): Boolean {
         if (!file.exists() || !file.canWrite()) return false
         val ext = file.extension.lowercase()
-        if (ext !in listOf("jpg", "jpeg", "png", "heic", "heif", "webp", "dng", "cr2", "nef")) {
+        if (ext !in listOf("jpg", "jpeg", "png", "webp")) {
             return false
         }
         // Written into a copy next to the photo, which then takes its place in one rename: the
         // photo rewritten in place was left broken when the app was killed half-way. A copy left
         // by such a kill is removed at the next start (RenameJournal).
         val dir = file.absoluteFile.parentFile ?: return false
+        val origModified = file.lastModified()
         val temp = File(dir, ".${file.nameWithoutExtension}.alexet-exif.${file.extension}")
         return try {
             file.copyTo(temp, overwrite = true, bufferSize = 128 * 1024)
@@ -122,7 +123,7 @@ object ExifUtils {
             val dateTaken = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
                 ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
                 ?: exif.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
-                ?: SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(file.lastModified()))
+                ?: SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(origModified))
 
             for (tag in TAGS_TO_REMOVE) {
                 exif.setAttribute(tag, null)
@@ -136,6 +137,7 @@ object ExifUtils {
             exif.saveAttributes()
             // On the disk before it replaces the original.
             java.io.RandomAccessFile(temp, "rw").use { it.fd.sync() }
+            if (origModified > 0L) temp.setLastModified(origModified)
             if (!temp.renameTo(file)) throw java.io.IOException("Cannot replace ${file.name}")
             true
         } catch (e: Exception) {

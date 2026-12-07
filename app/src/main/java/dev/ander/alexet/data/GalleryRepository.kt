@@ -80,6 +80,7 @@ private data class PendingMove(
     /** Original name/path in F1 — used to hide MediaStore orphans after renameTo. */
     val srcDisplayName: String = displayName,
     val srcAbsolutePath: String? = null,
+    val destIsHidden: Boolean = false,
     val movedAt: Long = android.os.SystemClock.elapsedRealtime(),
 )
 
@@ -419,6 +420,9 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         val now = StorageAccess.canReadAllFiles()
         val before = hadAllFilesAccess
         hadAllFilesAccess = now
+        if (before != now) {
+            NomediaScanner.invalidateStorageRootsCache()
+        }
         if (!before && now) {
             AppLog.event("Hidden") { "all-files access granted: hidden folders walked again" }
             nomediaScanner.clearCaches()
@@ -441,16 +445,15 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     }
 
     private var stopWatchGraceJob: kotlinx.coroutines.Job? = null
+    private var dirObserversComplete = false
 
     fun startForegroundWatch() {
         val needsCoalescedRefresh: Boolean
-        val hadWarmObservers: Boolean
         synchronized(watchLock) {
             stopWatchGraceJob?.cancel()
             stopWatchGraceJob = null
             if (watching) return
             watching = true
-            hadWarmObservers = dirObservers.isNotEmpty()
             needsCoalescedRefresh = mediaDirtyWhileBackgrounded
             mediaDirtyWhileBackgrounded = false
         }
@@ -460,7 +463,8 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             // of files and blocked the return transition from other apps (NextPlayer) for seconds.
             watchSetupJob?.cancel()
             watchSetupJob = ioScope.launch(choresDispatcher) {
-                if (!hadWarmObservers) {
+                val complete = synchronized(watchLock) { dirObserversComplete }
+                if (!complete) {
                     startDirObservers()
                 }
                 applyNewpipeFolder(settings.settings.value.newpipeFolderRelativePath)
@@ -539,7 +543,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
 
     private fun unwatchDownloader() {
         synchronized(downloaderObserver) {
-            if (downloaderObserved.isEmpty()) return
+            if (watching || downloaderObserved.isEmpty()) return
             downloaderObserved.clear()
             runCatching { appContext.contentResolver.unregisterContentObserver(downloaderObserver) }
         }
@@ -579,9 +583,13 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         )
         val startedAt = android.os.SystemClock.elapsedRealtime()
         for (top in tops) {
+            if (!watching) return
             if (!top.isDirectory) continue
             startWatchingDir(top, pin = true)
             watchChildDirs(top, depth = 1, maxDepth = 2)
+        }
+        synchronized(watchLock) {
+            if (watching) dirObserversComplete = true
         }
         AppLog.event("Watch") {
             "folder watchers: ${synchronized(watchLock) { dirObservers.size }} in ${android.os.SystemClock.elapsedRealtime() - startedAt} ms"
@@ -589,9 +597,10 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     }
 
     private fun watchChildDirs(dir: File, depth: Int, maxDepth: Int) {
-        if (depth > maxDepth) return
+        if (!watching || depth > maxDepth) return
         val subfolders = watchSubfolders.get(dir) ?: return
         for (name in subfolders) {
+            if (!watching) return
             val child = File(dir, name)
             startWatchingDir(child)
             watchChildDirs(child, depth + 1, maxDepth)
@@ -605,14 +614,12 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     private val watchSubfolders = DirSnapshotCache(::readSubfolders)
 
     /**
-     * [dir]'s sub-folders (not hidden ones). Names of photos, videos and known kinds of files
-     * (documents, archives, apps, audio) need no stat; any other name is checked.
+     * [dir]'s sub-folders (not hidden ones). Unambiguous file names need no stat; any other name is checked.
      */
     private fun readSubfolders(dir: File): List<String>? {
         val names = dir.list() ?: return null
         return names.filter { name ->
-            !name.startsWith(".") && NomediaScanner.mimeOf(name) == null &&
-                OtherFiles.kindOf(name) == OtherFiles.Kind.OTHER &&
+            !name.startsWith(".") && !NomediaScanner.isKnownFileName(name) &&
                 DirSnapshotCache.entryOf(dir, name)?.isDirectory == true
         }
     }
@@ -620,6 +627,8 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     private fun stopDirObservers() {
         val observers: List<FileObserver>
         synchronized(watchLock) {
+            if (watching) return
+            dirObserversComplete = false
             observers = dirObservers.values.toList()
             dirObservers.clear()
         }
@@ -1065,15 +1074,12 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     }
 
     private fun seedRecentInDir(dir: File, nowWall: Long, depth: Int, maxDepth: Int) {
-        val dirDateNs = DirSnapshotCache.folderDate(dir) ?: return
-        // Skip unchanged subdirectories older than the seed window: avoids stat-ing thousands of old files on resume.
-        if (depth > 0 && nowWall - dirDateNs / 1_000_000L > DownloadTracker.RECENT_WRITE_SEED_MS) return
         val names = dir.list() ?: return
         for (name in names) {
             if (name.startsWith(".")) continue
             val isMediaName = DownloadMediaFilter.isMediaDownload(name)
-            // Only stat entries that could either be a media download or a subdirectory (no file extension).
-            if (!isMediaName && (depth >= maxDepth || name.indexOf('.') >= 0)) continue
+            // Skip known non-media file extensions before stat(); never skip dot-named subdirectories (e.g. site.com, v1.2).
+            if (!isMediaName && (depth >= maxDepth || NomediaScanner.isKnownFileName(name))) continue
             val entry = DirSnapshotCache.entryOf(dir, name) ?: continue
             if (entry.isDirectory) {
                 if (depth < maxDepth) {
@@ -1493,6 +1499,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         val total = destinations.sumOf { dest -> items.count { it.bucketId != dest.id } }
         var current = 0
         val scanPaths = ArrayList<String>()
+        val forceScanPaths = ArrayList<String>()
         // Hidden / other-volume folders written by plain file copies: their trees are rescanned
         // and the hidden-folder cache re-read once at the end, not after every file.
         val treeScanDirs = LinkedHashSet<File>()
@@ -1507,7 +1514,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 for (item in items.filter { it.bucketId != dest.id }) {
                     if (downloadTracker.isActive(item.absolutePath)) continue
                     val destFolder = folder ?: copyFolderOf(dest).also { if (it.dir != null) folder = it }
-                    val copiedFile = copyOne(item, dest, destFolder, isAnon, randomizeFileNames, stripExif, treeScanDirs)
+                    val copiedFile = copyOne(item, dest, destFolder, isAnon, randomizeFileNames, stripExif, treeScanDirs, forceScanPaths)
                     current++
                     onProgress(current, total)
                     if (copiedFile != null) {
@@ -1528,12 +1535,18 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             invalidateNomediaCache()
         }
         ioScope.launch {
-            if (scanPaths.isNotEmpty()) {
-                val distinct = scanPaths.distinct()
-                val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    scansStillNeeded(distinct.map { it to null })
-                } else {
-                    distinct
+            if (scanPaths.isNotEmpty() || forceScanPaths.isNotEmpty()) {
+                val forced = forceScanPaths.toHashSet()
+                val conditional = scanPaths.filter { it !in forced }.distinct()
+                val needed = buildList {
+                    addAll(forceScanPaths.distinct())
+                    if (conditional.isNotEmpty()) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            addAll(scansStillNeeded(conditional.map { it to null }))
+                        } else {
+                            addAll(conditional)
+                        }
+                    }
                 }
                 if (needed.isNotEmpty()) {
                     MediaScannerConnection.scanFile(
@@ -1550,18 +1563,31 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         result
     }
 
-    /** Files written outside the usual operations (an unpacked archive): scanned, then shown. */
+    /** Files written outside the usual operations (an unpacked archive): always scanned, then shown. */
     fun showNewFiles(paths: List<String>) {
-        scanThenRefresh(paths.toTypedArray())
+        scanThenRefresh(paths.toTypedArray(), forceScan = true)
         scheduleOtherFilesRefresh()
     }
 
     /** Scans [paths] and asks for one refresh when the last of them is scanned (not one per file). */
-    private fun scanThenRefresh(paths: Array<String>) {
+    private fun scanThenRefresh(paths: Array<String>, forceScan: Boolean = false) {
         if (paths.isEmpty()) return
+        if (!forceScan && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            scanMovedThenRefresh(paths.map { it to null })
+            return
+        }
+        val remaining = java.util.concurrent.atomic.AtomicInteger(paths.size)
+        MediaScannerConnection.scanFile(appContext, paths, null) { _, _ ->
+            if (remaining.decrementAndGet() == 0) requestRefresh()
+        }
+    }
+
+    /** Scans (newTarget, oldSource) pairs where MediaStore still lacks the target or retains an old orphan. */
+    private fun scanMovedThenRefresh(moved: List<Pair<String, String?>>) {
+        if (moved.isEmpty()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             ioScope.launch {
-                val needed = scansStillNeeded(paths.map { it to null })
+                val needed = scansStillNeeded(moved)
                 if (needed.isEmpty()) {
                     requestRefresh()
                     return@launch
@@ -1573,6 +1599,8 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             }
             return
         }
+        val paths = moved.flatMap { (target, src) -> listOfNotNull(target, src) }.distinct().toTypedArray()
+        if (paths.isEmpty()) return
         val remaining = java.util.concurrent.atomic.AtomicInteger(paths.size)
         MediaScannerConnection.scanFile(appContext, paths, null) { _, _ ->
             if (remaining.decrementAndGet() == 0) requestRefresh()
@@ -1616,6 +1644,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         randomizeFileNames: Boolean = true,
         stripExif: Boolean = true,
         treeScanDirs: MutableSet<File>,
+        forceScanPaths: MutableList<String>,
     ): File? {
         val albumDir = folder.dir
         val destDir = albumDir
@@ -1656,6 +1685,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                             ExifUtils.stripExifExceptDate(finalTarget)
                         }
                         treeScanDirs += destDir
+                        forceScanPaths += finalTarget.absolutePath
                         finalTarget
                     } else {
                         tempTarget.delete()
@@ -1720,7 +1750,9 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             }
             if (isAnonymous && stripExif) {
                 if (uniqueTarget.exists()) {
-                    ExifUtils.stripExifExceptDate(uniqueTarget)
+                    if (ExifUtils.stripExifExceptDate(uniqueTarget)) {
+                        forceScanPaths += uniqueTarget.absolutePath
+                    }
                 } else {
                     ExifUtils.stripExifExceptDate(appContext, outUri)
                 }
@@ -1739,6 +1771,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
 
     private fun canonicalMediaStoreUri(item: GalleryMedia): Uri {
         if (item.uri.scheme != "content") return item.uri
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && DownloadsWatchLogic.isDownloadsCollectionUri(item.uri)) {
+            val uriStr = item.uri.toString()
+            return if (uriStr.contains("external_primary")) {
+                Uri.parse(uriStr.replace("external_primary", "external"))
+            } else {
+                item.uri
+            }
+        }
         val collection = if (item.isVideo) {
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         } else {
@@ -1880,10 +1920,10 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
      * The MediaStore rows of [files] by absolute path, looked up as [findMediaStoreUriForFile] does
      * (images, then video, then the file table of each volume) but many paths per query.
      */
-    private fun findMediaStoreUrisForFiles(files: List<File>): Map<String, Uri> {
+    private fun findMediaStoreUrisForFiles(files: List<File>, includeFiles: Boolean = true): Map<String, Uri> {
         val out = HashMap<String, Uri>(files.size * 2)
         val paths = files.map { it.absolutePath }
-        for (collection in mediaStoreLookupCollections()) {
+        for (collection in mediaStoreLookupCollections(includeFiles)) {
             val left = paths.filter { it !in out }
             if (left.isEmpty()) break
             for (chunk in left.chunked(PATH_QUERY_CHUNK)) {
@@ -1909,33 +1949,47 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
 
     /**
      * Android 11+: the paths of moved files (new path to old path) that MediaStore does not show
-     * right yet, for the scanner. The storage layer moves a file's row with the file, so normally
-     * none; a new path without a row, or an old path still with one, is scanned as before.
+     * right yet, for the scanner. Targets are verified in Images/Video (ignoring unclassified Files
+     * rows), while old source paths are checked across all tables so stale orphans get scanned away.
      */
     private fun scansStillNeeded(moved: List<Pair<String, String?>>): List<String> {
-        val lookup = moved.flatMap { (target, src) -> listOfNotNull(target, src) }.distinct().map(::File)
-        val listed = findMediaStoreUrisForFiles(lookup).keys.mapTo(HashSet()) { it.lowercase() }
+        val targetFiles = moved.map { it.first }.distinct().map(::File)
+        val srcFiles = moved.mapNotNull { (target, src) ->
+            src?.takeIf { !it.equals(target, ignoreCase = true) }
+        }.distinct().map(::File)
+        val listedTargets = if (targetFiles.isNotEmpty()) {
+            findMediaStoreUrisForFiles(targetFiles, includeFiles = false).keys.mapTo(HashSet()) { it.lowercase() }
+        } else {
+            emptySet()
+        }
+        val listedSrcs = if (srcFiles.isNotEmpty()) {
+            findMediaStoreUrisForFiles(srcFiles, includeFiles = true).keys.mapTo(HashSet()) { it.lowercase() }
+        } else {
+            emptySet()
+        }
         val out = ArrayList<String>()
         for ((target, src) in moved) {
-            if (target.lowercase() !in listed) out += target
-            if (src != null && !src.equals(target, ignoreCase = true) && src.lowercase() in listed) out += src
+            if (target.lowercase() !in listedTargets) out += target
+            if (src != null && !src.equals(target, ignoreCase = true) && src.lowercase() in listedSrcs) out += src
         }
         if (out.isNotEmpty()) AppLog.event("Sync") { "move: ${out.size} path(s) of ${moved.size} moved file(s) left for the scanner" }
         return out
     }
 
-    private fun mediaStoreLookupCollections(): List<Uri> = buildList {
+    private fun mediaStoreLookupCollections(includeFiles: Boolean = true): List<Uri> = buildList {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.getExternalVolumeNames(appContext).forEach { volume ->
                 add(MediaStore.Images.Media.getContentUri(volume))
                 add(MediaStore.Video.Media.getContentUri(volume))
-                add(MediaStore.Files.getContentUri(volume))
+                if (includeFiles) add(MediaStore.Files.getContentUri(volume))
             }
         } else {
             add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
             add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-            @Suppress("DEPRECATION")
-            add(MediaStore.Files.getContentUri("external"))
+            if (includeFiles) {
+                @Suppress("DEPRECATION")
+                add(MediaStore.Files.getContentUri("external"))
+            }
         }
     }
 
@@ -2060,10 +2114,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 val volume = item.uri.takeIf { it.authority == MediaStore.AUTHORITY }?.pathSegments?.firstOrNull()
                 val rowId = runCatching { android.content.ContentUris.parseId(item.uri) }.getOrDefault(-1L)
                 if (byPath && existed && isFileDeleted && volume != null && rowId > 0L) {
-                    val collection = if (item.isVideo) {
-                        MediaStore.Video.Media.getContentUri(volume)
-                    } else {
-                        MediaStore.Images.Media.getContentUri(volume)
+                    val collection = when {
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                            DownloadsWatchLogic.isDownloadsCollectionUri(item.uri) ->
+                            MediaStore.Downloads.getContentUri(volume)
+                        item.uri.pathSegments.getOrNull(1).equals("file", ignoreCase = true) ->
+                            MediaStore.Files.getContentUri(volume)
+                        item.isVideo -> MediaStore.Video.Media.getContentUri(volume)
+                        else -> MediaStore.Images.Media.getContentUri(volume)
                     }
                     leftRows.getOrPut(collection) { ArrayList() } += rowId to path
                     true
@@ -2115,15 +2173,21 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         }
         for ((collection, rows) in leftRows) {
             for (chunk in rows.chunked(DELETE_ROWS_CHUNK)) {
+                val where = "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { it.first.toString() }})"
                 val removed = runCatching {
-                    resolver.delete(
-                        collection,
-                        "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { it.first.toString() }})",
-                        null,
-                    )
+                    resolver.delete(collection, where, null)
                 }
                 // Not removable this way: the scanner drops the rows of the gone files, as before.
-                if (removed.isFailure) chunk.mapTo(toScan) { it.second }
+                if (removed.isFailure) {
+                    chunk.mapTo(toScan) { it.second }
+                } else if (removed.getOrDefault(0) == 0) {
+                    val vol = collection.pathSegments.firstOrNull()
+                    val filesUri = vol?.let { MediaStore.Files.getContentUri(it) }
+                    if (filesUri != null && filesUri != collection) {
+                        val fallback = runCatching { resolver.delete(filesUri, where, null) }
+                        if (fallback.isFailure) chunk.mapTo(toScan) { it.second }
+                    }
+                }
             }
         }
         if (toScan.isNotEmpty()) {
@@ -2181,7 +2245,12 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 }
                 patchRenamed(item.id, safeName, target.absolutePath)
                 if (notifyScan) {
-                    scanThenRefresh(arrayOf(source.absolutePath, target.absolutePath))
+                    val extChanged = !source.extension.equals(target.extension, ignoreCase = true)
+                    if (extChanged) {
+                        scanThenRefresh(arrayOf(target.absolutePath, source.absolutePath), forceScan = true)
+                    } else {
+                        scanMovedThenRefresh(listOf(target.absolutePath to source.absolutePath))
+                    }
                     // The renamed file is scanned above; the whole folder only when it is hidden.
                     val dir = target.parentFile ?: target
                     if (File(dir, ".nomedia").exists()) nomediaScanner.rescanTree(dir)
@@ -2252,6 +2321,12 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         if (pending.isNotEmpty()) applyRenames(pending)
     }
 
+    private fun GalleryMedia.withRenamedPath(newName: String, newPath: String?): GalleryMedia {
+        val resolvedPath = newPath ?: absolutePath
+        val updatedUri = if (uri.scheme == "file" && resolvedPath != null) Uri.fromFile(File(resolvedPath)) else uri
+        return copy(displayName = newName, absolutePath = resolvedPath, uri = updatedUri)
+    }
+
     private fun applyRenames(renames: Map<Long, Pair<String, String?>>) {
         if (_otherFiles.value.values.any { list -> list.any { it.id in renames } }) scheduleOtherFilesRefresh()
         patchMedia(alsoFolders = true) { list ->
@@ -2260,7 +2335,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             } else {
                 list.map { item ->
                     val (name, path) = renames[item.id] ?: return@map item
-                    item.copy(displayName = name, absolutePath = path ?: item.absolutePath)
+                    item.withRenamedPath(name, path)
                 }
             }
         }
@@ -2272,17 +2347,41 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     ): Pair<Int, List<GalleryMedia>> = renameBatch(Dispatchers.IO) {
         if (itemsWithNewNames.isEmpty()) return@renameBatch 0 to emptyList()
         var successCount = 0
+        var touchedHidden = false
         val failed = mutableListOf<GalleryMedia>()
+        val movedPairs = ArrayList<Pair<String, String?>>()
+        val forceScan = ArrayList<String>()
         val total = itemsWithNewNames.size
         itemsWithNewNames.forEachIndexed { index, (item, newName) ->
             onProgress(index, total)
+            val oldPath = item.absolutePath ?: fileForMedia(item)?.absolutePath
             if (rename(item, newName, notifyScan = false)) {
                 successCount++
+                if (item.isHidden || item.uri.scheme == "file") touchedHidden = true
+                if (oldPath != null) {
+                    val safeName = sanitizeFileName(newName.trim())
+                    val oldFile = File(oldPath)
+                    val newFile = File(oldFile.parentFile ?: oldFile, safeName)
+                    if (!oldFile.extension.equals(newFile.extension, ignoreCase = true)) {
+                        forceScan += newFile.absolutePath
+                        forceScan += oldFile.absolutePath
+                    } else {
+                        movedPairs += newFile.absolutePath to oldFile.absolutePath
+                    }
+                }
             } else {
                 failed.add(item)
             }
         }
-        if (successCount > 0) {
+        if (touchedHidden) {
+            invalidateNomediaCache()
+        }
+        if (forceScan.isNotEmpty()) {
+            scanThenRefresh(forceScan.distinct().toTypedArray(), forceScan = true)
+        }
+        if (movedPairs.isNotEmpty()) {
+            scanMovedThenRefresh(movedPairs)
+        } else if (forceScan.isEmpty() && successCount > 0) {
             requestRefresh()
         }
         successCount to failed
@@ -2366,14 +2465,12 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             patchMedia(alsoFolders = true) { list ->
                 list.map { existing ->
                     val ren = renamedMap[existing.id]
-                    if (ren != null) {
-                        existing.copy(
-                            displayName = ren.first,
-                            absolutePath = ren.second ?: existing.absolutePath,
-                        )
-                    } else existing
+                    if (ren != null) existing.withRenamedPath(ren.first, ren.second) else existing
                 }
             }
+        }
+        if (successCount > 0 && plan.any { it.first.isHidden || it.first.uri.scheme == "file" }) {
+            invalidateNomediaCache()
         }
 
         if (newlyRenamedFiles.isNotEmpty()) {
@@ -2474,11 +2571,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 patchMedia(alsoFolders = true) { list ->
                     list.map { existing ->
                         when (existing.id) {
-                            a.id -> existing.copy(displayName = nameB, dateModifiedMs = stampMs + 1000L, absolutePath = destB.absolutePath)
-                            b.id -> existing.copy(displayName = nameA, dateModifiedMs = stampMs, absolutePath = destA.absolutePath)
+                            a.id -> existing.withRenamedPath(nameB, destB.absolutePath).copy(dateModifiedMs = stampMs + 1000L)
+                            b.id -> existing.withRenamedPath(nameA, destA.absolutePath).copy(dateModifiedMs = stampMs)
                             else -> existing
                         }
                     }
+                }
+                if (a.isHidden || b.isHidden || a.uri.scheme == "file" || b.uri.scheme == "file") {
+                    invalidateNomediaCache()
                 }
                 evictCoilCacheFor(listOf(a, b, a.copy(displayName = nameB, dateModifiedMs = stampMs + 1000L), b.copy(displayName = nameA, dateModifiedMs = stampMs)))
                 return@renameBatch true
@@ -2522,15 +2622,20 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         val stampMs = System.currentTimeMillis()
         fileForMedia(bAfter)?.setLastModified(stampMs)
         fileForMedia(aAfter)?.setLastModified(stampMs + 1000L)
+        val finalPathA = pathA?.let { old -> File(old).parentFile?.let { File(it, nameB).absolutePath } }
+        val finalPathB = pathB?.let { old -> File(old).parentFile?.let { File(it, nameA).absolutePath } }
         // A sync reading MediaStore meanwhile must not undo this.
         patchMedia(alsoFolders = true) { list ->
             list.map { existing ->
                 when (existing.id) {
-                    a.id -> existing.copy(displayName = nameB, dateModifiedMs = stampMs + 1000L)
-                    b.id -> existing.copy(displayName = nameA, dateModifiedMs = stampMs)
+                    a.id -> existing.withRenamedPath(nameB, finalPathA).copy(dateModifiedMs = stampMs + 1000L)
+                    b.id -> existing.withRenamedPath(nameA, finalPathB).copy(dateModifiedMs = stampMs)
                     else -> existing
                 }
             }
+        }
+        if (a.isHidden || b.isHidden || a.uri.scheme == "file" || b.uri.scheme == "file") {
+            invalidateNomediaCache()
         }
         evictCoilCacheFor(listOf(a, b, a.copy(displayName = nameB, dateModifiedMs = stampMs + 1000L), b.copy(displayName = nameA, dateModifiedMs = stampMs)))
         requestRefresh()
@@ -2550,11 +2655,11 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         if (itemsInOrder.isEmpty()) return@renameBatch 0 to emptyList()
         val parentCanonicalCache = HashMap<String, String>()
         fun canonicalOf(file: File): String? {
-            val parent = file.parentFile ?: return runCatching { file.canonicalPath }.getOrNull()
+            val parent = file.parentFile ?: return runCatching { file.canonicalPath }.getOrNull()?.lowercase()
             val dirCanon = parentCanonicalCache.getOrPut(parent.path) {
                 runCatching { parent.canonicalPath }.getOrDefault(parent.absolutePath)
             }
-            return "$dirCanon/${file.name}"
+            return "$dirCanon/${file.name.lowercase()}"
         }
         val currentCanonicalPaths = itemsInOrder.mapNotNull {
             val p = it.absolutePath ?: fileForMedia(it)?.absolutePath
@@ -2630,14 +2735,12 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             patchMedia(alsoFolders = true) { list ->
                 list.map { existing ->
                     val ren = renamedMap[existing.id]
-                    if (ren != null) {
-                        existing.copy(
-                            displayName = ren.first,
-                            absolutePath = ren.second ?: existing.absolutePath,
-                        )
-                    } else existing
+                    if (ren != null) existing.withRenamedPath(ren.first, ren.second) else existing
                 }
             }
+        }
+        if (success > 0 && itemsInOrder.any { it.isHidden || it.uri.scheme == "file" }) {
+            invalidateNomediaCache()
         }
         if (newlyRenamedFiles.isNotEmpty()) {
             scanThenRefresh(newlyRenamedFiles.map { it.absolutePath }.toTypedArray())
@@ -2793,14 +2896,12 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             patchMedia(alsoFolders = true) { list ->
                 list.map { existing ->
                     val ren = renamedMap[existing.id]
-                    if (ren != null) {
-                        existing.copy(
-                            displayName = ren.first,
-                            absolutePath = ren.second ?: existing.absolutePath,
-                        )
-                    } else existing
+                    if (ren != null) existing.withRenamedPath(ren.first, ren.second) else existing
                 }
             }
+        }
+        if (successCount > 0 && itemsInOrder.any { it.isHidden || it.uri.scheme == "file" }) {
+            invalidateNomediaCache()
         }
 
         if (newlyRenamedFiles.isNotEmpty()) {
@@ -2836,6 +2937,9 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             if (name != null && dir != null) scan += File(dir, name).absolutePath
         }
         RenameJournal.remove(pending.mapNotNull { it.temp.absolutePath?.let(::File) })
+        if (pending.any { it.temp.isHidden || it.temp.uri.scheme == "file" }) {
+            invalidateNomediaCache()
+        }
         if (scan.isNotEmpty()) {
             scanThenRefresh(scan.toTypedArray())
         }
@@ -3117,7 +3221,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     val srcDir = srcFile?.parentFile
                     val fromHidden = item.isHidden ||
                         (srcDir != null && srcDirHidden.getOrPut(srcDir) { File(srcDir, ".nomedia").exists() })
-                    if (rowsFollowMoves && !fromHidden && item.uri.scheme == "content") {
+                    if (rowsFollowMoves && !fromHidden && !(isAnonymous && stripExif) && item.uri.scheme == "content") {
                         checkedMoves += targetFile.absolutePath to (srcFile?.absolutePath ?: item.absolutePath)
                     } else {
                         scanPaths += targetFile.absolutePath
@@ -3142,6 +3246,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                         displayName = targetFile.name,
                         srcDisplayName = item.displayName,
                         srcAbsolutePath = (srcFile?.absolutePath ?: item.absolutePath)?.lowercase(),
+                        destIsHidden = destIsHidden,
                     )
                     mutationEpoch.incrementAndGet()
                     movedUpdates[item.id] = Triple(relative, newAbsPath, targetFile.name)
@@ -3219,12 +3324,13 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     ) {
         val byId = batch.associateBy { it.item.id }
         fun relocate(existing: GalleryMedia, m: MovedForUi) = existing.copy(
+            uri = if (existing.uri.scheme == "file") Uri.fromFile(File(m.newAbsPath)) else existing.uri,
             bucketId = dest.id,
             bucketName = dest.name,
             relativePath = relative,
             absolutePath = m.newAbsPath,
             displayName = m.newName,
-            isHidden = existing.isHidden || destIsHidden,
+            isHidden = destIsHidden,
             rawBucketId = destRawBucketId,
         )
         synchronized(publishLock) {
@@ -3435,12 +3541,27 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 MediaStore.Files.FileColumns.DATA,
                 MediaStore.Files.FileColumns.DATE_MODIFIED,
             )
+            val selectionArgs: Array<String>?
+            val androidFilter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                selectionArgs = null
+                "(${MediaStore.MediaColumns.RELATIVE_PATH} IS NULL OR ${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE 'Android/%')"
+            } else {
+                @Suppress("DEPRECATION")
+                val rootPath = Environment.getExternalStorageDirectory()?.absolutePath?.trimEnd('/')
+                if (rootPath != null) {
+                    selectionArgs = arrayOf("$rootPath/Android/%")
+                    "${MediaStore.Files.FileColumns.DATA} NOT LIKE ?"
+                } else {
+                    selectionArgs = null
+                    "1=1"
+                }
+            }
             val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} != ${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE} AND " +
                 "${MediaStore.Files.FileColumns.MEDIA_TYPE} != ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO} AND " +
                 "${MediaStore.Files.FileColumns.MIME_TYPE} IS NOT NULL AND " +
-                "${MediaStore.Files.FileColumns.DATA} NOT LIKE '%/Android/%' AND " +
-                "${MediaStore.MediaColumns.DISPLAY_NAME} NOT LIKE '.%'"
-            resolver.query(MediaStore.Files.getContentUri("external"), projection, selection, null, null)?.use { rows ->
+                "$androidFilter AND " +
+                "(${MediaStore.MediaColumns.DISPLAY_NAME} IS NULL OR ${MediaStore.MediaColumns.DISPLAY_NAME} NOT LIKE '.%')"
+            resolver.query(MediaStore.Files.getContentUri("external"), projection, selection, selectionArgs, null)?.use { rows ->
                 while (rows.moveToNext()) {
                     @Suppress("DEPRECATION")
                     val data = rows.getString(0) ?: continue
@@ -4556,15 +4677,19 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
     private fun mediaStoreBucketIdOf(dir: File): Long =
         dir.absolutePath.replace('\\', '/').trimEnd('/').lowercase().hashCode().toLong()
 
-    private fun GalleryMedia.relocatedBy(move: PendingMove, keepPathIfMissing: Boolean = false): GalleryMedia =
-        copy(
+    private fun GalleryMedia.relocatedBy(move: PendingMove, keepPathIfMissing: Boolean = false): GalleryMedia {
+        val newAbs = move.destAbsolutePath ?: if (keepPathIfMissing) absolutePath else null
+        return copy(
+            uri = if (uri.scheme == "file" && newAbs != null) Uri.fromFile(File(newAbs)) else uri,
             bucketId = move.destBucketId,
             bucketName = move.destBucketName,
             relativePath = move.destRelativePath,
-            absolutePath = move.destAbsolutePath ?: if (keepPathIfMissing) absolutePath else null,
+            absolutePath = newAbs,
             displayName = move.displayName,
+            isHidden = move.destIsHidden,
             rawBucketId = move.destRawBucketId,
         )
+    }
 
     /** Rows owned by an in-flight move/delete; raw MediaStore merges must not publish them. */
     private fun isMaskedByPendingOps(item: GalleryMedia, moveKeys: Set<String>): Boolean {
@@ -4938,6 +5063,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         val startedAt = android.os.SystemClock.elapsedRealtime()
         try {
             _fullScan.value = FullScanProgress(FullScanProgress.Phase.LIBRARY)
+            NomediaScanner.invalidateStorageRootsCache()
             runWaitingScan("full")
             syncFromMediaStore(full = true, background = background)
             val libraryMs = android.os.SystemClock.elapsedRealtime() - startedAt
@@ -4951,10 +5077,13 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             val nowWall = System.currentTimeMillis()
             var folders = 0
             val stack = ArrayDeque<Pair<File, Int>>()
+            val visitedDirs = HashSet<String>()
             storageRoots().forEach { stack.addLast(it to 0) }
             while (stack.isNotEmpty()) {
                 ensureActive()
                 val (dir, depth) = stack.removeLast()
+                val canonicalDir = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+                if (!visitedDirs.add(canonicalDir)) continue
                 // Hidden (.nomedia) folders are not MediaStore's: the hidden-folder scan reads them.
                 if (File(dir, ".nomedia").exists()) continue
                 val children = lowPriority(background) { dir.listFiles() } ?: continue
@@ -4977,11 +5106,17 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                         }
                         continue
                     }
+                    val attrs = DirSnapshotCache.attributesOf(child)
+                    if (attrs?.isRegularFile != true) {
+                        if (attrs?.isDirectory == true && depth < FULL_SCAN_MAX_DEPTH) {
+                            stack.addLast(child to depth + 1)
+                        }
+                        continue
+                    }
                     val path = child.absolutePath
                     val existing = known.remove(path.lowercase())
-                    val attrs = DirSnapshotCache.attributesOf(child)
-                    val length = attrs?.size() ?: child.length()
-                    val modifiedMs = attrs?.lastModifiedTime()?.toMillis() ?: child.lastModified()
+                    val length = attrs.size()
+                    val modifiedMs = attrs.lastModifiedTime().toMillis()
                     val changed = existing == null || length != existing.sizeBytes ||
                         kotlin.math.abs(modifiedMs - existing.dateModifiedMs) > 2_000L
                     if (!changed || recentlyPublishedWaiting(path)) continue
@@ -6013,12 +6148,11 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         val oldCanonical = runCatching { dir.canonicalPath }.getOrDefault(oldPath).trimEnd('/')
         val renamed = dir.renameTo(target)
         if (!renamed) return@withContext false
-        if (SecureFolderManager.isFolderSecure(target)) {
+        val isSecure = SecureFolderManager.isFolderSecure(target)
+        if (isSecure) {
             SecureFolderManager.folderRenamed(dir, oldCanonical, target)
         }
-
-        nomediaCache = null
-        // Every file of the new tree is scanned below (a tree rescan here sent them all twice).
+        val hasNomedia = !isSecure && File(target, ".nomedia").exists()
 
         val allScan = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Android 11+ FUSE updates child paths automatically on directory rename; scanning
@@ -6039,6 +6173,9 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         }
 
         val root = Environment.getExternalStorageDirectory()
+        val oldRelPath = StoragePaths.pathOnItsVolume(dir.absolutePath, root.absolutePath)
+            ?.trim('/')?.takeIf { it.isNotEmpty() }?.let { "$it/" }
+            ?: album.relativePath.trim().trim('/').takeIf { it.isNotEmpty() }?.let { "$it/" }.orEmpty()
         val newRelPath = StoragePaths.pathOnItsVolume(target.absolutePath, root.absolutePath)
             ?.trim('/')?.takeIf { it.isNotEmpty() }?.let { "$it/" }.orEmpty()
         // The id the library gives the folder on its next read: path-derived, relative for
@@ -6059,11 +6196,17 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             if (album.id in updated.numberedFolderIds) {
                 updated = updated.copy(numberedFolderIds = (updated.numberedFolderIds - album.id) + newBucketId)
             }
+            if (album.id in updated.allFilesFolderIds) {
+                updated = updated.copy(allFilesFolderIds = (updated.allFilesFolderIds - album.id) + newBucketId)
+            }
             if (album.id in updated.smartIndexIncludedFolderIds) {
                 updated = updated.copy(smartIndexIncludedFolderIds = (updated.smartIndexIncludedFolderIds - album.id) + newBucketId)
             }
             if (album.id in updated.smartIndexExcludedFolderIds) {
                 updated = updated.copy(smartIndexExcludedFolderIds = (updated.smartIndexExcludedFolderIds - album.id) + newBucketId)
+            }
+            if (album.id in updated.albumOrder) {
+                updated = updated.copy(albumOrder = updated.albumOrder.map { if (it == album.id) newBucketId else it }.distinct())
             }
             val existingSort = updated.folderSorts[album.id]
             if (existingSort != null) {
@@ -6073,20 +6216,73 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             if (existingOrder != null) {
                 updated = updated.copy(folderContentOrders = (updated.folderContentOrders - album.id) + (newBucketId to existingOrder))
             }
+            val existingScroll = updated.savedFolderScrolls[album.id]
+            if (existingScroll != null) {
+                updated = updated.copy(savedFolderScrolls = (updated.savedFolderScrolls - album.id) + (newBucketId to existingScroll))
+            }
+            if (updated.lastOpenedFolderId == album.id) {
+                updated = updated.copy(lastOpenedFolderId = newBucketId)
+            }
+            if (album.id in updated.rememberedOpenFolders) {
+                updated = updated.copy(
+                    rememberedOpenFolders = updated.rememberedOpenFolders.map { if (it == album.id) newBucketId else it }.distinct(),
+                )
+            }
+            if (oldRelPath.isNotEmpty() && newRelPath.isNotEmpty()) {
+                val migratedNomedia = updated.nomediaFolderPaths.map { path ->
+                    when {
+                        path.equals(oldRelPath, ignoreCase = true) -> newRelPath
+                        path.startsWith(oldRelPath, ignoreCase = true) -> newRelPath + path.substring(oldRelPath.length)
+                        else -> path
+                    }
+                }.let { list ->
+                    if (hasNomedia && list.none { it.equals(newRelPath, ignoreCase = true) }) list + newRelPath else list
+                }.distinct()
+                if (migratedNomedia != updated.nomediaFolderPaths) {
+                    updated = updated.copy(nomediaFolderPaths = migratedNomedia)
+                }
+            }
             updated
         }
+        nomediaScanner.forget(dir)
+        nomediaScanner.forget(target)
+        invalidateNomediaCache()
 
         // A sync reading MediaStore meanwhile must not undo this.
+        val oldPrefix = "${oldPath.trimEnd('/')}/"
+        val newPrefix = "${newPath.trimEnd('/')}/"
         patchMedia { list ->
             list.map { item ->
-                // "/DCIM/Cam" must not match "/DCIM/Camera".
-                if (item.bucketId == album.id || (item.absolutePath != null && item.absolutePath.startsWith("$oldPath/"))) {
-                    val relSub = item.absolutePath?.removePrefix(oldPath)?.removePrefix("/") ?: item.displayName
+                if (item.bucketId == album.id) {
+                    val relSub = item.absolutePath?.removePrefix(oldPrefix) ?: item.displayName
                     val itemNewAbs = File(target, relSub).absolutePath
                     item.copy(
+                        uri = if (item.uri.scheme == "file") Uri.fromFile(File(itemNewAbs)) else item.uri,
                         bucketId = newBucketId,
                         bucketName = cleanName,
                         relativePath = newRelPath,
+                        absolutePath = itemNewAbs,
+                    )
+                } else if (item.absolutePath != null && item.absolutePath.startsWith(oldPrefix)) {
+                    // Deeper descendant in a child album (e.g. A/Sub/img.jpg): keep its own child
+                    // album identity instead of collapsing it into parent album A.
+                    val itemNewAbs = newPrefix + item.absolutePath.removePrefix(oldPrefix)
+                    val childRel = if (oldRelPath.isNotEmpty() && newRelPath.isNotEmpty() &&
+                        item.relativePath.startsWith(oldRelPath, ignoreCase = true)
+                    ) {
+                        newRelPath + item.relativePath.substring(oldRelPath.length)
+                    } else {
+                        item.relativePath
+                    }
+                    val childBucketId = if (childRel != item.relativePath && childRel.isNotEmpty()) {
+                        NomediaScanner.syntheticBucketId(childRel.trim('/'))
+                    } else {
+                        item.bucketId
+                    }
+                    item.copy(
+                        uri = if (item.uri.scheme == "file") Uri.fromFile(File(itemNewAbs)) else item.uri,
+                        bucketId = childBucketId,
+                        relativePath = childRel,
                         absolutePath = itemNewAbs,
                     )
                 } else {
@@ -6099,12 +6295,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             val list = map[album.id]
             if (list != null) {
                 val updated = list.map { item ->
-                    val relSub = item.absolutePath?.removePrefix(oldPath)?.removePrefix("/") ?: item.displayName
+                    val relSub = item.absolutePath?.removePrefix(oldPrefix) ?: item.displayName
+                    val itemNewAbs = File(target, relSub).absolutePath
                     item.copy(
+                        uri = if (item.uri.scheme == "file") Uri.fromFile(File(itemNewAbs)) else item.uri,
                         bucketId = newBucketId,
                         bucketName = cleanName,
                         relativePath = newRelPath,
-                        absolutePath = File(target, relSub).absolutePath,
+                        absolutePath = itemNewAbs,
                     )
                 }
                 (map - album.id) + (newBucketId to updated)

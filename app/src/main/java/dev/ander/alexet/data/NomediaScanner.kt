@@ -131,6 +131,7 @@ internal class NomediaScanner(
     fun clearCaches() {
         structures.clear()
         contents.clear()
+        invalidateStorageRootsCache()
     }
 
     fun directoryForRelativePath(relativePath: String): File? = Companion.directoryForRelativePath(relativePath, appContext)
@@ -354,18 +355,16 @@ internal class NomediaScanner(
         private const val CONTENTS_MAX_AGE_MS = 10 * 60_000L
 
         private const val STORAGE_ROOTS_TTL_MS = 15_000L
-        @Volatile private var cachedStorageRoots: List<File>? = null
-        @Volatile private var cachedStorageRootsAtMs: Long = 0L
+        @Volatile private var cachedStorageRoots: Pair<List<File>, Long>? = null
 
         fun invalidateStorageRootsCache() {
             cachedStorageRoots = null
-            cachedStorageRootsAtMs = 0L
         }
 
         fun storageRoots(context: Context? = null): List<File> {
             val now = android.os.SystemClock.elapsedRealtime()
             val cached = cachedStorageRoots
-            if (cached != null && now - cachedStorageRootsAtMs < STORAGE_ROOTS_TTL_MS) return cached
+            if (cached != null && now - cached.second < STORAGE_ROOTS_TTL_MS) return cached.first
             val ctx = context ?: runCatching { AlexetApplication.instance }.getOrNull()
             val roots = LinkedHashSet<File>()
             @Suppress("DEPRECATION")
@@ -382,10 +381,11 @@ internal class NomediaScanner(
                     if (volume != null) roots += volume
                 }
             }
-            return roots.filter { it.exists() }.also {
-                cachedStorageRoots = it
-                cachedStorageRootsAtMs = now
+            val result = roots.filter { it.exists() }
+            if (ctx != null) {
+                cachedStorageRoots = result to now
             }
+            return result
         }
 
         fun directoryForRelativePath(relativePath: String, context: Context? = null): File? {
@@ -429,6 +429,21 @@ internal class NomediaScanner(
             "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "pef", "srw",
         )
 
+        private val RAW_EXTENSION_SET: Set<String> = RAW_EXTENSIONS.toHashSet()
+
+        /**
+         * Unambiguous non-media file extensions safe to skip before stat() during directory walks.
+         * Excludes short 1-2 char and common word/package suffixes (e.g. .c, .h, .go, .rs, .py,
+         * .sh, .md, .ts, .js, .pages, .numbers, .key, .log, .img, .tar) that appear on real dirs.
+         */
+        private val KNOWN_NON_MEDIA_FILE_EXTENSIONS: Set<String> = hashSetOf(
+            "pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "mobi", "azw3", "djvu", "cbz", "cbr",
+            "txt", "json", "xml", "html", "csv", "tsv", "srt", "vtt",
+            "zip", "rar", "7z", "tgz", "bz2", "zst", "apk", "apks", "xapk", "apkm", "aab", "msi", "appimage",
+            "mp3", "m4a", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "amr", "midi",
+            "ttf", "otf", "woff", "woff2",
+        )
+
         fun isRawImage(name: String, mimeType: String = ""): Boolean {
             if (mimeType.equals("image/x-adobe-dng", ignoreCase = true) ||
                 mimeType.equals("image/dng", ignoreCase = true) ||
@@ -456,17 +471,23 @@ internal class NomediaScanner(
         }
 
         /**
-         * Names carrying a known file extension (media, RAW, encrypted vault files, temp files, or
-         * recognized document/archive/audio/etc. extensions). Used to skip stat() on files during
-         * directory walks without skipping directory names such as "Gallery" or "Anime".
+         * Names carrying an unambiguous known file extension (media, RAW, encrypted vault files,
+         * temp files, or unambiguous document/archive/audio/font extensions). Used to skip stat()
+         * on files during directory walks without skipping directory names such as "Gallery",
+         * "com.example.go", "docs.md", or "project.rs".
          */
-        internal fun isKnownFileName(name: String): Boolean =
-            mimeOf(name) != null ||
-                isRawImage(name) ||
-                name.endsWith(SecureFolderManager.ENC_EXTENSION, ignoreCase = true) ||
-                name.endsWith(".tmp_enc", ignoreCase = true) ||
-                name.endsWith(".tmp_dec", ignoreCase = true) ||
-                OtherFiles.kindOf(name) != OtherFiles.Kind.OTHER
+        internal fun isKnownFileName(name: String): Boolean {
+            val dot = name.lastIndexOf('.')
+            if (dot <= 0 || dot >= name.length - 1) return false
+            val ext = name.substring(dot + 1).lowercase()
+            if (ext == "ts") return false
+            return ext in MIME_BY_EXTENSION ||
+                ext in RAW_EXTENSION_SET ||
+                ext == "enc" ||
+                ext == "tmp_enc" ||
+                ext == "tmp_dec" ||
+                ext in KNOWN_NON_MEDIA_FILE_EXTENSIONS
+        }
 
         /**
          * Same as `mimeOf(name)?.startsWith("video/") == true`, without allocating: asked for every

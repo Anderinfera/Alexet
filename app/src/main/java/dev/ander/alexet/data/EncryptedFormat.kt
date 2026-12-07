@@ -37,24 +37,29 @@ object EncryptedFormat {
         output.write(header)
 
         var current = ByteArray(CHUNK)
-        var currentLen = readFully(input, current)
         var next = ByteArray(CHUNK)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        val sealed = ByteArray(CHUNK + TAG_BYTES)
-        var index = 0
-        while (true) {
-            val nextLen = readFully(input, next)
-            val last = nextLen == 0
-            val sealedLen = seal(cipher, key, header, index, last, current, currentLen, sealed)
-            output.write(sealed, 0, sealedLen)
-            if (last) break
-            val swap = current
-            current = next
-            next = swap
-            currentLen = nextLen
-            index++
+        try {
+            var currentLen = readFully(input, current)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            val sealed = ByteArray(CHUNK + TAG_BYTES)
+            var index = 0
+            while (true) {
+                val nextLen = readFully(input, next)
+                val last = nextLen == 0
+                val sealedLen = seal(cipher, key, header, index, last, current, currentLen, sealed)
+                output.write(sealed, 0, sealedLen)
+                if (last) break
+                val swap = current
+                current = next
+                next = swap
+                currentLen = nextLen
+                index++
+            }
+            output.flush()
+        } finally {
+            java.util.Arrays.fill(current, 0)
+            java.util.Arrays.fill(next, 0)
         }
-        output.flush()
     }
 
     /** Wraps [raw] (positioned at the start of the file); throws for a wrong key or bad data. */

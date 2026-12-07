@@ -264,21 +264,35 @@ object SecureFolderManager {
     }
 
     fun lockFolder(dir: File) {
-        val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath).trimEnd('/')
-        val absolute = dir.absolutePath.trimEnd('/')
+        val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath).trimEnd('/', File.separatorChar)
+        val absolute = dir.absolutePath.trimEnd('/', File.separatorChar)
+        val rawPath = dir.path.trimEnd('/', File.separatorChar)
+        fun matchesDir(entryPath: String): Boolean {
+            val clean = entryPath.trimEnd('/', File.separatorChar)
+            if (clean.equals(canonical, ignoreCase = true) ||
+                clean.equals(absolute, ignoreCase = true) ||
+                clean.equals(rawPath, ignoreCase = true)
+            ) {
+                return true
+            }
+            val entryCanonical = runCatching { File(entryPath).canonicalPath }.getOrDefault(entryPath).trimEnd('/', File.separatorChar)
+            return entryCanonical.equals(canonical, ignoreCase = true) ||
+                entryCanonical.equals(absolute, ignoreCase = true) ||
+                entryCanonical.equals(rawPath, ignoreCase = true)
+        }
         synchronized(lockStateLock) {
             lockGeneration.incrementAndGet()
             // update {}: an unlock of another folder on another thread at the same moment stays.
             _unlockedFolderPaths.update { paths ->
-                paths.filterNot {
-                    val c = it.trimEnd('/')
-                    c.equals(canonical, ignoreCase = true) || c.equals(absolute, ignoreCase = true)
-                }.toSet()
+                paths.filterNot { matchesDir(it) }.toSet()
             }
-            activeKeys.remove(canonical)
-            activeKeys.remove(absolute)
-            activeKeys.remove(dir.path.trimEnd('/'))
+            val removedPaths = activeKeys.keys.filter { matchesDir(it) }
+            for (keyPath in removedPaths) {
+                activeKeys.remove(keyPath)
+                unlockedBucketIds.remove(NomediaScanner.syntheticBucketId(keyPath.trimEnd('/', File.separatorChar)))
+            }
             unlockedBucketIds.remove(NomediaScanner.syntheticBucketId(canonical))
+            unlockedBucketIds.remove(NomediaScanner.syntheticBucketId(absolute))
         }
         SecureRamCache.removeForFolder(dir)
         onLocked?.invoke()

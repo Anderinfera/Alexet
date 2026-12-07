@@ -22,6 +22,7 @@ import java.io.File
 object StartupRecovery {
     private const val TAG = "StartupRecovery"
     private const val PARTIALS_FILE = "pending_partials.txt"
+    private const val PARTIALS_RECOVERING_FILE = "pending_partials.recovering"
     private const val EXPORT_TEMP_PREFIX = "alexet_export_"
 
     private val handler = CoroutineExceptionHandler { _, e -> AppLog.e(TAG, "Uncaught", e) }
@@ -33,6 +34,8 @@ object StartupRecovery {
         if (started) return
         started = true
         val app = context.applicationContext
+        // Snapshot leftover partials synchronously before any new user copy can call notePartial().
+        snapshotPartialsForRecovery(app)
         scope.launch {
             runCatching { RenameJournal.recover(app) }.onFailure { AppLog.e(TAG, "Rename recovery failed", it) }
             runCatching { restoreInterruptedOverwrites(app) }.onFailure { AppLog.e(TAG, "Overwrite recovery failed", it) }
@@ -134,25 +137,45 @@ object StartupRecovery {
         }
     }
 
-    private fun deleteLeftoverPartials(context: Context) {
+    internal fun snapshotPartialsForRecovery(context: Context) {
         synchronized(partialsLock) {
-            val list = File(context.filesDir, PARTIALS_FILE)
-            if (!list.isFile) return
-            for (entry in list.readLines()) {
-                if (entry.isBlank()) continue
-                if (entry.startsWith("content://")) {
-                    deleteIfPending(context, Uri.parse(entry))
-                    continue
-                }
-                val file = File(entry)
-                // Only Alexet's own hidden partial names.
-                val ownName = file.name.endsWith(".part") || file.name.endsWith(".alexet_tmp") || file.name.startsWith(".tmp_")
-                if (file.name.startsWith(".") && ownName && file.isFile) {
-                    AppLog.w(TAG, "Removing an unfinished copy left by a killed process: $entry")
-                    file.delete()
+            val current = File(context.applicationContext.filesDir, PARTIALS_FILE)
+            if (!current.isFile) return
+            val recovering = File(context.applicationContext.filesDir, PARTIALS_RECOVERING_FILE)
+            runCatching {
+                if (recovering.isFile) {
+                    recovering.appendText("\n" + current.readText())
+                    current.delete()
+                } else if (!current.renameTo(recovering)) {
+                    recovering.writeText(current.readText())
+                    current.delete()
                 }
             }
-            list.delete()
+        }
+    }
+
+    internal fun deleteLeftoverPartials(context: Context) {
+        val entries = synchronized(partialsLock) {
+            val list = File(context.applicationContext.filesDir, PARTIALS_RECOVERING_FILE)
+            if (!list.isFile) return
+            runCatching { list.readLines() }.getOrDefault(emptyList())
+        }
+        for (entry in entries) {
+            if (entry.isBlank()) continue
+            if (entry.startsWith("content://")) {
+                deleteIfPending(context, Uri.parse(entry))
+                continue
+            }
+            val file = File(entry)
+            // Only Alexet's own hidden partial names.
+            val ownName = file.name.endsWith(".part") || file.name.endsWith(".alexet_tmp") || file.name.startsWith(".tmp_")
+            if (file.name.startsWith(".") && ownName && file.isFile) {
+                AppLog.w(TAG, "Removing an unfinished copy left by a killed process: $entry")
+                file.delete()
+            }
+        }
+        synchronized(partialsLock) {
+            File(context.applicationContext.filesDir, PARTIALS_RECOVERING_FILE).delete()
         }
     }
 
