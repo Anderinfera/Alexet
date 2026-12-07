@@ -104,6 +104,11 @@ android {
         getByName("debug") {
             isDebuggable = true
         }
+        create("rg") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".rg"
+            matchingFallbacks += listOf("release")
+        }
     }
 
     testOptions {
