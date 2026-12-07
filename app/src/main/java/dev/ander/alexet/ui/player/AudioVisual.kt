@@ -215,7 +215,7 @@ fun AudioVisual(
             }
         }
     }
-    val energy by animateFloatAsState(
+    val energyState = animateFloatAsState(
         targetValue = when {
             isEnded -> 0f
             isPlaying -> 1f
@@ -225,27 +225,40 @@ fun AudioVisual(
         label = "audioEnergy",
     )
     // The lights sway only while it plays; paused, they settle back to their place.
-    val sway by animateFloatAsState(
+    val swayState = animateFloatAsState(
         targetValue = if (isPlaying && !light) 1f else 0f,
         animationSpec = tween(if (light) 0 else 900, easing = FastOutSlowInEasing),
         label = "audioLightSway",
     )
     // The glow under the record: lit while it plays, fading out when it stops.
-    val glow by animateFloatAsState(
+    val glowState = animateFloatAsState(
         targetValue = if (isPlaying && !isBuffering) 1f else 0f,
         animationSpec = tween(if (light) 0 else 700, easing = FastOutSlowInEasing),
         label = "audioGlow",
     )
-    val pulse = if (isBuffering && !light) {
+    val pulseState: androidx.compose.runtime.State<Float>? = if (isBuffering && !light) {
         val transition = rememberInfiniteTransition(label = "audioBuffering")
         transition.animateFloat(
             initialValue = 0.96f,
             targetValue = 1.04f,
             animationSpec = infiniteRepeatable(tween(520, easing = LinearEasing), RepeatMode.Reverse),
             label = "audioPulse",
-        ).value
+        )
     } else {
-        1f
+        null
+    }
+    // Per-bar direction and colour, worked out once per palette (48 cos/sin/lerp a frame before).
+    val barTable = remember(barStart, barEnd) {
+        val dirX = FloatArray(bars)
+        val dirY = FloatArray(bars)
+        val colors = Array(bars) { i ->
+            val a = (i.toFloat() / bars) * 2f * PI.toFloat() - PI.toFloat() / 2f
+            dirX[i] = cos(a)
+            dirY[i] = sin(a)
+            val t = (sin((i.toFloat() / bars) * 2f * PI.toFloat()) + 1f) / 2f
+            lerp(barStart, barEnd, t)
+        }
+        BarTable(dirX, dirY, colors)
     }
 
     BoxWithConstraints(
@@ -282,6 +295,11 @@ fun AudioVisual(
                     val recordCache = remember { RecordDrawCache() }
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         if (size.minDimension <= 1f) return@Canvas
+                        // Read while drawing: energy/sway/glow/pulse animate without recomposing AudioVisual.
+                        val energy = energyState.value
+                        val sway = swayState.value
+                        val glow = glowState.value
+                        val pulse = pulseState?.value ?: 1f
                         val c = Offset(size.width / 2f, size.height / 2f)
                         val discR = size.minDimension * 0.29f * pulse
                         if (discR <= 0f) return@Canvas
@@ -309,17 +327,17 @@ fun AudioVisual(
                             )
                         }
                         // Rounded bars in the Material You colours
+                        val barAlpha = 0.35f + 0.65f * (0.25f + 0.75f * energy)
                         for (i in 0 until bars) {
                             val s = seeds[i]
                             val wave = 0.5f + 0.5f * sin(time * s[0] * 3.1f + s[1]) * (0.65f + 0.35f * sin(time * s[2] * 1.7f + s[3]))
                             val len = maxLen * (0.06f + 0.94f * energy * wave.coerceIn(0f, 1f))
-                            val a = (i.toFloat() / bars) * 2f * PI.toFloat() - PI.toFloat() / 2f
-                            val dir = Offset(cos(a), sin(a))
-                            val t = (sin((i.toFloat() / bars) * 2f * PI.toFloat()) + 1f) / 2f
+                            val dx = barTable.dirX[i]
+                            val dy = barTable.dirY[i]
                             drawLine(
-                                color = lerp(barStart, barEnd, t).copy(alpha = 0.35f + 0.65f * (0.25f + 0.75f * energy)),
-                                start = c + dir * inner,
-                                end = c + dir * (inner + len),
+                                color = barTable.colors[i].copy(alpha = barAlpha),
+                                start = Offset(c.x + dx * inner, c.y + dy * inner),
+                                end = Offset(c.x + dx * (inner + len), c.y + dy * (inner + len)),
                                 strokeWidth = barWidth,
                                 cap = StrokeCap.Round,
                             )
@@ -582,3 +600,6 @@ private class GlowBrushCache {
     var size: androidx.compose.ui.geometry.Size = androidx.compose.ui.geometry.Size.Unspecified
     var brush: Brush? = null
 }
+
+/** Each bar's unit direction and colour (fixed for a palette). */
+private class BarTable(val dirX: FloatArray, val dirY: FloatArray, val colors: Array<Color>)

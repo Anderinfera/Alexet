@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -213,8 +214,8 @@ internal fun ResizableFolderSplit(
     bottomLabel: String,
     onCloseTop: () -> Unit,
     onCloseBottom: () -> Unit,
-    topHighlight: Float = 0f,
-    bottomHighlight: Float = 0f,
+    topHighlight: () -> Float = { 0f },
+    bottomHighlight: () -> Float = { 0f },
     transparentBackground: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable (albumId: Long) -> Unit,
@@ -289,11 +290,18 @@ internal fun ResizableFolderSplit(
         val aBottomH by animateDpAsState(bottomH.coerceAtLeast(0.dp), spec, label = "splitBottomH")
         val aHandleY by animateDpAsState(handleY, spec, label = "splitHandleY")
 
-        val pressProgress by animateFloatAsState(
+        val pressProgressState = animateFloatAsState(
             targetValue = if (touching || dragging) 1f else 0f,
             animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
             label = "splitBandPress",
         )
+        val topHighlightState = androidx.compose.runtime.rememberUpdatedState(topHighlight)
+        val bottomHighlightState = androidx.compose.runtime.rememberUpdatedState(bottomHighlight)
+        val showHighlight by remember {
+            androidx.compose.runtime.derivedStateOf {
+                topHighlightState.value() > 0.01f || bottomHighlightState.value() > 0.01f
+            }
+        }
         val highlightColor = MaterialTheme.colorScheme.primary
 
         val dragState = rememberDraggableState { delta ->
@@ -363,7 +371,7 @@ internal fun ResizableFolderSplit(
                 enabled = handleEnabled,
                 snapped = canvas || grooved,
                 closing = closeZone,
-                progress = pressProgress,
+                progress = { pressProgressState.value },
                 topLabel = topLabel,
                 bottomLabel = bottomLabel,
                 onCloseTop = onCloseTop,
@@ -413,12 +421,15 @@ internal fun ResizableFolderSplit(
                     ),
             )
             // Folder reminder frame: each pane plus its side of the stepped line (its name included).
-            if (topHighlight > 0.01f || bottomHighlight > 0.01f) {
+            if (showHighlight) {
+                val framePath = remember { Path() }
                 Canvas(Modifier.fillMaxSize().zIndex(3f)) {
+                    val topAlpha = topHighlightState.value()
+                    val bottomAlpha = bottomHighlightState.value()
                     val band = BandHeight.toPx()
                     val stroke = BandLineThick.toPx()
                     val stripTop = aHandleY.toPx() - band / 2f
-                    val (yLeft, yRight) = bandStepYs(band, stroke, pressProgress)
+                    val (yLeft, yRight) = bandStepYs(band, stroke, pressProgressState.value)
                     val halfStep = BandHalfStep.toPx()
                     val mid = size.width / 2f
                     val w = size.width
@@ -429,38 +440,32 @@ internal fun ResizableFolderSplit(
                             drawPath(path, highlightColor.copy(alpha = 0.5f * alpha), style = Stroke(width = 6.dp.toPx()))
                         }
                     }
-                    if (topHighlight > 0.01f) {
+                    if (topAlpha > 0.01f) {
                         val l = stripTop + yLeft - stroke / 2f
                         val r = stripTop + yRight - stroke / 2f
-                        frame(
-                            Path().apply {
-                                moveTo(0f, aTopY.toPx())
-                                lineTo(w, aTopY.toPx())
-                                lineTo(w, r)
-                                lineTo(mid + halfStep, r)
-                                lineTo(mid - halfStep, l)
-                                lineTo(0f, l)
-                                close()
-                            },
-                            topHighlight,
-                        )
+                        framePath.reset()
+                        framePath.moveTo(0f, aTopY.toPx())
+                        framePath.lineTo(w, aTopY.toPx())
+                        framePath.lineTo(w, r)
+                        framePath.lineTo(mid + halfStep, r)
+                        framePath.lineTo(mid - halfStep, l)
+                        framePath.lineTo(0f, l)
+                        framePath.close()
+                        frame(framePath, topAlpha)
                     }
-                    if (bottomHighlight > 0.01f) {
+                    if (bottomAlpha > 0.01f) {
                         val l = stripTop + yLeft + stroke / 2f
                         val r = stripTop + yRight + stroke / 2f
                         val end = (aBottomY + aBottomH).toPx()
-                        frame(
-                            Path().apply {
-                                moveTo(0f, l)
-                                lineTo(mid - halfStep, l)
-                                lineTo(mid + halfStep, r)
-                                lineTo(w, r)
-                                lineTo(w, end)
-                                lineTo(0f, end)
-                                close()
-                            },
-                            bottomHighlight,
-                        )
+                        framePath.reset()
+                        framePath.moveTo(0f, l)
+                        framePath.lineTo(mid - halfStep, l)
+                        framePath.lineTo(mid + halfStep, r)
+                        framePath.lineTo(w, r)
+                        framePath.lineTo(w, end)
+                        framePath.lineTo(0f, end)
+                        framePath.close()
+                        frame(framePath, bottomAlpha)
                     }
                 }
             }
@@ -480,7 +485,8 @@ private fun SplitLabelBand(
     enabled: Boolean,
     snapped: Boolean,
     closing: Boolean,
-    progress: Float,
+    /** Read only while drawing / placing: a press animates without recomposing the strip. */
+    progress: () -> Float,
     topLabel: String,
     bottomLabel: String,
     onCloseTop: () -> Unit,
@@ -490,23 +496,20 @@ private fun SplitLabelBand(
 ) {
     val handleLabel = stringResource(R.string.split_handle)
     val closeLabel = stringResource(R.string.close_pane)
-    val p = progress
     val colors = MaterialTheme.colorScheme
-    val baseLine = when {
-        closing -> colors.errorContainer
-        snapped -> colors.primary
-        !enabled -> colors.outlineVariant.copy(alpha = 0.55f)
-        else -> lerp(colors.outlineVariant, colors.primary, p)
-    }
-    val gripColor = when {
-        !enabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
-        closing -> colors.onErrorContainer
-        snapped -> colors.onPrimary
-        else -> lerp(colors.onSurfaceVariant, colors.onPrimary, p)
-    }
+    val closingLine = colors.errorContainer
+    val snappedLine = colors.primary
+    val disabledLine = colors.outlineVariant.copy(alpha = 0.55f)
+    val restLine = colors.outlineVariant
+    val activeLine = colors.primary
+    val disabledGrip = colors.onSurfaceVariant.copy(alpha = 0.38f)
+    val closingGrip = colors.onErrorContainer
+    val snappedGrip = colors.onPrimary
+    val restGrip = colors.onSurfaceVariant
+    val activeGrip = colors.onPrimary
     val bandBg = if (transparentBackground) Color.Transparent else colors.surfaceContainerHigh
     val labelPillBg = colors.surfaceContainerHighest
-    val labelPillAlpha = if (transparentBackground) (0.76f + 0.18f * p) else (0.94f * p)
+    fun labelPillAlpha(p: Float) = if (transparentBackground) (0.76f + 0.18f * p) else (0.94f * p)
 
     BoxWithConstraints(
         modifier
@@ -514,7 +517,22 @@ private fun SplitLabelBand(
             .semantics { contentDescription = handleLabel },
     ) {
         val labelMaxW = maxWidth * 0.45f
+        // Reused across frames: no new Path per drawn frame of the press animation.
+        val path = remember { Path() }
         Canvas(Modifier.matchParentSize()) {
+            val p = progress()
+            val baseLine = when {
+                closing -> closingLine
+                snapped -> snappedLine
+                !enabled -> disabledLine
+                else -> lerp(restLine, activeLine, p)
+            }
+            val gripColor = when {
+                !enabled -> disabledGrip
+                closing -> closingGrip
+                snapped -> snappedGrip
+                else -> lerp(restGrip, activeGrip, p)
+            }
             val w = size.width
             val h = size.height
             // Same thickness at rest and while touched: only the shape and colours animate.
@@ -522,12 +540,11 @@ private fun SplitLabelBand(
             val halfStep = BandHalfStep.toPx()
             val mid = w / 2f
             val (yLeft, yRight) = bandStepYs(h, stroke, p)
-            val path = Path().apply {
-                moveTo(0f, yLeft)
-                lineTo(mid - halfStep, yLeft)
-                lineTo(mid + halfStep, yRight)
-                lineTo(w, yRight)
-            }
+            path.reset()
+            path.moveTo(0f, yLeft)
+            path.lineTo(mid - halfStep, yLeft)
+            path.lineTo(mid + halfStep, yRight)
+            path.lineTo(w, yRight)
             drawPath(path, baseLine, style = Stroke(width = stroke, join = StrokeJoin.Round))
 
             // Half the length of the diagonal at rest; same size while touched.
@@ -552,8 +569,14 @@ private fun SplitLabelBand(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .widthIn(max = labelMaxW)
-                .offset { IntOffset(0, (-lift * p).roundToPx()) }
-                .background(labelPillBg.copy(alpha = labelPillAlpha), CircleShape),
+                .offset { IntOffset(0, (-lift * progress()).roundToPx()) }
+                .drawBehind {
+                    // As background(color, CircleShape): a pill, its alpha read while drawing.
+                    drawRoundRect(
+                        color = labelPillBg.copy(alpha = labelPillBg.alpha * labelPillAlpha(progress())),
+                        cornerRadius = CornerRadius(size.minDimension / 2f, size.minDimension / 2f),
+                    )
+                },
         ) {
             BandCloseButton(onCloseTop, closeLabel)
             Text(
@@ -571,8 +594,13 @@ private fun SplitLabelBand(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .widthIn(max = labelMaxW)
-                .offset { IntOffset(0, (lift * p).roundToPx()) }
-                .background(labelPillBg.copy(alpha = labelPillAlpha), CircleShape),
+                .offset { IntOffset(0, (lift * progress()).roundToPx()) }
+                .drawBehind {
+                    drawRoundRect(
+                        color = labelPillBg.copy(alpha = labelPillBg.alpha * labelPillAlpha(progress())),
+                        cornerRadius = CornerRadius(size.minDimension / 2f, size.minDimension / 2f),
+                    )
+                },
         ) {
             Text(
                 text = bottomLabel,

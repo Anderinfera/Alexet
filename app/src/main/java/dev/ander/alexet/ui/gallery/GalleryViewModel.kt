@@ -231,7 +231,7 @@ data class GalleryUiState(
             if (settings.favoriteMediaIds.isEmpty()) return emptyList()
             // Read on every state (the favorites tile): mapped again only when the library or the favorites change.
             return UiStateMemo.get("favoriteFiles", media, settings.favoriteMediaIds) {
-                val byId = media.associateBy { it.id }
+                val byId = UiStateMemo.get("folderRowIndex", media) { FolderRowIndex(media) }.byId
                 settings.favoriteMediaIds.mapNotNull { byId[it] }
             }
         }
@@ -265,7 +265,7 @@ data class GalleryUiState(
     val viewerMedia: GalleryMedia? by lazy { computeViewerMedia() }
     private fun computeViewerMedia(): GalleryMedia? = if (viewerMediaId == null) null else externalMedia?.takeIf { it.id == viewerMediaId }
             ?: trashedItems.firstOrNull { it.id == viewerMediaId }?.toGalleryMedia()
-            ?: media.firstOrNull { it.id == viewerMediaId }
+            ?: UiStateMemo.get("folderRowIndex", media) { FolderRowIndex(media) }.byId[viewerMediaId]
             ?: folderMedia.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.id == viewerMediaId } }
             ?: cachedViewerMedia?.takeIf { it.id == viewerMediaId }
 
@@ -449,7 +449,7 @@ data class GalleryUiState(
                     found
                 } else {
                     // Files the folder list doesn't hold (the order was started from the library's rows).
-                    val all = UiStateMemo.get("contentOrderLibraryById", media) { media.associateBy { it.id } }
+                    val all = UiStateMemo.get("folderRowIndex", media) { FolderRowIndex(media) }.byId
                     contentOrderDraftIds.mapNotNull { byId[it] ?: all[it] }
                 }
             }
@@ -753,6 +753,7 @@ private data class SyncState(
     val loadingFolderIds: Set<Long> = emptySet(),
     /** Folders with a download in progress (their tiles show a badge). */
     val downloadingAlbumIds: Set<Long> = emptySet(),
+    val externalPlayerAvailable: Boolean = false,
     /** Whole folders being deleted in the background: their tiles show the progress. */
 )
 
@@ -1130,6 +1131,7 @@ class GalleryViewModel(
     /** The video export's percent: collected by the editor itself, not part of the screen state. */
     val exportVideoProgress: StateFlow<Int> = _exportVideoProgress.asStateFlow()
     private val _isRefreshing = MutableStateFlow(false)
+    private val _externalPlayerAvailable = MutableStateFlow(false)
     private val _loadingFolderIds = MutableStateFlow<Set<Long>>(emptySet())
     /** Loads of each folder that show its spinner (see [loadFolderMediaFast]). */
     private val folderSpinnerLoads = HashMap<Long, Int>()
@@ -1445,12 +1447,12 @@ class GalleryViewModel(
         // [exportVideoProgress], FolderDeleteQueue.jobs).
         combine(
             combine(_isExportingVideo, repository.isScanning) { exp, scan -> exp to scan },
-            _isRefreshing,
+            combine(_isRefreshing, _externalPlayerAvailable) { refreshing, extPlayer -> refreshing to extPlayer },
             combine(_loadingFolderIds, downloadingAlbumIds) { loading, downloading -> loading to downloading },
-        ) { expScan, refreshing, loadingAndDownloads ->
-            Triple(expScan, refreshing, loadingAndDownloads)
+        ) { expScan, refreshingAndExt, loadingAndDownloads ->
+            Triple(expScan, refreshingAndExt, loadingAndDownloads)
         },
-    ) { (thumbEpoch, coverBumps), (editing, isSaving, videoList), (expScan, refreshing, loadingAndDownloads) ->
+    ) { (thumbEpoch, coverBumps), (editing, isSaving, videoList), (expScan, refreshingAndExt, loadingAndDownloads) ->
         SyncState(
             thumbEpoch = thumbEpoch,
             coverBumps = coverBumps,
@@ -1459,9 +1461,10 @@ class GalleryViewModel(
             editingVideoList = videoList,
             isExportingVideo = expScan.first,
             isScanning = expScan.second,
-            isRefreshing = refreshing,
+            isRefreshing = refreshingAndExt.first,
             loadingFolderIds = loadingAndDownloads.first,
             downloadingAlbumIds = loadingAndDownloads.second,
+            externalPlayerAvailable = refreshingAndExt.second,
         )
     }
 
@@ -1625,7 +1628,7 @@ class GalleryViewModel(
                 // in the cheap places first: every folder list was searched before the library.
                 val found = UiStateMemo.get("viewerLookup", id, ix.externalMedia, visible, processed.trashedItems, visibleFolderMedia) {
                     ix.externalMedia?.takeIf { it.id == id }
-                        ?: visible.firstOrNull { it.id == id }
+                        ?: UiStateMemo.get("folderRowIndex", visible) { FolderRowIndex(visible) }.byId[id]
                         ?: processed.trashedItems.firstOrNull { it.id == id }?.toGalleryMedia()
                         ?: visibleFolderMedia.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.id == id } }
                 }
@@ -1662,17 +1665,14 @@ class GalleryViewModel(
                 // No uri waiting (almost always): no file can match, the lists are not scanned.
                 (visible.firstOrNull { it.uri == pendingUri }
                     ?: visibleFolderMedia.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.uri == pendingUri } })
-                    ?.id?.also { pendingId ->
-                        (visible.firstOrNull { it.id == pendingId }
-                            ?: visibleFolderMedia.values.firstNotNullOfOrNull { list -> list.firstOrNull { it.id == pendingId } })
-                            ?.let { cacheViewerMedia(it) }
-                    }
+                    ?.also { cacheViewerMedia(it) }
+                    ?.id
             }),
             cachedViewerMedia = lastActiveViewerMedia,
             viewerAsPlayer = ix.viewerAsPlayer,
             externalMedia = ix.externalMedia,
             isLoading = (sync.isScanning || ix.loading) && (visible.isEmpty() || albums.isEmpty()),
-            externalPlayerAvailable = ExternalPlayer.isAvailable(getApplication()),
+            externalPlayerAvailable = sync.externalPlayerAvailable,
             randomSeed = ix.randomSeed,
             revealHidden = ix.revealHidden,
             hasHidden = processed.hasHidden,
@@ -1707,6 +1707,8 @@ class GalleryViewModel(
     init {
         // Files unpacked from archives by an earlier run.
         viewModelScope.launch(Dispatchers.IO) { archiveCacheDir().deleteRecursively() }
+        // Probe external video players off-thread once at startup (and on resume), not inside uiState combine.
+        refreshExternalPlayerAvailable()
         // "See all files": the shown folders that show other files have them listed from disk.
         viewModelScope.launch {
             var listed = emptySet<Long>()
@@ -3069,7 +3071,12 @@ class GalleryViewModel(
     }
 
     fun hoverAt(albumId: Long = AlbumIds.NONE, slot: Int = -1) {
-        interaction.update { it.copy(hoveredAlbumId = albumId, hoveredSlot = slot) }
+        val cur = interaction.value
+        if (cur.hoveredAlbumId == albumId && cur.hoveredSlot == slot) return
+        interaction.update {
+            if (it.hoveredAlbumId == albumId && it.hoveredSlot == slot) it
+            else it.copy(hoveredAlbumId = albumId, hoveredSlot = slot)
+        }
     }
 
     fun endDrag(launchWrite: (android.content.IntentSender) -> Unit = {}) {
@@ -3744,10 +3751,28 @@ class GalleryViewModel(
     init {
         // Numbered folders follow every change of their files, a moment after it settles.
         viewModelScope.launch {
+            val cachedNames = HashMap<Long, Pair<List<GalleryMedia>, List<Pair<Long, String>>>>()
             combine(
                 uiState.map { s ->
-                    val folders = s.settings.numberedFolderIds.associateWith { id -> s.filesIn(id).map { it.id to it.displayName } }
-                    val orderingNumbered = s.contentOrderMode && s.contentOrderFolderId in s.settings.numberedFolderIds
+                    val ids = s.settings.numberedFolderIds
+                    val folders = if (ids.isEmpty()) {
+                        cachedNames.clear()
+                        emptyMap()
+                    } else {
+                        cachedNames.keys.retainAll(ids)
+                        ids.associateWith { id ->
+                            val files = s.filesIn(id)
+                            val cached = cachedNames[id]
+                            if (cached != null && cached.first === files) {
+                                cached.second
+                            } else {
+                                files.map { it.id to it.displayName }.also { mapped ->
+                                    cachedNames[id] = files to mapped
+                                }
+                            }
+                        }
+                    }
+                    val orderingNumbered = s.contentOrderMode && s.contentOrderFolderId in ids
                     folders to orderingNumbered
                 }.distinctUntilChanged(),
                 _transferProgress.map { it != null }.distinctUntilChanged(),
@@ -4838,7 +4863,14 @@ class GalleryViewModel(
         )
     }
 
+    fun refreshExternalPlayerAvailable() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _externalPlayerAvailable.value = ExternalPlayer.isAvailable(getApplication())
+        }
+    }
+
     fun refreshMedia() {
+        refreshExternalPlayerAvailable()
         repository.onAllFilesAccessMaybeChanged()
         repository.requestRefresh(scanDisk = true, force = false)
         // Coming back to the app counts as entering the folders on screen again.

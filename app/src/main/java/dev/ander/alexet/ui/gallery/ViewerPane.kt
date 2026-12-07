@@ -316,21 +316,25 @@ fun ViewerPane(
             }?.takeIf { (it == EdgeSwipe.FROM_TOP && !showDetails) || (it == EdgeSwipe.FROM_BOTTOM && !showFilmstrip) }
         }
     }
-    val topArrow: @Composable () -> Unit = {
-        EdgeSwipeArrow(
-            pointsDown = true,
-            contentDescription = stringResource(R.string.details),
-            onClick = { showDetails = true },
-            onBounds = { topArrowBounds = it },
-        )
+    val topArrow: @Composable () -> Unit = remember {
+        {
+            EdgeSwipeArrow(
+                pointsDown = true,
+                contentDescription = stringResource(R.string.details),
+                onClick = { showDetails = true },
+                onBounds = { topArrowBounds = it },
+            )
+        }
     }
-    val bottomArrow: @Composable () -> Unit = {
-        EdgeSwipeArrow(
-            pointsDown = false,
-            contentDescription = stringResource(R.string.filmstrip),
-            onClick = { showFilmstrip = true },
-            onBounds = { bottomArrowBounds = it },
-        )
+    val bottomArrow: @Composable () -> Unit = remember {
+        {
+            EdgeSwipeArrow(
+                pointsDown = false,
+                contentDescription = stringResource(R.string.filmstrip),
+                onClick = { showFilmstrip = true },
+                onBounds = { bottomArrowBounds = it },
+            )
+        }
     }
     // Always render viewer overlays, menus, filmstrip, details, and compare picker in dark M3 Expressive.
     AlexetTheme(darkTheme = true) {
@@ -1124,10 +1128,18 @@ private fun MediaPager(
             }
         } else {
             val zoomState = zoomStates.getOrPut(item.id) { PhotoZoomState() }
-            val isPageVisible by remember(pagerState, page) {
-                derivedStateOf { pagerState.layoutInfo.visiblePagesInfo.any { it.index == page } }
+            val mayAnimate = item.mimeType.equals("image/gif", ignoreCase = true) ||
+                item.displayName.endsWith(".gif", ignoreCase = true) ||
+                item.mimeType.equals("image/webp", ignoreCase = true) ||
+                item.displayName.endsWith(".webp", ignoreCase = true)
+            val isItemGifPlaying = if (mayAnimate) {
+                val isPageVisible by remember(pagerState, page) {
+                    derivedStateOf { pagerState.layoutInfo.visiblePagesInfo.any { it.index == page } }
+                }
+                (gifPlayingStates[item.id] ?: autoplayGifs) && isPageVisible
+            } else {
+                false
             }
-            val isItemGifPlaying = (gifPlayingStates[item.id] ?: autoplayGifs) && isPageVisible
             ZoomablePhoto(
                 media = item,
                 zoomState = zoomState,
@@ -1368,6 +1380,8 @@ private fun ZoomablePhoto(
     )
 }
 }
+
+private val FilmstripThumbShape = RoundedCornerShape(10.dp)
 
 private data class TapRecord(
     val uptime: Long = 0L,
@@ -1640,8 +1654,7 @@ private fun TopDetailsPanel(
                             .verticalScroll(rememberScrollState(), overscrollEffect = null)
                             .padding(horizontal = 20.dp, vertical = 6.dp),
                     ) {
-                        SingleFileInfo(item = media)
-                        MoreFileInfo(item = media, minHeight = 0.dp)
+                        SingleFileDetailsBody(item = media, moreMinHeight = 0.dp)
                         Spacer(Modifier.height(8.dp))
                     }
                 }
@@ -1876,7 +1889,7 @@ private fun FilmstripBar(
                         key = { _, item -> item.id },
                     ) { idx, item ->
                         val isSelected = idx == selectedIndex
-                        val itemScale by animateFloatAsState(
+                        val itemScaleState = animateFloatAsState(
                             targetValue = if (isSelected) 1.1f else 0.92f,
                             animationSpec = spring(
                                 stiffness = Spring.StiffnessMediumLow,
@@ -1891,13 +1904,14 @@ private fun FilmstripBar(
                             ),
                             label = "filmstripBorder",
                         )
-                        val thumbShape = RoundedCornerShape(10.dp)
+                        val thumbShape = FilmstripThumbShape
                         Box(
                             modifier = Modifier
                                 .size(width = itemWidth, height = itemHeight)
                                 .graphicsLayer {
-                                    scaleX = itemScale
-                                    scaleY = itemScale
+                                    val s = itemScaleState.value
+                                    scaleX = s
+                                    scaleY = s
                                     // The others a little dimmer: the chosen one stands out.
                                     alpha = if (isSelected) 1f else 0.78f
                                 }

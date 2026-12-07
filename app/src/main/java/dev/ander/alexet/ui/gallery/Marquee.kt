@@ -55,20 +55,32 @@ fun idsIntersectingOrdered(
     bounds: Map<Long, Rect>,
     rect: Rect,
     ordered: List<Long> = emptyList(),
+    indexById: Map<Long, Int>? = null,
 ): List<Long> {
     val hit = idsIntersecting(bounds, rect)
     if (hit.isEmpty()) return emptyList()
-    return if (ordered.isNotEmpty()) {
-        ordered.filter { it in hit }
-    } else {
-        hit.toList()
+    if (ordered.isEmpty()) return hit.toList()
+    if (indexById != null) {
+        val indexed = ArrayList<Pair<Int, Long>>(hit.size)
+        for (id in hit) {
+            val idx = indexById[id] ?: continue
+            indexed.add(idx to id)
+        }
+        if (indexed.size > 1) indexed.sortBy { it.first }
+        return List(indexed.size) { indexed[it].second }
     }
+    return ordered.filter { it in hit }
 }
 
-fun indexOfPoint(bounds: Map<Long, Rect>, ordered: List<Long>, point: Offset): Int {
+fun indexOfPoint(
+    bounds: Map<Long, Rect>,
+    ordered: List<Long>,
+    point: Offset,
+    indexById: Map<Long, Int>? = null,
+): Int {
     for ((id, rect) in bounds) {
         if (rect.contains(point)) {
-            val idx = ordered.indexOf(id)
+            val idx = if (indexById != null) indexById[id] ?: -1 else ordered.indexOf(id)
             if (idx >= 0) return idx
         }
     }
@@ -81,7 +93,9 @@ fun indexOfPoint(bounds: Map<Long, Rect>, ordered: List<Long>, point: Offset): I
             bestId = id
         }
     }
-    return if (bestId != -1L) ordered.indexOf(bestId) else -1
+    return if (bestId != -1L) {
+        if (indexById != null) indexById[bestId] ?: -1 else ordered.indexOf(bestId)
+    } else -1
 }
 
 fun idsInLinearRange(
@@ -90,14 +104,15 @@ fun idsInLinearRange(
     origin: Offset,
     finger: Offset,
     startIndex: Int,
+    indexById: Map<Long, Int>? = null,
 ): List<Long> {
     if (ordered.isEmpty()) return emptyList()
     val start = if (startIndex in ordered.indices) {
         startIndex
     } else {
-        indexOfPoint(bounds, ordered, origin)
+        indexOfPoint(bounds, ordered, origin, indexById)
     }
-    val end = indexOfPoint(bounds, ordered, finger).let { if (it < 0) start else it }
+    val end = indexOfPoint(bounds, ordered, finger, indexById).let { if (it < 0) start else it }
     if (start < 0) return emptyList()
     val lo = minOf(start, end)
     val hi = maxOf(start, end)
@@ -244,9 +259,23 @@ fun MarqueeBox(
                             val boundsNow = boundsState.value.inWindow()
                             val visible = visibleItemBounds(hostNow, boundsNow)
                             val ordered = orderedState.value
+                            fun buildIndexById(list: List<Long>): Map<Long, Int>? =
+                                if (list.isEmpty()) null
+                                else HashMap<Long, Int>(list.size * 2).also { map ->
+                                    for (i in list.indices) map.putIfAbsent(list[i], i)
+                                }
+                            var cachedOrdered = ordered
+                            var cachedIndexById = buildIndexById(ordered)
+                            fun indexMapFor(list: List<Long>): Map<Long, Int>? {
+                                if (list !== cachedOrdered) {
+                                    cachedOrdered = list
+                                    cachedIndexById = buildIndexById(list)
+                                }
+                                return cachedIndexById
+                            }
                             val useLinear = linearState.value && ordered.isNotEmpty()
                             val startIndex = if (useLinear) {
-                                indexOfPoint(visible, ordered, originW)
+                                indexOfPoint(visible, ordered, originW, cachedIndexById)
                             } else {
                                 -1
                             }
@@ -257,35 +286,45 @@ fun MarqueeBox(
                                     boundsNow,
                                     toWindow(hostNow, Rect(origin, origin)),
                                     ordered,
+                                    cachedIndexById,
                                 ).firstOrNull()
                             }
-                            val baseSet = base.toSet()
+                            val baseSet = base.toHashSet()
                             val subtract = startId != null && startId in baseSet
                             var lastPublished: List<Long> = base
                             var lastHit: List<Long> = emptyList()
                             fun publish() {
                                 val host = hostState.value
+                                val liveOrdered = orderedState.value
+                                val indexById = indexMapFor(liveOrdered)
                                 val hit = if (useLinear) {
                                     idsInLinearRange(
-                                        ordered = orderedState.value,
+                                        ordered = liveOrdered,
                                         bounds = visibleItemBounds(host, boundsState.value.inWindow()),
                                         origin = toWindowPoint(host, origin),
                                         finger = toWindowPoint(host, finger),
                                         startIndex = startIndex,
+                                        indexById = indexById,
                                     )
                                 } else {
                                     val bounds = boundsState.value.inWindow()
                                     val now = idsIntersectingOrdered(
                                         bounds,
                                         toWindow(host, Rect(origin, finger)),
-                                        orderedState.value,
+                                        liveOrdered,
+                                        indexById,
                                     )
                                     // Tiles scrolled out under the rectangle lose their bounds; they
                                     // were inside it when they left, so they stay hit.
-                                    now + lastHit.filter { it !in bounds && it !in now }
+                                    if (lastHit.isEmpty()) {
+                                        now
+                                    } else {
+                                        val nowSet = now.toHashSet()
+                                        now + lastHit.filter { it !in bounds && it !in nowSet }
+                                    }
                                 }
                                 lastHit = hit
-                                val hitSet = hit.toSet()
+                                val hitSet = hit.toHashSet()
                                 val next = if (subtract) {
                                     // Deselect hit ids; keep prior order of survivors.
                                     base.filter { it !in hitSet }

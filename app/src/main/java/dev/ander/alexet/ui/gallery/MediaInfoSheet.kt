@@ -152,8 +152,7 @@ fun MediaInfoSheet(
         ) {
             when {
                 singleFile -> {
-                    SingleFileInfo(media.first())
-                    MoreFileInfo(media.first())
+                    SingleFileDetailsBody(media.first())
                 }
                 albums.size == 1 && media.isEmpty() -> SingleAlbumInfo(albums.first(), details, foldersSize)
                 else -> {
@@ -297,6 +296,53 @@ private fun QuickSpecPill(
     }
 }
 
+private data class SingleFileProbeResult(
+    val resolution: Pair<Int, Int>?,
+    val durationMs: Long,
+    val moreRows: List<MoreInfoRow>?,
+)
+
+/**
+ * Renders [SingleFileInfo] followed by [MoreFileInfo] using a single background I/O pass
+ * (one [MediaMetadataRetriever] for videos, one [ExifInterface] for photos) instead of opening
+ * the file twice concurrently.
+ */
+@Composable
+internal fun SingleFileDetailsBody(
+    item: GalleryMedia,
+    moreMinHeight: Dp = 220.dp,
+) {
+    val context = LocalContext.current
+    val initialRes = if (item.width > 0 && item.height > 0) item.width to item.height else null
+    val initialDur = if (item.durationMs > 0L) item.durationMs else 0L
+    val probed by produceState(
+        initialValue = SingleFileProbeResult(initialRes, initialDur, null),
+        item.id,
+        item.absolutePath,
+        item.dateModifiedMs,
+        item.sizeBytes,
+        item.width,
+        item.height,
+        item.durationMs,
+        item.isEncrypted,
+        item.isOtherFile,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { readSingleFileDetails(context, item, initialRes, initialDur) }
+                .getOrElse { SingleFileProbeResult(initialRes, initialDur, emptyList()) }
+        }
+    }
+    SingleFileInfoContent(
+        item = item,
+        resolution = probed.resolution,
+        durationMs = probed.durationMs,
+    )
+    MoreFileInfoContent(
+        rows = probed.moreRows,
+        minHeight = moreMinHeight,
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SingleFileInfo(item: GalleryMedia) {
@@ -334,8 +380,21 @@ internal fun SingleFileInfo(item: GalleryMedia) {
             }
         }
     }
-    val resolution = resolved.first
-    val durationMs = resolved.second
+    SingleFileInfoContent(
+        item = item,
+        resolution = resolved.first,
+        durationMs = resolved.second,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SingleFileInfoContent(
+    item: GalleryMedia,
+    resolution: Pair<Int, Int>?,
+    durationMs: Long,
+) {
+    val context = LocalContext.current
     val durationFormat = LocalVideoDurationFormat.current
     val sizeFormatted = formatBytes(item.sizeBytes)
     val resText = resolutionText(resolution)
@@ -427,65 +486,43 @@ private fun InfoRowList(items: List<InfoRowItem>) {
     }
 }
 
-/** Width × height as shown; read from the file when the list doesn't have it. */
+/** Width × height and (for video) duration in one background pass when missing from the list. */
 @Composable
-private fun rememberResolution(item: GalleryMedia): Pair<Int, Int>? {
+private fun rememberMediaSpecs(item: GalleryMedia): Pair<Pair<Int, Int>?, Long> {
     val context = LocalContext.current
-    val resolution by produceState(
-        initialValue = if (item.width > 0 && item.height > 0) item.width to item.height else null,
+    val initialRes = if (item.width > 0 && item.height > 0) item.width to item.height else null
+    val initialDur = if (item.durationMs > 0L) item.durationMs else 0L
+    val specs by produceState(
+        initialValue = initialRes to initialDur,
         item.id,
         item.absolutePath,
         item.dateModifiedMs,
         item.sizeBytes,
         item.width,
         item.height,
-        item.isEncrypted,
-        item.isOtherFile,
-    ) {
-        if (item.isEncrypted || item.isOtherFile) {
-            value = if (item.width > 0 && item.height > 0) item.width to item.height else null
-            return@produceState
-        }
-        if (item.width > 0 && item.height > 0) {
-            value = item.width to item.height
-            return@produceState
-        }
-        value = withContext(Dispatchers.IO) {
-            resolveMediaDimensions(context, item)
-        }
-    }
-    return resolution
-}
-
-/** A video's length (0 for a photo); read from the file when the list doesn't have it. */
-@Composable
-private fun rememberDurationMs(item: GalleryMedia): Long {
-    val context = LocalContext.current
-    val durationMs by produceState(
-        initialValue = if (item.durationMs > 0) item.durationMs else 0L,
-        item.id,
-        item.absolutePath,
-        item.dateModifiedMs,
-        item.sizeBytes,
         item.durationMs,
         item.isEncrypted,
         item.isOtherFile,
     ) {
         if (item.isEncrypted || item.isOtherFile) {
-            value = if (item.durationMs > 0) item.durationMs else 0L
+            value = initialRes to initialDur
             return@produceState
         }
-        if (item.durationMs > 0) {
-            value = item.durationMs
+        val needRes = item.width <= 0 || item.height <= 0
+        val needDur = item.isVideo && item.durationMs <= 0L
+        if (!needRes && !needDur) {
+            value = initialRes to initialDur
             return@produceState
         }
-        if (item.isVideo) {
-            value = withContext(Dispatchers.IO) {
-                resolveVideoDuration(context, item)
+        value = withContext(Dispatchers.IO) {
+            if (item.isVideo) {
+                resolveVideoDimensionsAndDuration(context, item, initialRes, initialDur)
+            } else {
+                resolveMediaDimensions(context, item) to initialDur
             }
         }
     }
-    return durationMs
+    return specs
 }
 
 private enum class MoreInfoSection {
@@ -518,6 +555,11 @@ internal fun MoreFileInfo(item: GalleryMedia, minHeight: Dp = 220.dp) {
     ) {
         value = withContext(Dispatchers.IO) { runCatching { readMoreInfo(context, item) }.getOrDefault(emptyList()) }
     }
+    MoreFileInfoContent(rows = rows, minHeight = minHeight)
+}
+
+@Composable
+private fun MoreFileInfoContent(rows: List<MoreInfoRow>?, minHeight: Dp) {
     // Some room from the start: the sheet can then open half way and be pulled up to here.
     Column(Modifier.fillMaxWidth().heightIn(min = minHeight)) {
         val list = rows
@@ -565,6 +607,53 @@ internal fun MoreFileInfo(item: GalleryMedia, minHeight: Dp = 220.dp) {
     }
 }
 
+private fun readSingleFileDetails(
+    context: Context,
+    item: GalleryMedia,
+    knownRes: Pair<Int, Int>?,
+    knownDur: Long,
+): SingleFileProbeResult {
+    val out = ArrayList<MoreInfoRow>()
+    fun add(
+        section: MoreInfoSection,
+        labelRes: Int,
+        value: String?,
+        icon: ImageVector,
+        tabular: Boolean = false,
+    ) {
+        if (!value.isNullOrBlank()) {
+            out += MoreInfoRow(section, InfoRowItem(context.getString(labelRes), value, icon, tabular))
+        }
+    }
+    if (item.sizeBytes > 0L) {
+        add(
+            MoreInfoSection.EXTRA,
+            R.string.info_exact_size,
+            String.format(Locale.getDefault(), "%,d B", item.sizeBytes),
+            Icons.Rounded.DataUsage,
+            tabular = true,
+        )
+    }
+    var resolution = knownRes
+    var durationMs = knownDur
+    val readable = !item.isEncrypted && !item.isOtherFile
+    if (readable && item.isVideo) {
+        val (res, dur) = readVideoInfo(context, item, knownRes, knownDur, ::add)
+        resolution = res
+        durationMs = dur
+    } else if (readable) {
+        val exif = openExif(context, item)
+        if (resolution == null) {
+            resolution = resolvePhotoDimensions(context, item, exif)
+        }
+        if (exif != null) {
+            readPhotoInfoFromExif(context, exif, ::add)
+        }
+    }
+    add(MoreInfoSection.EXTRA, R.string.info_saved_by, ownerAppOf(context, item), Icons.Rounded.Apps)
+    return SingleFileProbeResult(resolution, durationMs, out)
+}
+
 private fun readMoreInfo(context: Context, item: GalleryMedia): List<MoreInfoRow> {
     val out = ArrayList<MoreInfoRow>()
     fun add(
@@ -589,9 +678,9 @@ private fun readMoreInfo(context: Context, item: GalleryMedia): List<MoreInfoRow
     }
     val readable = !item.isEncrypted && !item.isOtherFile
     if (readable && item.isVideo) {
-        readVideoInfo(context, item, ::add)
+        readVideoInfo(context, item, knownRes = if (item.width > 0 && item.height > 0) item.width to item.height else null, knownDur = item.durationMs, add = ::add)
     } else if (readable) {
-        readPhotoInfo(context, item, ::add)
+        openExif(context, item)?.let { readPhotoInfoFromExif(context, it, ::add) }
     }
     add(MoreInfoSection.EXTRA, R.string.info_saved_by, ownerAppOf(context, item), Icons.Rounded.Apps)
     return out
@@ -606,12 +695,11 @@ private fun openExif(context: Context, item: GalleryMedia): ExifInterface? = run
     }
 }.getOrNull()
 
-private fun readPhotoInfo(
+private fun readPhotoInfoFromExif(
     context: Context,
-    item: GalleryMedia,
+    exif: ExifInterface,
     add: (MoreInfoSection, Int, String?, ImageVector, Boolean) -> Unit,
 ) {
-    val exif = openExif(context, item) ?: return
     val make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim().orEmpty()
     val model = exif.getAttribute(ExifInterface.TAG_MODEL)?.trim().orEmpty()
     add(
@@ -700,8 +788,12 @@ private fun readPhotoInfo(
 private fun readVideoInfo(
     context: Context,
     item: GalleryMedia,
+    knownRes: Pair<Int, Int>?,
+    knownDur: Long,
     add: (MoreInfoSection, Int, String?, ImageVector, Boolean) -> Unit,
-) {
+): Pair<Pair<Int, Int>?, Long> {
+    var resolution = knownRes
+    var durationMs = knownDur
     var videoMime: String? = null
     var frameRate = 0f
     var audio: String? = null
@@ -748,6 +840,18 @@ private fun readVideoInfo(
     val retriever = MediaMetadataRetriever()
     try {
         dev.ander.alexet.data.Mp4MetaRepair.setDataSource(retriever, context, item.absolutePath, item.uri)
+        val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        if (resolution == null) {
+            val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            if (w > 0 && h > 0) {
+                resolution = if (rotation == 90 || rotation == 270) h to w else w to h
+            }
+        }
+        val retrieverDurMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        if (durationMs <= 0L && retrieverDurMs > 0L) {
+            durationMs = retrieverDurMs
+        }
         retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()?.takeIf { it > 0 }?.let { bps ->
             add(
                 MoreInfoSection.VIDEO_AUDIO,
@@ -760,8 +864,7 @@ private fun readVideoInfo(
         }
         if (frameRate <= 0f && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             val frames = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toLongOrNull() ?: 0L
-            val ms = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            if (frames > 0 && ms > 0) frameRate = frames * 1000f / ms
+            if (frames > 0 && retrieverDurMs > 0) frameRate = frames * 1000f / retrieverDurMs
         }
         if (frameRate > 0f) {
             add(
@@ -809,12 +912,14 @@ private fun readVideoInfo(
         retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)?.let(::parseIso6709)?.let { (lat, lon) ->
             add(MoreInfoSection.EXTRA, R.string.info_location, formatCoordinates(lat, lon), Icons.Rounded.LocationOn, true)
         }
-        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()
-            ?.takeIf { it != 0 }?.let { add(MoreInfoSection.EXTRA, R.string.info_orientation, "$it°", Icons.Rounded.ScreenRotation, true) }
+        if (rotation != 0) {
+            add(MoreInfoSection.EXTRA, R.string.info_orientation, "$rotation°", Icons.Rounded.ScreenRotation, true)
+        }
     } catch (_: Throwable) {
     } finally {
         runCatching { retriever.release() }
     }
+    return resolution to durationMs
 }
 
 /** "H.265 (HEVC)" for "video/hevc"; the type itself when unknown. */
@@ -894,10 +999,8 @@ private fun resolutionText(resolution: Pair<Int, Int>?): String? {
 private fun FileComparison(a: GalleryMedia, b: GalleryMedia) {
     val context = LocalContext.current
     val durationFormat = LocalVideoDurationFormat.current
-    val resolutionA = rememberResolution(a)
-    val resolutionB = rememberResolution(b)
-    val durationA = rememberDurationMs(a)
-    val durationB = rememberDurationMs(b)
+    val (resolutionA, durationA) = rememberMediaSpecs(a)
+    val (resolutionB, durationB) = rememberMediaSpecs(b)
     fun duration(item: GalleryMedia, ms: Long) = if (item.isVideo && ms > 0L) formatDuration(ms, durationFormat) else NONE
     fun added(item: GalleryMedia) = if (item.dateAddedMs > 0L) formatDate(item.dateAddedMs) else NONE
     val originalA = originalPathOf(a)
@@ -1009,58 +1112,37 @@ private fun resolveMediaDimensions(context: Context, item: GalleryMedia): Pair<I
             runCatching { retriever.release() }
         }
     } else {
-        try {
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            if (item.absolutePath != null && File(item.absolutePath).exists()) {
-                BitmapFactory.decodeFile(item.absolutePath, options)
-            } else {
-                context.contentResolver.openInputStream(item.uri)?.use { inp ->
-                    BitmapFactory.decodeStream(inp, null, options)
-                }
-            }
-            var w = options.outWidth
-            var h = options.outHeight
-            if (w > 0 && h > 0) {
-                val orientation = try {
-                    if (item.absolutePath != null && File(item.absolutePath).exists()) {
-                        ExifInterface(item.absolutePath).getAttributeInt(
-                            ExifInterface.TAG_ORIENTATION,
-                            ExifInterface.ORIENTATION_NORMAL,
-                        )
-                    } else {
-                        context.contentResolver.openInputStream(item.uri)?.use { inp ->
-                            ExifInterface(inp).getAttributeInt(
-                                ExifInterface.TAG_ORIENTATION,
-                                ExifInterface.ORIENTATION_NORMAL,
-                            )
-                        } ?: ExifInterface.ORIENTATION_NORMAL
-                    }
-                } catch (_: Throwable) {
-                    ExifInterface.ORIENTATION_NORMAL
-                }
-                if (orientation == ExifInterface.ORIENTATION_ROTATE_90 || orientation == ExifInterface.ORIENTATION_ROTATE_270) {
-                    val temp = w
-                    w = h
-                    h = temp
-                }
-                w to h
-            } else null
-        } catch (_: Throwable) {
-            null
-        }
+        resolvePhotoDimensions(context, item, openExif(context, item))
     }
 }
 
-private fun resolveVideoDuration(context: Context, item: GalleryMedia): Long {
-    if (item.isEncrypted || item.isOtherFile) return 0L
-    val retriever = MediaMetadataRetriever()
+private fun resolvePhotoDimensions(context: Context, item: GalleryMedia, exif: ExifInterface?): Pair<Int, Int>? {
+    if (item.isEncrypted || item.isOtherFile) return null
     return try {
-        dev.ander.alexet.data.Mp4MetaRepair.setDataSource(retriever, context, item.absolutePath, item.uri)
-        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        if (item.absolutePath != null && File(item.absolutePath).exists()) {
+            BitmapFactory.decodeFile(item.absolutePath, options)
+        } else {
+            context.contentResolver.openInputStream(item.uri)?.use { inp ->
+                BitmapFactory.decodeStream(inp, null, options)
+            }
+        }
+        var w = options.outWidth
+        var h = options.outHeight
+        if (w > 0 && h > 0) {
+            val orientation = exif?.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            ) ?: ExifInterface.ORIENTATION_NORMAL
+            if (orientation == ExifInterface.ORIENTATION_ROTATE_90 || orientation == ExifInterface.ORIENTATION_ROTATE_270) {
+                val temp = w
+                w = h
+                h = temp
+            }
+            w to h
+        } else null
     } catch (_: Throwable) {
-        0L
-    } finally {
-        runCatching { retriever.release() }
+        null
     }
 }
 

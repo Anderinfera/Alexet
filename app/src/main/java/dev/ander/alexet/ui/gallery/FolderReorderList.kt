@@ -172,26 +172,23 @@ fun FolderReorderList(
             val edge = 120f
             var lastFrameNanos = 0L
             while (isActive) {
-                withFrameNanos { frameTimeNanos ->
-                    val dtMillis = if (lastFrameNanos > 0L) {
-                        ((frameTimeNanos - lastFrameNanos) / 1_000_000f).coerceIn(4f, 50f)
-                    } else 16.6f
-                    lastFrameNanos = frameTimeNanos
+                val frameTimeNanos = withFrameNanos { it }
+                val dtMillis = if (lastFrameNanos > 0L) {
+                    ((frameTimeNanos - lastFrameNanos) / 1_000_000f).coerceIn(4f, 50f)
+                } else 16.6f
+                lastFrameNanos = frameTimeNanos
 
-                    val localY = pointerWindow.y - viewportOrigin.y
-                    val factor = when {
-                        localY < edge -> -((edge - localY) / edge).coerceIn(0f, 1f)
-                        localY > viewportHeight - edge -> ((localY - (viewportHeight - edge)) / edge).coerceIn(0f, 1f)
-                        else -> 0f
-                    }
-                    if (factor != 0f) {
-                        val speedPerMs = 28f / 16.6f
-                        val delta = factor * speedPerMs * dtMillis
-                        launch {
-                            scroll.scrollBy(delta)
-                            hoverIndex = slotIndex(pointerWindow)
-                        }
-                    }
+                val localY = pointerWindow.y - viewportOrigin.y
+                val factor = when {
+                    localY < edge -> -((edge - localY) / edge).coerceIn(0f, 1f)
+                    localY > viewportHeight - edge -> ((localY - (viewportHeight - edge)) / edge).coerceIn(0f, 1f)
+                    else -> 0f
+                }
+                if (factor != 0f) {
+                    val speedPerMs = 28f / 16.6f
+                    val delta = factor * speedPerMs * dtMillis
+                    scroll.scrollBy(delta)
+                    hoverIndex = slotIndex(pointerWindow)
                 }
             }
         }

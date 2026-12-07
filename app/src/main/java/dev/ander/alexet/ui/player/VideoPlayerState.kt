@@ -9,8 +9,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import java.util.Locale
-import kotlin.math.roundToInt
 
 enum class SeekSide { LEFT, RIGHT }
 enum class VerticalGestureType { BRIGHTNESS, VOLUME }
@@ -63,10 +61,16 @@ fun formatVideoTime(ms: Long): String {
     val hours = totalSeconds / 3600L
     val minutes = (totalSeconds % 3600L) / 60L
     val seconds = totalSeconds % 60L
-    return if (hours > 0) {
-        String.format(Locale.getDefault(), "%d:%02d:%02d", hours, minutes, seconds)
-    } else {
-        String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
+    return buildString(8) {
+        if (hours > 0L) {
+            append(hours)
+            append(':')
+        }
+        if (minutes < 10L) append('0')
+        append(minutes)
+        append(':')
+        if (seconds < 10L) append('0')
+        append(seconds)
     }
 }
 

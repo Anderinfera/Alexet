@@ -284,8 +284,10 @@ fun GalleryApp(
     // per copied file and recomposed the whole screen each time.
     val transferVisible by remember { derivedStateOf { transferProgressState.value != null } }
     val smartStatusState = viewModel.smartStatus.collectAsStateWithLifecycle()
+    val smartIndexProgressProvider = remember(smartStatusState) {
+        { smartStatusState.value.takeIf { it.pending > 0 }?.let { it.indexed to it.total } }
+    }
     val editCopyOnly by viewModel.editCopyOnly.collectAsStateWithLifecycle()
-    val fullScan by viewModel.fullScan.collectAsStateWithLifecycle()
     val pendingExternalEdit by viewModel.pendingExternalEdit.collectAsStateWithLifecycle()
     if (pendingExternalEdit != null) {
         AlertDialog(
@@ -982,7 +984,7 @@ fun GalleryApp(
                 // In an opened folder the search is for its files (see visibleFilesIn); the wide
                 // layout keeps its mode switch, so it shows the mode itself.
                 searchMode = if (uiState.phoneFolderId != AlbumIds.NONE && !wide && uiState.searchMode != SearchMode.SMART) SearchMode.FILES else uiState.searchMode,
-                smartIndexProgress = smartStatusState.value.takeIf { it.pending > 0 }?.let { it.indexed to it.total },
+                smartIndexProgress = smartIndexProgressProvider,
                 aiEffects = uiState.settings.aiEffects,
                 onToggleSmartSearch = if (uiState.smartSearchAvailable) viewModel::toggleSmartSearchMode else null,
                 smartBaseMode = uiState.modeBeforeSmart,
@@ -1222,54 +1224,14 @@ fun GalleryApp(
                     }
                 },
         ) {
-            AnimatedVisibility(
-                visible = uiState.isRefreshing || fullScan != null,
-                enter = fadeIn() + slideInVertically { -it },
-                exit = fadeOut() + slideOutVertically { -it },
+            RefreshProgressPill(
+                isRefreshing = uiState.isRefreshing,
+                fullScanFlow = viewModel.fullScan,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 12.dp)
                     .zIndex(100f),
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shadowElevation = 6.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (LocalLightMode.current) {
-                            // Light mode: a plain spinner instead of the morphing shapes.
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.5.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        } else {
-                            LoadingIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        val scan = fullScan
-                        Text(
-                            text = when {
-                                scan == null -> stringResource(R.string.refreshing)
-                                scan.phase == dev.ander.alexet.data.FullScanProgress.Phase.LIBRARY ->
-                                    stringResource(R.string.rescan_progress_library)
-                                scan.phase == dev.ander.alexet.data.FullScanProgress.Phase.FOLDERS ->
-                                    stringResource(R.string.rescan_progress_folders, scan.done)
-                                else -> stringResource(R.string.rescan_progress_files, scan.done, scan.total)
-                            },
-                            style = MaterialTheme.typography.labelLarge.tabular(),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
+            )
 
             when {
                 uiState.albums.isEmpty() -> {
@@ -3210,3 +3172,62 @@ private fun BoxScope.AiSearchResultsEffects(uiState: GalleryUiState) {
 
 /** A search answered quicker than this shows no loading animation. */
 private const val AI_LOADER_DELAY_MS = 250L
+
+/**
+ * Isolated refresh / full-rescan progress pill so per-file scan ticks only recompose this pill
+ * instead of the entire [GalleryApp] tree.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun RefreshProgressPill(
+    isRefreshing: Boolean,
+    fullScanFlow: kotlinx.coroutines.flow.StateFlow<dev.ander.alexet.data.FullScanProgress?>,
+    modifier: Modifier = Modifier,
+) {
+    val fullScan by fullScanFlow.collectAsStateWithLifecycle()
+    AnimatedVisibility(
+        visible = isRefreshing || fullScan != null,
+        enter = fadeIn() + slideInVertically { -it },
+        exit = fadeOut() + slideOutVertically { -it },
+        modifier = modifier,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 6.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (LocalLightMode.current) {
+                    // Light mode: a plain spinner instead of the morphing shapes.
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.5.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    LoadingIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                val scan = fullScan
+                Text(
+                    text = when {
+                        scan == null -> stringResource(R.string.refreshing)
+                        scan.phase == dev.ander.alexet.data.FullScanProgress.Phase.LIBRARY ->
+                            stringResource(R.string.rescan_progress_library)
+                        scan.phase == dev.ander.alexet.data.FullScanProgress.Phase.FOLDERS ->
+                            stringResource(R.string.rescan_progress_folders, scan.done)
+                        else -> stringResource(R.string.rescan_progress_files, scan.done, scan.total)
+                    },
+                    style = MaterialTheme.typography.labelLarge.tabular(),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}

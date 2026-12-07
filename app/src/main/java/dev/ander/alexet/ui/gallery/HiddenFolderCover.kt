@@ -12,7 +12,10 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -40,6 +43,9 @@ import dev.ander.alexet.data.HiddenCoverStyle
 import dev.ander.alexet.ui.components.MediaThumb
 import kotlin.math.ceil
 import kotlin.math.sqrt
+
+/** Custom cover pictures that failed to load (missing file): every other hidden tile shows the placeholder at once. */
+private val missingCoverImages: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
 /** How hidden (.nomedia) folders' covers are drawn; provided by the gallery screen. */
 val LocalHiddenCoverConfig = compositionLocalOf { HiddenCoverConfig() }
@@ -87,9 +93,11 @@ fun HiddenFolderCover(
             }
             HiddenCoverStyle.IMAGE -> {
                 val path = config.imagePath
-                // Looked at once per picture, not on every recomposition of every hidden tile.
-                val exists = remember(path, config.imageVersion) { path != null && java.io.File(path).exists() }
-                if (path != null && exists) {
+                // Let Coil resolve File(path) off the main thread (with instant memory-cache hits
+                // and zero File.exists() main-thread stat); fall back cleanly to the placeholder on error.
+                val failKey = "$path|${config.imageVersion}"
+                var loadFailed by remember(path, config.imageVersion) { mutableStateOf(failKey in missingCoverImages) }
+                if (path != null && !loadFailed) {
                     val context = LocalContext.current
                     val request = remember(path, config.imageVersion) {
                         ImageRequest.Builder(context)
@@ -102,6 +110,11 @@ fun HiddenFolderCover(
                         model = request,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        onError = {
+                            missingCoverImages.add(failKey)
+                            loadFailed = true
+                        },
+                        onSuccess = { missingCoverImages.remove(failKey) },
                         modifier = Modifier.fillMaxSize().background(Color(config.color)),
                     )
                 } else {

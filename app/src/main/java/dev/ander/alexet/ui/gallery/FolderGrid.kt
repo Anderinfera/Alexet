@@ -74,6 +74,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -286,6 +287,8 @@ fun FolderGrid(
         if (!marqueeActive) liveSelectedAlbumIds = selectedAlbumIds.toList()
     }
     val displayAlbumIdSet = remember(liveSelectedAlbumIds) { liveSelectedAlbumIds.toSet() }
+    // Stable holder: each tile's derivedStateOf is not recreated when a new provider lambda arrives.
+    val deletingFoldersState = rememberUpdatedState(deletingFolders)
     MarqueeBox(
         modifier = modifier
             .fillMaxSize()
@@ -338,8 +341,8 @@ fun FolderGrid(
                         itemBounds.remove(album.id)
                     }
                 }
-                val deleting by remember(album.id, deletingFolders) {
-                    derivedStateOf { deletingFolders()[album.id] }
+                val deleting by remember(album.id) {
+                    derivedStateOf { deletingFoldersState.value()[album.id] }
                 }
                 FolderTile(
                     album = album,
@@ -408,23 +411,25 @@ private fun LazyGridItemScope.FolderTile(
     onBounds: (LayoutCoordinates) -> Unit,
 ) {
     // Most tiles never pulse, hover or get stamped: nothing animates until one first does.
-    val pulseAlpha by deferredAnimateFloatAsState(
+    // Values are read in graphicsLayer/draw scopes so animations never recompose FolderTile.
+    val pulseAlphaState = deferredAnimateFloatAsState(
         targetValue = if (highlighted) 1f else 0f,
         restingValue = 0f,
         animationSpec = if (highlighted) FolderPulseSnapSpec else FolderPulseFadeSpec,
         label = "tilePulse",
     )
-    val hoverScale by deferredAnimateFloatAsState(
+    val hoverScaleState = deferredAnimateFloatAsState(
         targetValue = if (hovered) 1.05f else 1f,
         restingValue = 1f,
         label = "folderHover",
     )
-    val stampedScale by deferredAnimateFloatAsState(
+    val stampedScaleState = deferredAnimateFloatAsState(
         targetValue = if (stamped) 0.94f else 1f,
         restingValue = 1f,
         animationSpec = FolderStampedSpring,
         label = "folderStampedScale",
     )
+    val isPulsing by remember(pulseAlphaState) { derivedStateOf { pulseAlphaState.value > 0.01f } }
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val onBoundsRef = rememberUpdatedState(onBounds)
     val dragStart = rememberUpdatedState(onDragStart)
@@ -437,9 +442,9 @@ private fun LazyGridItemScope.FolderTile(
             .aspectRatio(1f)
             // The edge between the panes moves: the tile follows it as it is, no own glide.
             .then(if (LocalLightMode.current || LocalPaneResizing.current.value) Modifier else Modifier.animateItem())
-            .zIndex(if (hovered || pulseAlpha > 0.01f) 2f else 0f)
+            .zIndex(if (hovered || isPulsing) 2f else 0f)
             .graphicsLayer {
-                val currentScale = maxOf(hoverScale, 1f + 0.05f * pulseAlpha) * stampedScale
+                val currentScale = maxOf(hoverScaleState.value, 1f + 0.05f * pulseAlphaState.value) * stampedScaleState.value
                 scaleX = currentScale
                 scaleY = currentScale
             }
@@ -484,7 +489,8 @@ private fun LazyGridItemScope.FolderTile(
                     album = album,
                     stamped = stamped,
                     highlighted = highlighted,
-                    highlightAlpha = pulseAlpha,
+                    highlightActive = isPulsing,
+                    highlightAlphaProvider = { pulseAlphaState.value },
                     hidden = hidden,
                     isAnonymous = isAnonymous,
                     downloading = downloading,
@@ -508,24 +514,24 @@ private fun DeletingFolderCover(
     onCancel: () -> Unit,
     shape: Shape = RoundedCornerShape(AlexetDesignTokens.FolderCardCorner),
 ) {
-    val fraction by animateFloatAsState(
+    val fractionState = animateFloatAsState(
         targetValue = progress.fraction,
         animationSpec = tween(durationMillis = 400),
         label = "folderDeleteFraction",
     )
-    // Light mode: no endless animation, the trash stays upright.
+    // Light mode: no endless animation, the trash stays upright. Waiting in line: no swing either,
+    // so no frame-by-frame animation runs then.
     val light = LocalLightMode.current
-    val swing = if (light) {
-        0f
+    val swingState: androidx.compose.runtime.State<Float>? = if (light || !progress.running) {
+        null
     } else {
         val tilt = rememberInfiniteTransition(label = "trashTilt")
-        val animatedSwing by tilt.animateFloat(
+        tilt.animateFloat(
             initialValue = -1f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(durationMillis = 700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
             label = "trashSwing",
         )
-        animatedSwing
     }
     val description = stringResource(R.string.folder_delete_in_progress)
     BoxWithConstraints(
@@ -544,14 +550,14 @@ private fun DeletingFolderCover(
                 if (light) {
                     // Light mode: a plain ring, no wave moving every frame.
                     androidx.compose.material3.CircularProgressIndicator(
-                        progress = { fraction },
+                        progress = { fractionState.value },
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.secondaryContainer,
                     )
                 } else {
                     CircularWavyProgressIndicator(
-                        progress = { fraction },
+                        progress = { fractionState.value },
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -565,7 +571,8 @@ private fun DeletingFolderCover(
                         .size(ring * 0.46f)
                         .graphicsLayer {
                             // A gentle swing while files are going; still while waiting in line.
-                            if (progress.running) rotationZ = 7f * swing
+                            // Read here (draw phase), not in composition: no recomposition per frame.
+                            if (progress.running) rotationZ = 7f * (swingState?.value ?: 0f)
                         },
                 )
             }
@@ -595,6 +602,8 @@ fun FolderCover(
     stamped: Boolean = false,
     highlighted: Boolean = false,
     highlightAlpha: Float = 0f,
+    highlightActive: Boolean = highlightAlpha > 0.01f,
+    highlightAlphaProvider: (() -> Float)? = null,
     hidden: Boolean = false,
     isAnonymous: Boolean = false,
     downloading: Boolean = false,
@@ -757,18 +766,26 @@ fun FolderCover(
                 DownloadBadge(percent = percent)
             }
         }
-        if (!stamped && highlightAlpha > 0.01f) {
+        if (!stamped && highlightActive) {
+            val primary = MaterialTheme.colorScheme.primary
             Box(
                 Modifier
                     .matchParentSize()
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.21f * highlightAlpha)),
+                    .drawBehind {
+                        val a = highlightAlphaProvider?.invoke() ?: highlightAlpha
+                        if (a > 0.01f) drawRect(primary.copy(alpha = 0.21f * a))
+                    },
             )
             Box(
                 Modifier
                     .matchParentSize()
+                    .graphicsLayer {
+                        val a = highlightAlphaProvider?.invoke() ?: highlightAlpha
+                        alpha = a.coerceIn(0f, 1f)
+                    }
                     .border(
                         3.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f * highlightAlpha),
+                        primary.copy(alpha = 0.55f),
                         shape,
                     ),
             )

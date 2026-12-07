@@ -30,6 +30,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.res.stringResource
 import dev.ander.alexet.ui.components.LocalLightMode
 import dev.ander.alexet.ui.theme.AlexetTheme
+import dev.ander.alexet.ui.theme.SystemBarAppearance
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -470,8 +472,42 @@ fun AlexetVideoPlayer(
         }
     }
 
-    // Attach ExoPlayer listener and handle release
+    // SponsorBlock segments of this video, read from its chapters.
+    var sponsorSegments by remember(playerHolder) { mutableStateOf(emptyList<SponsorSegment>()) }
+    val autoSkipCategories by androidx.compose.runtime.rememberUpdatedState(
+        if (config.sponsorBlockEnabled) config.sponsorBlockAutoSkip else emptySet(),
+    )
+    val sponsorBlockSkipper = remember(playerHolder) {
+        SponsorBlockSkipper(
+            player = exoPlayer,
+            autoSkip = { autoSkipCategories },
+            onSegmentsChanged = { sponsorSegments = it },
+            onSkipped = { category ->
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.sponsorblock_skipped, context.getString(category.nameRes)),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            },
+        )
+    }
+    // Video size for the "original" (pixel for pixel) scale mode.
+    var videoPixels by remember(playerHolder) { mutableStateOf<androidx.media3.common.VideoSize?>(null) }
+    // (audio tracks, subtitle tracks) of the current video, for the track shortcuts.
+    var trackCounts by remember(playerHolder) { mutableStateOf(0 to 0) }
+    var subtitlesActive by remember(playerHolder) { mutableStateOf(false) }
+    // The video's still frame (the one the page showed while swiping to it) stays until the player
+    // draws its first frame: the page no longer goes black in between.
+    var firstFrameShown by remember(playerHolder) { mutableStateOf(false) }
+
+    // Single combined ExoPlayer listener + SponsorBlock registration (replaces 5 separate DisposableEffects).
     DisposableEffect(playerHolder) {
+        fun updateTracks(tracks: androidx.media3.common.Tracks) {
+            // Counted like cycleTrack picks them (playable only), or the button could do nothing.
+            trackCounts = tracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.isSupported } to
+                tracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSupported }
+            subtitlesActive = tracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected }
+        }
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playerState.isPlaying = isPlaying
@@ -493,10 +529,26 @@ fun AlexetVideoPlayer(
             ) {
                 playerState.positionMs = newPosition.positionMs
             }
+
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                videoPixels = videoSize.takeIf { it.width > 0 && it.height > 0 }
+            }
+
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                updateTracks(tracks)
+            }
+
+            override fun onRenderedFirstFrame() {
+                firstFrameShown = true
+            }
         }
+        videoPixels = exoPlayer.videoSize.takeIf { it.width > 0 && it.height > 0 }
+        updateTracks(exoPlayer.currentTracks)
         exoPlayer.addListener(listener)
+        exoPlayer.addListener(sponsorBlockSkipper)
 
         onDispose {
+            exoPlayer.removeListener(sponsorBlockSkipper)
             exoPlayer.removeListener(listener)
             // Released once, by the remembered holder (it also clears the media items first).
             if (playerState.windowBrightnessOverridden) {
@@ -505,30 +557,6 @@ fun AlexetVideoPlayer(
                 playerState.gestureBrightness = -1f
             }
         }
-    }
-
-    // SponsorBlock segments of this video, read from its chapters.
-    var sponsorSegments by remember(playerHolder) { mutableStateOf(emptyList<SponsorSegment>()) }
-    val autoSkipCategories by androidx.compose.runtime.rememberUpdatedState(
-        if (config.sponsorBlockEnabled) config.sponsorBlockAutoSkip else emptySet(),
-    )
-    val sponsorBlockSkipper = remember(playerHolder) {
-        SponsorBlockSkipper(
-            player = exoPlayer,
-            autoSkip = { autoSkipCategories },
-            onSegmentsChanged = { sponsorSegments = it },
-            onSkipped = { category ->
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.sponsorblock_skipped, context.getString(category.nameRes)),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            },
-        )
-    }
-    DisposableEffect(playerHolder) {
-        exoPlayer.addListener(sponsorBlockSkipper)
-        onDispose { exoPlayer.removeListener(sponsorBlockSkipper) }
     }
     val shownSegments = if (config.sponsorBlockEnabled) sponsorSegments else emptyList()
     val currentSegment by remember(shownSegments, playerState) {
@@ -640,37 +668,6 @@ fun AlexetVideoPlayer(
         }
     }
 
-    // Video size for the "original" (pixel for pixel) scale mode.
-    var videoPixels by remember(playerHolder) { mutableStateOf<androidx.media3.common.VideoSize?>(null) }
-    DisposableEffect(playerHolder) {
-        val listener = object : androidx.media3.common.Player.Listener {
-            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                videoPixels = videoSize.takeIf { it.width > 0 && it.height > 0 }
-            }
-        }
-        exoPlayer.addListener(listener)
-        videoPixels = exoPlayer.videoSize.takeIf { it.width > 0 && it.height > 0 }
-        onDispose { exoPlayer.removeListener(listener) }
-    }
-    // (audio tracks, subtitle tracks) of the current video, for the track shortcuts.
-    var trackCounts by remember(playerHolder) { mutableStateOf(0 to 0) }
-    var subtitlesActive by remember(playerHolder) { mutableStateOf(false) }
-    DisposableEffect(playerHolder) {
-        fun updateTracks(tracks: androidx.media3.common.Tracks) {
-            // Counted like cycleTrack picks them (playable only), or the button could do nothing.
-            trackCounts = tracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.isSupported } to
-                tracks.groups.count { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSupported }
-            subtitlesActive = tracks.groups.any { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected }
-        }
-        val listener = object : androidx.media3.common.Player.Listener {
-            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                updateTracks(tracks)
-            }
-        }
-        updateTracks(exoPlayer.currentTracks)
-        exoPlayer.addListener(listener)
-        onDispose { exoPlayer.removeListener(listener) }
-    }
     // The video's shape as shown (the player turns rotated videos itself).
     val pipWidth = videoPixels?.let { v -> (v.width * v.pixelWidthHeightRatio).toInt() } ?: 0
     val pipHeight = videoPixels?.height ?: 0
@@ -726,21 +723,10 @@ fun AlexetVideoPlayer(
         else -> Modifier.fillMaxSize()
     }
 
-    // The video's still frame (the one the page showed while swiping to it) stays until the player
-    // draws its first frame: the page no longer goes black in between.
-    var firstFrameShown by remember(playerHolder) { mutableStateOf(false) }
-    DisposableEffect(playerHolder) {
-        val listener = object : Player.Listener {
-            override fun onRenderedFirstFrame() {
-                firstFrameShown = true
-            }
-        }
-        exoPlayer.addListener(listener)
-        onDispose { exoPlayer.removeListener(listener) }
-    }
-
     // Always render player controls, HUD overlays, sheets, and dialogs in dark M3 Expressive.
-    AlexetTheme(darkTheme = true) {
+    // Skip redundant nested AlexetTheme/dynamicDarkColorScheme when already inside a dark theme
+    // (e.g. ViewerPane), while still guaranteeing dark system bar contrast.
+    EnsureDarkPlayerTheme {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1045,6 +1031,20 @@ fun AlexetVideoPlayer(
             onDismiss = { showShortcuts = false },
         )
     }
+    }
+}
+
+/**
+ * Ensures dark M3 Expressive styling and dark-background system bar contrast without re-resolving
+ * `dynamicDarkColorScheme` on every video swipe when already hosted inside a dark theme (e.g. ViewerPane).
+ */
+@Composable
+private fun EnsureDarkPlayerTheme(content: @Composable () -> Unit) {
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        SystemBarAppearance(darkBackground = true)
+        content()
+    } else {
+        AlexetTheme(darkTheme = true, content = content)
     }
 }
 

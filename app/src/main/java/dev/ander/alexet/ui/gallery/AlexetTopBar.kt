@@ -53,6 +53,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.rotate
 import dev.ander.alexet.ui.components.aiglow.aiColors
 import dev.ander.alexet.ui.components.aiglow.aiGlowHaloAround
 import dev.ander.alexet.ui.components.aiglow.rememberEffectStrength
@@ -169,8 +170,8 @@ fun AlexetTopBar(
     onSearchToggle: () -> Unit,
     onToggleSearchMode: () -> Unit,
     onOpenSettings: () -> Unit,
-    /** Smart search: photos indexed / photos to index, shown in the hint while some wait. */
-    smartIndexProgress: Pair<Int, Int>? = null,
+    /** Smart search: photos indexed / photos to index, read only in the search hint while in SMART mode. */
+    smartIndexProgress: () -> Pair<Int, Int>? = { null },
     /** The AI search's glow around the field in [SearchMode.SMART]. */
     aiEffects: dev.ander.alexet.data.AiEffectsConfig = dev.ander.alexet.data.AiEffectsConfig(),
     /** The field's ✨ button (AI search on / off); null hides it (AI search off or no model). */
@@ -370,7 +371,7 @@ private fun NormalTopBar(
     onSearchToggle: () -> Unit,
     onToggleSearchMode: () -> Unit,
     onOpenSettings: () -> Unit,
-    smartIndexProgress: Pair<Int, Int>?,
+    smartIndexProgress: () -> Pair<Int, Int>?,
     aiEffects: dev.ander.alexet.data.AiEffectsConfig,
     onToggleSmartSearch: (() -> Unit)?,
     smartBaseMode: SearchMode,
@@ -470,10 +471,11 @@ private fun NormalTopBar(
                         },
                         textStyle = MaterialTheme.typography.bodyLarge,
                         placeholder = {
+                            val progress = if (searchMode == SearchMode.SMART) smartIndexProgress() else null
                             Text(
                                 text = when {
-                                    searchMode == SearchMode.SMART && smartIndexProgress != null ->
-                                        stringResource(R.string.search_hint_smart_progress, smartIndexProgress.first, smartIndexProgress.second)
+                                    searchMode == SearchMode.SMART && progress != null ->
+                                        stringResource(R.string.search_hint_smart_progress, progress.first, progress.second)
                                     searchMode == SearchMode.SMART -> stringResource(R.string.search_hint_smart)
                                     searchMode == SearchMode.FILES -> stringResource(R.string.search_hint_files)
                                     else -> stringResource(R.string.search_hint)
@@ -686,16 +688,19 @@ private fun NormalTopBar(
 @Composable
 private fun TitleCube(second: Boolean, face: @Composable (second: Boolean) -> Unit) {
     val light = LocalLightMode.current
-    val progress by androidx.compose.animation.core.animateFloatAsState(
+    val progressState = androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (second) 1f else 0f,
         animationSpec = if (light) androidx.compose.animation.core.snap() else tween(320, easing = FastOutSlowInEasing),
         label = "titleCube",
     )
+    // Composition follows only which faces exist; the turn itself is read in graphicsLayer.
+    val firstShown by remember { androidx.compose.runtime.derivedStateOf { progressState.value < 1f } }
+    val secondShown by remember { androidx.compose.runtime.derivedStateOf { progressState.value > 0f } }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-        if (progress < 1f) {
+        if (firstShown) {
             Box(
                 Modifier.graphicsLayer {
-                    val p = progress
+                    val p = progressState.value
                     transformOrigin = TransformOrigin(0.5f, 1f)
                     translationY = -size.height * p
                     rotationX = 90f * p
@@ -704,10 +709,10 @@ private fun TitleCube(second: Boolean, face: @Composable (second: Boolean) -> Un
                 },
             ) { face(false) }
         }
-        if (progress > 0f) {
+        if (secondShown) {
             Box(
                 Modifier.graphicsLayer {
-                    val p = progress
+                    val p = progressState.value
                     transformOrigin = TransformOrigin(0.5f, 0f)
                     translationY = size.height * (1f - p)
                     rotationX = -90f * (1f - p)
@@ -726,19 +731,22 @@ private fun TitleCube(second: Boolean, face: @Composable (second: Boolean) -> Un
 @Composable
 private fun CubeFaces(second: Boolean, first: @Composable () -> Unit, secondContent: @Composable () -> Unit) {
     val light = LocalLightMode.current
-    val progress by androidx.compose.animation.core.animateFloatAsState(
+    val progressState = androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (second) 1f else 0f,
         animationSpec = if (light) androidx.compose.animation.core.snap() else tween(320, easing = FastOutSlowInEasing),
         label = "cubeFaces",
     )
+    // Composition follows only which faces exist; the turn is read in graphicsLayer and measuring.
+    val firstFaceShown by remember { androidx.compose.runtime.derivedStateOf { progressState.value < 1f } }
+    val secondFaceShown by remember { androidx.compose.runtime.derivedStateOf { progressState.value > 0f } }
     // As wide as the turn says, between the two faces' widths: holding the wider face's width to
     // the end of the turn and then dropping it pushed the title (the search field) back and forth.
     androidx.compose.ui.layout.Layout(
         content = {
-        if (progress < 1f) {
+        if (firstFaceShown) {
             Box(
                 Modifier.graphicsLayer {
-                    val p = progress
+                    val p = progressState.value
                     transformOrigin = TransformOrigin(0.5f, 1f)
                     translationY = -size.height * p
                     rotationX = 90f * p
@@ -747,10 +755,10 @@ private fun CubeFaces(second: Boolean, first: @Composable () -> Unit, secondCont
                 },
             ) { first() }
         }
-        if (progress > 0f) {
+        if (secondFaceShown) {
             Box(
                 Modifier.graphicsLayer {
-                    val p = progress
+                    val p = progressState.value
                     transformOrigin = TransformOrigin(0.5f, 0f)
                     translationY = size.height * (1f - p)
                     rotationX = -90f * (1f - p)
@@ -763,12 +771,13 @@ private fun CubeFaces(second: Boolean, first: @Composable () -> Unit, secondCont
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val placeables = measurables.map { it.measure(loose) }
-        val firstShown = progress < 1f
-        val secondShown = progress > 0f
-        val firstWidth = if (firstShown) placeables.first().width else 0
-        val secondWidth = if (secondShown) placeables.last().width else 0
+        val p = progressState.value
+        val firstShown = firstFaceShown
+        val secondShown = secondFaceShown
+        val firstWidth = if (firstShown && placeables.isNotEmpty()) placeables.first().width else 0
+        val secondWidth = if (secondShown && placeables.isNotEmpty()) placeables.last().width else 0
         val width = when {
-            firstShown && secondShown -> (firstWidth + (secondWidth - firstWidth) * progress).toInt()
+            firstShown && secondShown -> (firstWidth + (secondWidth - firstWidth) * p).toInt()
             firstShown -> firstWidth
             else -> secondWidth
         }.coerceIn(constraints.minWidth, constraints.maxWidth)
@@ -1250,35 +1259,47 @@ private fun SwipeMenuCards(
             )
         },
     ) {
-        // Every card has the width of the widest one, so the menu does not jump sideways while the
-        // cards are shuffled; the height follows the card shown (animated by the shuffle). The other
-        // cards are measured only, never shown nor touchable.
-        Layout(
-            content = {
-                ShuffledMenuCard(
-                    cardIndex = cardIndex,
-                    direction = direction,
-                    shuffles = shuffles,
-                    light = light,
-                    pullPx = { pull.value },
-                    card = card,
-                )
-                for (i in 0 until cardCount) {
-                    Column { card(i) }
-                }
-            },
-        ) { measurables, constraints ->
-            val loose = constraints.copy(minWidth = 0, minHeight = 0)
-            val sizes = measurables.drop(1).map { it.measure(loose) }
-            if (sizes.isEmpty()) {
-                val shown = measurables.first().measure(constraints)
-                return@Layout layout(shown.width, shown.height) { shown.place(0, 0) }
-            }
-            val width = sizes.maxOf { it.width }.coerceIn(constraints.minWidth, constraints.maxWidth)
-            val shown = measurables.first().measure(
-                Constraints(minWidth = width, maxWidth = width, minHeight = 0, maxHeight = constraints.maxHeight),
+        if (cardCount <= 1) {
+            // Single card: no need to compose & measure hidden duplicates for width matching.
+            ShuffledMenuCard(
+                cardIndex = cardIndex,
+                direction = direction,
+                shuffles = shuffles,
+                light = light,
+                pullPx = { pull.value },
+                card = card,
             )
-            layout(width, shown.height) { shown.place(0, 0) }
+        } else {
+            // Every card has the width of the widest one, so the menu does not jump sideways while the
+            // cards are shuffled; the height follows the card shown (animated by the shuffle). The other
+            // cards are measured only, never shown nor touchable.
+            Layout(
+                content = {
+                    ShuffledMenuCard(
+                        cardIndex = cardIndex,
+                        direction = direction,
+                        shuffles = shuffles,
+                        light = light,
+                        pullPx = { pull.value },
+                        card = card,
+                    )
+                    for (i in 0 until cardCount) {
+                        Column { card(i) }
+                    }
+                },
+            ) { measurables, constraints ->
+                val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                val sizes = measurables.drop(1).map { it.measure(loose) }
+                if (sizes.isEmpty()) {
+                    val shown = measurables.first().measure(constraints)
+                    return@Layout layout(shown.width, shown.height) { shown.place(0, 0) }
+                }
+                val width = sizes.maxOf { it.width }.coerceIn(constraints.minWidth, constraints.maxWidth)
+                val shown = measurables.first().measure(
+                    Constraints(minWidth = width, maxWidth = width, minHeight = 0, maxHeight = constraints.maxHeight),
+                )
+                layout(width, shown.height) { shown.place(0, 0) }
+            }
         }
         if (cardCount > 1) MenuCardDots(count = cardCount, current = cardIndex, light = light)
         footer()
@@ -1477,6 +1498,10 @@ private fun SmartSearchIcon(
         return
     }
     val colors = aiColors(aiEffects, dev.ander.alexet.data.AiEffect.SEARCH_FIELD)
+    val sweepStops = remember(colors) {
+        List(7) { dev.ander.alexet.ui.components.aiglow.paletteAt(colors, it / 6f) }
+    }
+    val brushCache = remember(sweepStops) { SmartIconSweepCache() }
     val phase = if (animate) {
         rememberAiPhase(aiEffects.style(dev.ander.alexet.data.AiEffect.SEARCH_FIELD).speed)
     } else {
@@ -1490,16 +1515,34 @@ private fun SmartSearchIcon(
             .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
-                val brush = androidx.compose.ui.graphics.Brush.sweepGradient(
-                    List(7) { dev.ander.alexet.ui.components.aiglow.paletteAt(colors, phase.value + it / 6f) },
-                    // Between the two small stars (x 19 of the glyph's 24), so the colors circle
-                    // around the whole icon. A quarter pixel off the middle row: on that row the
-                    // gradient took the opposite side's color (a line), now through empty space.
-                    center = androidx.compose.ui.geometry.Offset(size.width * 19f / 24f, size.height / 2f + 0.25f),
-                )
-                drawRect(brush, blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn)
+                // Between the two small stars (x 19 of the glyph's 24), so the colors circle
+                // around the whole icon. A quarter pixel off the middle row: on that row the
+                // gradient took the opposite side's color (a line), now through empty space.
+                val center = androidx.compose.ui.geometry.Offset(size.width * 19f / 24f, size.height / 2f + 0.25f)
+                val brush = brushCache.brushFor(size, center, sweepStops)
+                val radius = kotlin.math.hypot(size.width, size.height)
+                rotate(degrees = -phase.value * 360f, pivot = center) {
+                    drawCircle(brush, radius = radius, center = center, blendMode = androidx.compose.ui.graphics.BlendMode.SrcIn)
+                }
             },
     )
+}
+
+private class SmartIconSweepCache {
+    private var cachedSize = androidx.compose.ui.geometry.Size.Unspecified
+    private var cachedBrush: androidx.compose.ui.graphics.Brush? = null
+
+    fun brushFor(
+        size: androidx.compose.ui.geometry.Size,
+        center: androidx.compose.ui.geometry.Offset,
+        stops: List<Color>,
+    ): androidx.compose.ui.graphics.Brush {
+        cachedBrush?.let { if (cachedSize == size) return it }
+        return androidx.compose.ui.graphics.Brush.sweepGradient(stops, center = center).also {
+            cachedSize = size
+            cachedBrush = it
+        }
+    }
 }
 
 /**

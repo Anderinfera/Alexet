@@ -52,10 +52,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -412,8 +415,8 @@ private fun ClickDragSplit(
                 bottomLabel = albumsById[ids[1]]?.name.orEmpty(),
                 onCloseTop = { onClosePane(ids[0]) },
                 onCloseBottom = { onClosePane(ids[1]) },
-                topHighlight = topPulse,
-                bottomHighlight = bottomPulse,
+                topHighlight = { topPulse.value },
+                bottomHighlight = { bottomPulse.value },
                 transparentBackground = uiState.settings.background.content.isSet,
             ) { albumId -> movablePane(albumId) }
         }
@@ -641,10 +644,10 @@ private fun Hint(
     }
 }
 
-/** Folder reminder pulse: on at once, fades out over 600 ms. */
+/** Folder reminder pulse: on at once, fades out over 600 ms. Read where drawn (no recomposition per frame). */
 @Composable
-private fun rememberPanePulse(active: Boolean): Float {
-    val alpha by animateFloatAsState(
+private fun rememberPanePulse(active: Boolean): androidx.compose.runtime.State<Float> =
+    animateFloatAsState(
         targetValue = if (active) 1f else 0f,
         animationSpec = if (active) {
             snap()
@@ -653,8 +656,6 @@ private fun rememberPanePulse(active: Boolean): Float {
         },
         label = "panePulse",
     )
-    return alpha
-}
 
 @Composable
 private fun FolderPane(
@@ -682,8 +683,8 @@ private fun FolderPane(
     val dimmed = uiState.dragKind == DragKind.FILES &&
         uiState.filesDragSourceAlbumId == album.id
     // In the split the frame is drawn by ResizableFolderSplit, so it can include the name strip.
-    val pulse = rememberPanePulse(pulseHighlight)
-    val pulseAlpha = if (inSplit) 0f else pulse
+    // Skip creating the animation state entirely when inSplit; read in drawWithContent otherwise.
+    val pulseState = if (inSplit) null else rememberPanePulse(pulseHighlight)
     val pulseColor = MaterialTheme.colorScheme.primary
     // A background picture of the files shows through the pane.
     val paneColor = if (uiState.settings.background.content.isSet) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow
@@ -702,17 +703,21 @@ private fun FolderPane(
             )
             .drawWithContent {
                 drawContent()
+                val pulseAlpha = pulseState?.value ?: 0f
                 if (pulseAlpha > 0.01f) {
                     drawRect(pulseColor.copy(alpha = 0.21f * pulseAlpha))
+                    val strokeW = 2.dp.toPx()
+                    val half = strokeW / 2f
+                    val cornerPx = (AlexetDesignTokens.FolderCardCorner.toPx() - half).coerceAtLeast(0f)
+                    drawRoundRect(
+                        color = pulseColor.copy(alpha = 0.55f * pulseAlpha),
+                        topLeft = Offset(half, half),
+                        size = Size((size.width - strokeW).coerceAtLeast(0f), (size.height - strokeW).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                        style = Stroke(width = strokeW),
+                    )
                 }
-            }
-            .then(
-                if (pulseAlpha > 0.01f) {
-                    Modifier.border(2.dp, pulseColor.copy(alpha = 0.55f * pulseAlpha), paneShape)
-                } else {
-                    Modifier
-                },
-            ),
+            },
     ) {
         // In the two-pane split the names live in the strip between the panes instead.
         if (!inSplit) Row(

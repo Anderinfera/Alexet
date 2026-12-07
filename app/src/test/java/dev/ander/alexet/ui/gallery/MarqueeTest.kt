@@ -139,4 +139,39 @@ class MarqueeTest {
         pendingDelta -= consumed2
         assertEquals(5f, pendingDelta, 0.001f)
     }
+
+    @Test
+    fun testIndexedLookupMatchesLinearScan() {
+        val ordered = listOf(10L, 20L, 30L, 40L, 50L)
+        val indexById = ordered.withIndex().associate { it.value to it.index }
+        // Deliberately scrambled bounds insertion order + an unknown id not in ordered.
+        val bounds = linkedMapOf(
+            40L to Rect(0f, 60f, 50f, 110f),
+            20L to Rect(60f, 0f, 110f, 50f),
+            999L to Rect(200f, 200f, 250f, 250f),
+            10L to Rect(0f, 0f, 50f, 50f),
+            50L to Rect(60f, 60f, 110f, 110f),
+            30L to Rect(120f, 0f, 170f, 50f),
+        )
+
+        val rect = Rect(10f, 10f, 150f, 100f)
+        assertEquals(
+            idsIntersectingOrdered(bounds, rect, ordered),
+            idsIntersectingOrdered(bounds, rect, ordered, indexById),
+        )
+        assertEquals(listOf(10L, 20L, 30L, 40L, 50L), idsIntersectingOrdered(bounds, rect, ordered, indexById))
+
+        // Direct hit, nearest-neighbor miss, and unknown-id point all match linear scan.
+        for (pt in listOf(Offset(70f, 20f), Offset(55f, 55f), Offset(225f, 225f))) {
+            assertEquals(
+                indexOfPoint(bounds, ordered, pt),
+                indexOfPoint(bounds, ordered, pt, indexById),
+            )
+        }
+
+        assertEquals(
+            idsInLinearRange(ordered, bounds, Offset(70f, 20f), Offset(10f, 70f), startIndex = -1),
+            idsInLinearRange(ordered, bounds, Offset(70f, 20f), Offset(10f, 70f), startIndex = -1, indexById = indexById),
+        )
+    }
 }

@@ -116,6 +116,8 @@ import dev.ander.alexet.ui.theme.tabular
 internal val MediaGridOuterPadding = 4.dp
 private val RestTileShape = RoundedCornerShape(AlexetDesignTokens.MediaTileCorner)
 private val SelectedTileShape = RoundedCornerShape(12.dp)
+// Preallocated 0.5dp-stepped shapes from 4dp to 12dp so selection animations allocate zero shapes per frame.
+private val SelectedTransitionShapes = Array(17) { i -> RoundedCornerShape((4f + i * 0.5f).dp) }
 
 private val MediaTileSelectSpring = spring<Float>(
     stiffness = Spring.StiffnessMediumLow,
@@ -346,7 +348,7 @@ fun MediaTiles(
 
     var isScrollerDragging by remember(albumId) { mutableStateOf(false) }
 
-    LaunchedEffect(gridState, albumId, forceScrollToTopOnNewContent, marqueeActive, draggingId, isScrollerDragging) {
+    LaunchedEffect(gridState, albumId, forceScrollToTopOnNewContent) {
         snapshotFlow {
             val inProgress = gridState.isScrollInProgress || marqueeActive || (draggingId != null) || isScrollerDragging
             val isAway = gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
@@ -912,7 +914,7 @@ fun MediaTiles(
                                         shape = if (p >= 0.999f) {
                                             SelectedTileShape
                                         } else {
-                                            RoundedCornerShape((4f + 8f * p).dp)
+                                            SelectedTransitionShapes[(p * 16f).roundToInt().coerceIn(0, 16)]
                                         }
                                         clip = true
                                     }
