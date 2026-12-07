@@ -1,7 +1,6 @@
 package dev.ander.alexet.data
 
 import android.net.Uri
-import java.io.File
 
 internal object DownloadsWatchLogic {
     const val DEBOUNCE_MS = 400L
@@ -11,7 +10,7 @@ internal object DownloadsWatchLogic {
         if (trimmed.isEmpty()) return null
         val name = trimmed.substringAfterLast('/').substringAfterLast('\\')
         if (name.startsWith('.')) return null
-        return NomediaScanner.mimeOf(File(trimmed))
+        return NomediaScanner.mimeOf(name)
     }
 
     fun filterMediaPaths(paths: Iterable<String>): List<String> {

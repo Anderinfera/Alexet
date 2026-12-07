@@ -1,7 +1,5 @@
 package dev.ander.alexet.data
 
-import java.io.File
-
 /**
  * Single entry-point filter: only images and videos Alexet can show are tracked.
  * Format list lives in [NomediaScanner.mimeOf] — do not duplicate extensions here.
@@ -55,7 +53,7 @@ object DownloadMediaFilter {
         if (name.isEmpty() || name.startsWith('.')) return false
         val clean = stripTempSuffixes(name)
         if (clean.isEmpty() || clean.startsWith('.')) return false
-        return NomediaScanner.mimeOf(File(clean)) != null
+        return NomediaScanner.mimeOf(clean) != null
     }
 
     fun normalizePath(path: String): String =

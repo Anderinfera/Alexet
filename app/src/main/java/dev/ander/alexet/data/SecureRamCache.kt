@@ -155,7 +155,7 @@ object SecureRamCache {
         val sortedFiles = encFiles
             .filter { file ->
                 val origName = file.name.removeSuffix(SecureFolderManager.ENC_EXTENSION)
-                val mime = NomediaScanner.mimeOf(File(origName))
+                val mime = NomediaScanner.mimeOf(origName)
                 mime?.startsWith("image/") == true && file.length() <= 16L * 1024L * 1024L
             }
             .sortedWith(compareBy(AlphanumericComparator) { it.name })

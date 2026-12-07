@@ -75,15 +75,22 @@ object OtherFiles {
 
     /** The folder's other files, as tiles of album [albumId]. */
     fun list(dir: File, albumId: Long, bucketName: String, relativePath: String): List<GalleryMedia> {
-        val children = dir.listFiles() ?: return emptyList()
+        val names = dir.list() ?: return emptyList()
         val out = ArrayList<GalleryMedia>()
-        for (file in children) {
-            if (!isListedName(file.name)) continue
-            // One stat gives what isFile and length() did (gone or not a plain file: left out).
-            // The date stays File.lastModified(): its precision can differ from the stat's.
+        for (name in names) {
+            if (!isListedName(name)) continue
+            val file = File(dir, name)
+            // One stat gives type, size and modified time (gone or not a plain file: left out).
             val attrs = DirSnapshotCache.attributesOf(file) ?: continue
             if (!attrs.isRegularFile) continue
-            out += tile(file, attrs.size(), file.lastModified(), albumId, bucketName, relativePath)
+            out += tile(
+                file,
+                attrs.size(),
+                attrs.lastModifiedTime().toMillis().coerceAtLeast(0L),
+                albumId,
+                bucketName,
+                relativePath,
+            )
         }
         return out
     }

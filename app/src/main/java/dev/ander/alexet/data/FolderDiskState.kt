@@ -44,7 +44,15 @@ internal class FolderDiskState(private val store: Store) {
             return FolderDiskState(object : Store {
                 override fun get(key: String): String? = prefs.getString(key, null)
                 override fun put(key: String, value: String) {
-                    prefs.edit().putString(key, value).apply()
+                    val editor = prefs.edit().putString(key, value)
+                    // Avoid QueuedWork Main-thread stalls on onStop when called from IO (the normal path),
+                    // while never doing synchronous disk I/O if ever called on Main.
+                    val mainLooper = runCatching { android.os.Looper.getMainLooper() }.getOrNull()
+                    if (mainLooper != null && android.os.Looper.myLooper() === mainLooper) {
+                        editor.apply()
+                    } else {
+                        editor.commit()
+                    }
                 }
             })
         }

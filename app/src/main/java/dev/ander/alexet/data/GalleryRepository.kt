@@ -2253,8 +2253,13 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     }
                     // The renamed file is scanned above; the whole folder only when it is hidden.
                     val dir = target.parentFile ?: target
-                    if (File(dir, ".nomedia").exists()) nomediaScanner.rescanTree(dir)
-                    invalidateNomediaCache()
+                    val inHidden = File(dir, ".nomedia").exists()
+                    if (inHidden) nomediaScanner.rescanTree(dir)
+                    if (inHidden || item.isHidden || item.uri.scheme == "file" || item.isEncrypted ||
+                        isInHiddenTree(dir, HashMap()) || SecureFolderManager.isFolderSecure(dir)
+                    ) {
+                        invalidateNomediaCache()
+                    }
                 }
                 return@withContext true
             }
@@ -2439,7 +2444,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         // Phase 2: Rename each temp file to targetName
         var successCount = 0
         val newlyRenamedFiles = ArrayList<File>()
-        val renamedMap = HashMap<Long, Pair<String, String?>>()
         val failedPhase2 = mutableListOf<GalleryMedia>()
 
         for (step in phase1Steps) {
@@ -2450,7 +2454,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     ?: File("")
                 val newPath = File(parentDir, step.targetName).absolutePath
                 newlyRenamedFiles += File(newPath)
-                renamedMap[step.originalMedia.id] = step.targetName to newPath
             } else {
                 runCatching {
                     rename(step.tempMedia, step.originalMedia.displayName, notifyScan = false)
@@ -2460,15 +2463,8 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         }
         RenameJournal.remove(rolloffJournaled)
 
-        if (renamedMap.isNotEmpty()) {
-            // A sync reading MediaStore meanwhile must not undo this.
-            patchMedia(alsoFolders = true) { list ->
-                list.map { existing ->
-                    val ren = renamedMap[existing.id]
-                    if (ren != null) existing.withRenamedPath(ren.first, ren.second) else existing
-                }
-            }
-        }
+        // Apply all deferred renames once here so renameBatch's finally does not copy the library a second time.
+        flushDeferredRenames()
         if (successCount > 0 && plan.any { it.first.isHidden || it.first.uri.scheme == "file" }) {
             invalidateNomediaCache()
         }
@@ -2624,6 +2620,9 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         fileForMedia(aAfter)?.setLastModified(stampMs + 1000L)
         val finalPathA = pathA?.let { old -> File(old).parentFile?.let { File(it, nameB).absolutePath } }
         val finalPathB = pathB?.let { old -> File(old).parentFile?.let { File(it, nameA).absolutePath } }
+        // Handled directly below (including updated timestamps), so skip duplicate flush in renameBatch finally.
+        deferredRenames.remove(a.id)
+        deferredRenames.remove(b.id)
         // A sync reading MediaStore meanwhile must not undo this.
         patchMedia(alsoFolders = true) { list ->
             list.map { existing ->
@@ -2710,7 +2709,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             return@renameBatch 0 to itemsInOrder
         }
         var success = 0
-        val renamedMap = HashMap<Long, Pair<String, String?>>()
         val newlyRenamedFiles = ArrayList<File>()
         for (step in temps) {
             val ext = step.originalName.substringAfterLast('.', missingDelimiterValue = "")
@@ -2722,7 +2720,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     File(oldPath).parentFile?.let { File(it, finalName).absolutePath }
                 }
                 newPath?.let { newlyRenamedFiles += File(it) }
-                renamedMap[step.media.id] = finalName to newPath
             } else {
                 failed += step.media
             }
@@ -2730,15 +2727,8 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
             onProgress(stepCount.coerceAtMost(totalSteps), totalSteps)
         }
         RenameJournal.remove(numericJournaled)
-        if (renamedMap.isNotEmpty()) {
-            // A sync reading MediaStore meanwhile must not undo this.
-            patchMedia(alsoFolders = true) { list ->
-                list.map { existing ->
-                    val ren = renamedMap[existing.id]
-                    if (ren != null) existing.withRenamedPath(ren.first, ren.second) else existing
-                }
-            }
-        }
+        // Apply all deferred renames once here so renameBatch's finally does not copy the library a second time.
+        flushDeferredRenames()
         if (success > 0 && itemsInOrder.any { it.isHidden || it.uri.scheme == "file" }) {
             invalidateNomediaCache()
         }
@@ -2867,7 +2857,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         // Phase 2: strip temp prefix and apply resolved final name (with per-item ~k if collided)
         var successCount = 0
         val newlyRenamedFiles = ArrayList<File>()
-        val renamedMap = HashMap<Long, Pair<String, String?>>()
 
         for (i in phase1Steps.indices) {
             val step = phase1Steps[i]
@@ -2879,7 +2868,6 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     ?: File("")
                 val newPath = File(parentDir, finalName).absolutePath
                 newlyRenamedFiles += File(newPath)
-                renamedMap[step.originalMedia.id] = finalName to newPath
             } else {
                 failed += step.tempMedia
                 phase2Pending += PendingPatternRename(step.tempMedia, finalName, step.originalMedia.displayName)
@@ -2891,15 +2879,8 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         val waiting = synchronized(phase2Pending) { phase2Pending.mapNotNullTo(HashSet()) { it.temp.absolutePath } }
         RenameJournal.remove(patternJournaled.filter { it.absolutePath !in waiting })
 
-        if (renamedMap.isNotEmpty()) {
-            // A sync reading MediaStore meanwhile must not undo this.
-            patchMedia(alsoFolders = true) { list ->
-                list.map { existing ->
-                    val ren = renamedMap[existing.id]
-                    if (ren != null) existing.withRenamedPath(ren.first, ren.second) else existing
-                }
-            }
-        }
+        // Apply all deferred renames once here so renameBatch's finally does not copy the library a second time.
+        flushDeferredRenames()
         if (successCount > 0 && itemsInOrder.any { it.isHidden || it.uri.scheme == "file" }) {
             invalidateNomediaCache()
         }
@@ -3163,7 +3144,10 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         val orderedMovedTargets = ArrayList<File>()
         val srcDirsToRescan = HashSet<File>()
 
+        val hiddenTreeCache = HashMap<String, Boolean>()
         val destIsHidden = dest.isHidden || File(destDir, ".nomedia").exists()
+        val destTouchesNomedia = destIsHidden || dest.isSecure ||
+            isInHiddenTree(destDir, hiddenTreeCache) || SecureFolderManager.isFolderSecure(destDir)
         val destRawBucketId = mediaStoreBucketIdOf(destDir)
 
         // Android 11+: a move goes through the storage layer, which moves the file's MediaStore row
@@ -3175,6 +3159,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         val rowsFollowMoves = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !destIsHidden
         val checkedMoves = ArrayList<Pair<String, String?>>()
         val srcDirHidden = HashMap<File, Boolean>()
+        val srcDirSecure = HashMap<File, Boolean>()
 
         // Moved files leave the source folder a row at a time (uiBatchSize = its columns): the
         // tiles behind them then move up by whole rows instead of re-flowing after every file.
@@ -3215,12 +3200,15 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     val (targetFile, srcFile) = pair
                     finishOwnWrite(targetFile)
                     moved += item.id
-                    if (destIsHidden) {
-                        touchedNomedia = true
-                    }
                     val srcDir = srcFile?.parentFile
                     val fromHidden = item.isHidden ||
                         (srcDir != null && srcDirHidden.getOrPut(srcDir) { File(srcDir, ".nomedia").exists() })
+                    if (destTouchesNomedia || fromHidden || item.uri.scheme == "file" || item.isEncrypted ||
+                        (srcDir != null && (isInHiddenTree(srcDir, hiddenTreeCache) ||
+                            srcDirSecure.getOrPut(srcDir) { SecureFolderManager.isFolderSecure(srcDir) }))
+                    ) {
+                        touchedNomedia = true
+                    }
                     if (rowsFollowMoves && !fromHidden && !(isAnonymous && stripExif) && item.uri.scheme == "content") {
                         checkedMoves += targetFile.absolutePath to (srcFile?.absolutePath ?: item.absolutePath)
                     } else {
@@ -3279,7 +3267,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         }
 
         ioScope.launch {
-            nomediaCache = null
+            if (touchedNomedia) invalidateNomediaCache()
             if (checkedMoves.isNotEmpty()) scanPaths += scansStillNeeded(checkedMoves)
             if (scanPaths.isNotEmpty()) {
                 val pathsArray = scanPaths.distinct().toTypedArray()
@@ -5306,16 +5294,14 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         return rows
     }
 
-    /** The library list [rowIndex] was built from (by identity). */
-    @Volatile private var rowIndexOf: List<GalleryMedia>? = null
-    @Volatile private var rowIndex: FolderRowIndex? = null
+    /** The library list and its [FolderRowIndex] (by list identity), kept as one atomic reference. */
+    @Volatile private var cachedRowIndex: Pair<List<GalleryMedia>, FolderRowIndex>? = null
 
     /** [FolderRowIndex] of [library], built once per list (each publish and each folder opened used to build one). */
     private fun folderRowIndexOf(library: List<GalleryMedia>): FolderRowIndex {
-        rowIndex?.takeIf { rowIndexOf === library }?.let { return it }
+        cachedRowIndex?.takeIf { it.first === library }?.let { return it.second }
         return FolderRowIndex(library).also {
-            rowIndex = it
-            rowIndexOf = library
+            cachedRowIndex = library to it
         }
     }
 
@@ -5369,7 +5355,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                 val encFiles = secureDir.listFiles()?.filter { it.isFile && it.name.endsWith(SecureFolderManager.ENC_EXTENSION) }.orEmpty()
                 val items = encFiles.map { file ->
                     val origName = file.name.removeSuffix(SecureFolderManager.ENC_EXTENSION)
-                    val mime = NomediaScanner.mimeOf(File(origName)) ?: "image/jpeg"
+                    val mime = NomediaScanner.mimeOf(origName) ?: "image/jpeg"
                     val modified = file.lastModified()
                     GalleryMedia(
                         id = NomediaScanner.syntheticId(file.absolutePath),
@@ -5506,8 +5492,8 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
         _seedAlbums.update { current ->
             if (albums.isNotEmpty()) albums else current
         }
-        // One index over the library instead of filtering every row for each cached folder.
-        val index by lazy(LazyThreadSafetyMode.NONE) { FolderRowIndex(merged) }
+        // One cached index over the library instead of rebuilding per cached folder or next open.
+        val index by lazy(LazyThreadSafetyMode.NONE) { folderRowIndexOf(merged) }
         val albumById by lazy(LazyThreadSafetyMode.NONE) {
             HashMap<Long, Album>(albums.size * 2).also { map -> albums.forEach { map.putIfAbsent(it.id, it) } }
         }
@@ -5987,10 +5973,17 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
 
                 if (idIdx < 0 || nameIdx < 0 || mimeIdx < 0) return@use
 
+                if (rows.count > 0) items.ensureCapacity(rows.count)
+
                 // The same for every row of a folder: worked out once per folder, not per row.
                 val bucketIdByPath = HashMap<String, Long>()
                 val bucketIdByName = HashMap<String, Long>()
                 val folderNameByPath = HashMap<String, String>()
+                val internPool = HashMap<String, String>(256)
+                fun intern(s: String): String = if (s.isEmpty()) "" else internPool.getOrPut(s) { s }
+                @Suppress("DEPRECATION")
+                val externalStorageDir = Environment.getExternalStorageDirectory()
+                val externalStoragePath = externalStorageDir?.absolutePath.orEmpty()
 
                 while (rows.moveToNext()) {
                     val id = rows.getLong(idIdx)
@@ -6001,7 +5994,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     val rawMime = rows.getString(mimeIdx)
                     // A photo or video the system gave a general type ("application/binary"...) gets its own.
                     val extMime = NomediaScanner.mediaMimeOf(rawMime, name)
-                    val mime = extMime ?: if (isVideo) "video/*" else "image/*"
+                    val mime = intern(extMime ?: if (isVideo) "video/*" else "image/*")
                     val itemIsVideo: Boolean
                     val isMedia: Boolean
                     if (isVideo || mime.startsWith("video/", ignoreCase = true)) {
@@ -6009,7 +6002,7 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                         isMedia = true
                     } else {
                         // The type by name, read once for both checks.
-                        val byName = NomediaScanner.mimeOf(File(name))
+                        val byName = NomediaScanner.mimeOf(name)
                         itemIsVideo = byName?.startsWith("video/") == true
                         isMedia = itemIsVideo || mime.startsWith("image/", ignoreCase = true) || byName?.startsWith("image/") == true
                     }
@@ -6020,23 +6013,24 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                     val bucketName = if (bucketNameIdx >= 0) rows.getString(bucketNameIdx).orEmpty() else ""
                     val dataPath = if (dataIdx >= 0) rows.getString(dataIdx) else null
 
-                    val resolvedPath = if (path.isNotBlank()) {
-                        path
-                    } else if (!dataPath.isNullOrBlank()) {
-                        val rootPath = Environment.getExternalStorageDirectory()?.absolutePath.orEmpty()
-                        if (rootPath.isNotBlank() && dataPath.startsWith(rootPath)) {
-                            val rel = dataPath.removePrefix(rootPath).trimStart('/')
-                            val parent = rel.substringBeforeLast('/', "")
-                            if (parent.isNotEmpty()) "$parent/" else ""
+                    val resolvedPath = intern(
+                        if (path.isNotBlank()) {
+                            path
+                        } else if (!dataPath.isNullOrBlank()) {
+                            if (externalStoragePath.isNotBlank() && dataPath.startsWith(externalStoragePath)) {
+                                val rel = dataPath.removePrefix(externalStoragePath).trimStart('/')
+                                val parent = rel.substringBeforeLast('/', "")
+                                if (parent.isNotEmpty()) "$parent/" else ""
+                            } else {
+                                val parent = File(dataPath).parentFile?.name
+                                if (parent != null) "$parent/" else ""
+                            }
+                        } else if (isDownloadsCollection) {
+                            "Download/"
                         } else {
-                            val parent = File(dataPath).parentFile?.name
-                            if (parent != null) "$parent/" else ""
-                        }
-                    } else if (isDownloadsCollection) {
-                        "Download/"
-                    } else {
-                        ""
-                    }
+                            ""
+                        },
+                    )
 
                     val bucketId = if (resolvedPath.isNotBlank()) {
                         bucketIdByPath.getOrPut(resolvedPath) { NomediaScanner.syntheticBucketId(resolvedPath.trim().trim('/')) }
@@ -6053,24 +6047,25 @@ class GalleryRepository(context: Context, private val settings: SettingsStore) {
                         }
                     }
 
-                    val resolvedBucketName = bucketName.ifBlank {
-                        if (resolvedPath.isNotBlank()) {
-                            folderNameByPath.getOrPut(resolvedPath) { resolvedPath.trim().trim('/').substringAfterLast('/') }
-                        } else if (isDownloadsCollection) {
-                            "Download"
-                        } else {
-                            "Unknown"
-                        }
-                    }
+                    val resolvedBucketName = intern(
+                        bucketName.ifBlank {
+                            if (resolvedPath.isNotBlank()) {
+                                folderNameByPath.getOrPut(resolvedPath) { resolvedPath.trim().trim('/').substringAfterLast('/') }
+                            } else if (isDownloadsCollection) {
+                                "Download"
+                            } else {
+                                "Unknown"
+                            }
+                        },
+                    )
 
                     val resolvedAbsolutePath = if (!dataPath.isNullOrBlank()) {
                         dataPath
                     } else {
-                        val root = Environment.getExternalStorageDirectory()
-                        if (root != null && resolvedPath.isNotBlank() && name.isNotBlank()) {
-                            File(root, "${resolvedPath.trim('/')}/$name").absolutePath
-                        } else if (root != null && isDownloadsCollection && name.isNotBlank()) {
-                            File(root, "Download/$name").absolutePath
+                        if (externalStorageDir != null && resolvedPath.isNotBlank() && name.isNotBlank()) {
+                            File(externalStorageDir, "${resolvedPath.trim('/')}/$name").absolutePath
+                        } else if (externalStorageDir != null && isDownloadsCollection && name.isNotBlank()) {
+                            File(externalStorageDir, "Download/$name").absolutePath
                         } else null
                     }
 

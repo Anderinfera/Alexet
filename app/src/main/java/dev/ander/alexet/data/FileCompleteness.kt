@@ -46,10 +46,26 @@ object FileCompleteness {
 
     // ---------- MP4 / MOV / 3GP / HEIF ----------
 
-    private val ISO_FIRST_BOXES = setOf("ftyp", "moov", "mdat", "free", "skip", "wide", "pnot")
+    private fun fourCc(a: Char, b: Char, c: Char, d: Char): Long =
+        ((a.code.toLong() and 0xFF) shl 24) or
+            ((b.code.toLong() and 0xFF) shl 16) or
+            ((c.code.toLong() and 0xFF) shl 8) or
+            (d.code.toLong() and 0xFF)
 
-    private fun isIsoBmff(head: ByteArray): Boolean =
-        String(head, 4, 4, Charsets.ISO_8859_1) in ISO_FIRST_BOXES
+    private val BOX_FTYP = fourCc('f', 't', 'y', 'p')
+    private val BOX_MOOV = fourCc('m', 'o', 'o', 'v')
+    private val BOX_MDAT = fourCc('m', 'd', 'a', 't')
+    private val BOX_FREE = fourCc('f', 'r', 'e', 'e')
+    private val BOX_SKIP = fourCc('s', 'k', 'i', 'p')
+    private val BOX_WIDE = fourCc('w', 'i', 'd', 'e')
+    private val BOX_PNOT = fourCc('p', 'n', 'o', 't')
+    private val BOX_META = fourCc('m', 'e', 't', 'a')
+    private val BOX_MOOF = fourCc('m', 'o', 'o', 'f')
+
+    private fun isIsoBmff(head: ByteArray): Boolean = when (readUInt32(head, 4)) {
+        BOX_FTYP, BOX_MOOV, BOX_MDAT, BOX_FREE, BOX_SKIP, BOX_WIDE, BOX_PNOT -> true
+        else -> false
+    }
 
     /** Top-level boxes must tile the file exactly and include the index (`moov`, or `meta` for HEIF). */
     private fun isoBmff(size: Long, reader: Reader): Boolean? {
@@ -64,7 +80,7 @@ object FileCompleteness {
             if (pos + 8 > size) return if (hasIndex) null else false
             if (!readFully(reader, pos, header, 8)) return null
             val small = readUInt32(header, 0)
-            val type = String(header, 4, 4, Charsets.ISO_8859_1)
+            val type = readUInt32(header, 4)
             val boxSize = when (small) {
                 // Runs to the end of the file: legal only for the last box, and writers use it as a
                 // placeholder while the length is still unknown.
@@ -77,8 +93,8 @@ object FileCompleteness {
                 else -> small
             }
             if (boxSize < 8) return null
-            if (type == "moov" || type == "meta") hasIndex = true
-            if (type == "moof") fragmented = true
+            if (type == BOX_MOOV || type == BOX_META) hasIndex = true
+            if (type == BOX_MOOF) fragmented = true
             pos += boxSize
         }
         // Fragmented files tile exactly at every fragment boundary while still being written.
@@ -228,17 +244,21 @@ object FileCompleteness {
     private const val MAX_TOP_BOXES = 4096
 
     private fun readFully(reader: Reader, position: Long, buf: ByteArray, len: Int): Boolean {
-        if (position < 0 || len <= 0) return false
-        var done = 0
-        val tmp = if (len == buf.size) buf else ByteArray(len)
+        if (position < 0 || len <= 0 || len > buf.size) return false
+        val first = reader.read(position, buf, len)
+        if (first < 1) return false
+        if (first >= len) return true
+        var done = first
+        var chunk: ByteArray? = null
         while (done < len) {
-            val chunk = ByteArray(len - done)
-            val n = reader.read(position + done, chunk, len - done)
+            val remaining = len - done
+            val tmp = chunk ?: ByteArray(remaining).also { chunk = it }
+            val n = reader.read(position + done, tmp, remaining)
             if (n < 1) return false
-            System.arraycopy(chunk, 0, tmp, done, n)
-            done += n
+            val copyLen = minOf(n, remaining)
+            System.arraycopy(tmp, 0, buf, done, copyLen)
+            done += copyLen
         }
-        if (tmp !== buf) System.arraycopy(tmp, 0, buf, 0, len)
         return true
     }
 

@@ -1,5 +1,9 @@
 package dev.ander.alexet.data
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,5 +58,55 @@ class FolderDiskStateTest {
         assertTrue(state.needsListing(camera, dated(60_000L), nowMs = now))
         saved[camera] = "7:"
         assertTrue(state.needsListing(camera, 7L, nowMs = now))
+    }
+
+    @Test
+    fun sharedPreferencesStoreCommitsOffMainThread() {
+        val backing = HashMap<String, String?>()
+        var commitCalls = 0
+        var applyCalls = 0
+        val prefs = object : SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = HashMap(backing)
+            override fun getString(key: String, defValue: String?): String? = backing[key] ?: defValue
+            override fun getStringSet(key: String, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+            override fun getInt(key: String, defValue: Int): Int = defValue
+            override fun getLong(key: String, defValue: Long): Long = defValue
+            override fun getFloat(key: String, defValue: Float): Float = defValue
+            override fun getBoolean(key: String, defValue: Boolean): Boolean = defValue
+            override fun contains(key: String): Boolean = backing.containsKey(key)
+            override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+            override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+            override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+                private val pending = HashMap<String, String?>()
+                override fun putString(key: String, value: String?) = apply { pending[key] = value }
+                override fun putStringSet(key: String, values: MutableSet<String>?) = this
+                override fun putInt(key: String, value: Int) = this
+                override fun putLong(key: String, value: Long) = this
+                override fun putFloat(key: String, value: Float) = this
+                override fun putBoolean(key: String, value: Boolean) = this
+                override fun remove(key: String) = this
+                override fun clear() = this
+                override fun commit(): Boolean {
+                    commitCalls++
+                    backing.putAll(pending)
+                    return true
+                }
+                override fun apply() {
+                    applyCalls++
+                    backing.putAll(pending)
+                }
+            }
+        }
+        val ctx = object : ContextWrapper(null) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
+        }
+        val diskState = FolderDiskState.of(ctx)
+        val date = dated(60_000L)
+        assertTrue(diskState.needsListing(camera, date, nowMs = now))
+        diskState.listed(camera, date, nowMs = now)
+        assertEquals(1, commitCalls)
+        assertEquals(0, applyCalls)
+        assertFalse(diskState.needsListing(camera, date, nowMs = now + 1_000L))
     }
 }

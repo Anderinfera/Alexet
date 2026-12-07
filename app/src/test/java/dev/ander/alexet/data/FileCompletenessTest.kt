@@ -115,4 +115,31 @@ class FileCompletenessTest {
         // A 16-byte sub-block of which only "00 3B" was written: the last bytes look like the end.
         assertEquals(false, check(gif(byteArrayOf(0x10, 0x00, 0x3B))))
     }
+
+    private fun checkChunked(bytes: ByteArray, maxChunk: Int): Boolean? =
+        FileCompleteness.check(bytes.size.toLong()) { position, buf, len ->
+            if (position >= bytes.size) return@check -1
+            val n = minOf(len.toLong(), maxChunk.toLong(), bytes.size - position).toInt()
+            System.arraycopy(bytes, position.toInt(), buf, 0, n)
+            n
+        }
+
+    @Test
+    fun readFullyHandlesChunkedPartialReadsAcrossFormats() {
+        val mp4 = box("ftyp", 16) + box("mdat", 100) + box("moov", 40)
+        val heif = box("ftyp", 16) + box("meta", 32)
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) +
+            ByteArray(40) + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+        val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()) +
+            ByteArray(40) + byteArrayOf(0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(), 0x42, 0x60, 0x82.toByte())
+        val completeGif = gif(byteArrayOf(0x02, 0x11, 0x22, 0x00, 0x3B))
+        for (chunk in intArrayOf(1, 3, 5)) {
+            assertEquals("mp4 chunk=$chunk", true, checkChunked(mp4, chunk))
+            assertEquals("heif chunk=$chunk", true, checkChunked(heif, chunk))
+            assertEquals("jpeg chunk=$chunk", true, checkChunked(jpeg, chunk))
+            assertEquals("png chunk=$chunk", true, checkChunked(png, chunk))
+            assertEquals("gif chunk=$chunk", true, checkChunked(completeGif, chunk))
+            assertEquals("mp4 truncated chunk=$chunk", false, checkChunked(mp4.copyOf(mp4.size - 10), chunk))
+        }
+    }
 }

@@ -31,6 +31,8 @@ class MediaIndexStore(context: Context) {
             super.onOpen(db)
             if (!db.isReadOnly) {
                 runCatching { db.rawQuery("PRAGMA synchronous = NORMAL", null).use { it.moveToFirst() } }
+                // Legacy index stopped being created for new installs; drop it on existing DBs to avoid B-tree write cost.
+                runCatching { db.execSQL("DROP INDEX IF EXISTS idx_media_bucket_id") }
             }
         }
 
@@ -351,7 +353,6 @@ class MediaIndexStore(context: Context) {
             )
         """
         private const val CREATE_INDEX_DATE_ADDED = "CREATE INDEX IF NOT EXISTS idx_media_date_added ON media(date_added DESC)"
-        private const val CREATE_INDEX_BUCKET_ID = "CREATE INDEX IF NOT EXISTS idx_media_bucket_id ON media(bucket_id)"
         private const val CREATE_META = "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)"
         private const val UPSERT = """
             INSERT OR REPLACE INTO media(

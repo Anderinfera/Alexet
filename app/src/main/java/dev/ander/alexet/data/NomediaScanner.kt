@@ -466,8 +466,8 @@ internal class NomediaScanner(
 
         fun mimeOf(name: String): String? {
             val dot = name.lastIndexOf('.')
-            val ext = if (dot >= 0 && dot < name.length - 1) name.substring(dot + 1).lowercase() else ""
-            return MIME_BY_EXTENSION[ext]
+            if (dot < 0 || dot >= name.length - 1) return null
+            return MIME_BY_EXTENSION[name.substring(dot + 1).lowercase()]
         }
 
         /**
