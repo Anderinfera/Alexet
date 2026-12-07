@@ -159,7 +159,8 @@ class WallpaperResolutionAndPreviewTest {
         }
     }
 
-    private fun verifyDialogBoxStructure(content: String) {
+    private fun verifyDialogBoxStructure(rawContent: String) {
+        val content = rawContent.replace("\r\n", "\n")
         // Assert that the preview Box blocks do NOT contain inner Text composables
         // The preview boxes are: Box(modifier = Modifier.height(54.dp).width(foldedBoxW)...)
         val foldedBoxIdx = content.indexOf(".width(foldedBoxW)")

@@ -408,16 +408,15 @@ fun WallpaperScreenResolutionsDialog(
                                     }
                                 }
 
+                                val foldedShape = RoundedCornerShape(6.dp)
+                                val foldedFill = colors.primary.copy(alpha = if (isFoldedActive) 0.25f else 0.12f)
+                                val foldedBorder = BorderStroke(if (isFoldedActive) 2.dp else 1.dp, colors.primary)
                                 Box(
                                     modifier = Modifier
                                         .height(54.dp)
                                         .width(foldedBoxW)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(colors.primary.copy(alpha = if (isFoldedActive) 0.25f else 0.12f))
-                                        .border(
-                                            BorderStroke(if (isFoldedActive) 2.dp else 1.dp, colors.primary),
-                                            RoundedCornerShape(6.dp),
-                                        ),
+                                        .background(foldedFill, foldedShape)
+                                        .border(foldedBorder, foldedShape),
                                 )
 
                                 Text(
@@ -491,16 +490,15 @@ fun WallpaperScreenResolutionsDialog(
                                     }
                                 }
 
+                                val unfoldedShape = RoundedCornerShape(6.dp)
+                                val unfoldedFill = colors.secondary.copy(alpha = if (isUnfoldedActive) 0.25f else 0.12f)
+                                val unfoldedBorder = BorderStroke(if (isUnfoldedActive) 2.dp else 1.dp, colors.secondary)
                                 Box(
                                     modifier = Modifier
                                         .height(54.dp)
                                         .width(unfoldedBoxW)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(colors.secondary.copy(alpha = if (isUnfoldedActive) 0.25f else 0.12f))
-                                        .border(
-                                            BorderStroke(if (isUnfoldedActive) 2.dp else 1.dp, colors.secondary),
-                                            RoundedCornerShape(6.dp),
-                                        ),
+                                        .background(unfoldedFill, unfoldedShape)
+                                        .border(unfoldedBorder, unfoldedShape),
                                 )
 
                                 Text(
