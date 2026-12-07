@@ -4372,37 +4372,29 @@ class GalleryViewModel(
         return true
     }
 
+    private data class ResolvedShare(
+        val uri: Uri,
+        val mimeType: String,
+        val displayName: String,
+    )
+
     /**
      * Each share gets its own folder in the share cache: two shares of the same file (or a share
      * and a wallpaper) wrote and deleted one common copy under each other. "p_" folders hold
      * decrypted private files and are kept for a shorter time.
      */
     private fun newShareDir(context: Context, private: Boolean): File =
-        File(File(context.cacheDir, "share_clean"), (if (private) "p_" else "s_") + java.util.UUID.randomUUID().toString().take(12))
-            .apply { mkdirs() }
+        dev.ander.alexet.data.ShareCache.newShareDir(context, private)
 
     private fun cleanOldShareCache(context: Context) {
-        runCatching {
-            val shareDir = File(context.cacheDir, "share_clean")
-            if (shareDir.exists()) {
-                val now = System.currentTimeMillis()
-                shareDir.listFiles()?.forEach { entry ->
-                    // The receiving app may still be reading a share; a plain copy of a private
-                    // file is not left for long.
-                    val keepMs = if (entry.name.startsWith("p_")) 15 * 60 * 1000L else 2 * 3600 * 1000L
-                    if (now - entry.lastModified() > keepMs) {
-                        entry.deleteRecursively()
-                    }
-                }
-            }
-        }
+        dev.ander.alexet.data.ShareCache.cleanOld(context)
     }
 
     /**
      * What to hand to the receiving app, or null when the file can't be shared as promised (a
      * private file that can't be decrypted, metadata that can't be removed).
      */
-    private fun resolveShareUri(context: Context, media: GalleryMedia): Uri? {
+    private fun resolveShareUri(context: Context, media: GalleryMedia): ResolvedShare? {
         // Documents and other files have no photo metadata (a re-encode would turn them into JPEGs).
         val stripExif = store.settings.value.stripExifOnShare && !media.isVideo && !media.isOtherFile
         val opDir = newShareDir(context, media.isEncrypted)
@@ -4434,6 +4426,7 @@ class GalleryViewModel(
                     } ?: false
                 }
                 if (copied && tempFile.exists()) {
+                    var reencodedName: String? = null
                     val shared = if (ExifUtils.stripExifExceptDate(tempFile)) {
                         tempFile
                     } else if (tempFile.extension.lowercase() in setOf("gif", "bmp")) {
@@ -4443,14 +4436,25 @@ class GalleryViewModel(
                         // Tags can't be rewritten in this format (HEIC, RAW...): share a clean JPEG
                         // rather than the file with its location still in it.
                         val jpeg = File(shareDir, "${safeName.substringBeforeLast('.')}.jpg")
-                        ExifUtils.reencodeWithoutMetadata(tempFile, jpeg)?.also { tempFile.delete() }
+                        ExifUtils.reencodeWithoutMetadata(tempFile, jpeg)?.also {
+                            tempFile.delete()
+                            reencodedName = it.name
+                        }
                     }
                     if (shared != null) {
-                        return androidx.core.content.FileProvider.getUriForFile(
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
                             context,
                             "${context.packageName}.fileprovider",
                             shared,
                         )
+                        val (mime, name) = dev.ander.alexet.data.ShareCache.effectiveShareMeta(
+                            originalMime = media.mimeType,
+                            originalName = media.displayName,
+                            isVideo = media.isVideo,
+                            isOtherFile = media.isOtherFile,
+                            reencodedFileName = reencodedName,
+                        )
+                        return ResolvedShare(uri = uri, mimeType = mime, displayName = name)
                     }
                     tempFile.delete()
                 }
@@ -4463,13 +4467,20 @@ class GalleryViewModel(
             }
         }
 
-        return if (srcFile != null && srcFile.exists()) {
+        val uri = if (srcFile != null && srcFile.exists()) {
             runCatching {
                 androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", srcFile)
             }.getOrDefault(media.uri)
         } else {
             media.uri
         }
+        val (mime, name) = dev.ander.alexet.data.ShareCache.effectiveShareMeta(
+            originalMime = media.mimeType,
+            originalName = media.displayName,
+            isVideo = media.isVideo,
+            isOtherFile = media.isOtherFile,
+        )
+        return ResolvedShare(uri = uri, mimeType = mime, displayName = name)
     }
 
     fun share(media: GalleryMedia) {
@@ -4477,18 +4488,18 @@ class GalleryViewModel(
         if (blockIfDownloading(media)) return
         val context = getApplication<Application>()
         viewModelScope.launch {
-            val shareUri = withContext(Dispatchers.IO) {
+            val resolved = withContext(Dispatchers.IO) {
                 cleanOldShareCache(context)
                 resolveShareUri(context, media)
             }
-            if (shareUri == null) {
+            if (resolved == null) {
                 toast(R.string.share_prepare_failed)
                 return@launch
             }
             val intent = Intent(Intent.ACTION_SEND).apply {
-                type = media.mimeType.ifBlank { if (media.isVideo) "video/*" else "image/*" }
-                putExtra(Intent.EXTRA_STREAM, shareUri)
-                clipData = android.content.ClipData.newRawUri(media.displayName, shareUri)
+                type = resolved.mimeType
+                putExtra(Intent.EXTRA_STREAM, resolved.uri)
+                clipData = android.content.ClipData.newRawUri(resolved.displayName, resolved.uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             runCatching {
@@ -4647,15 +4658,19 @@ class GalleryViewModel(
 
     fun openSetAsChooser(context: Context, media: GalleryMedia) {
         viewModelScope.launch {
-            val shareUri = withContext(Dispatchers.IO) { resolveShareUri(context, media) }
-            if (shareUri == null) {
+            val resolved = withContext(Dispatchers.IO) {
+                cleanOldShareCache(context)
+                resolveShareUri(context, media)
+            }
+            if (resolved == null) {
                 toast(R.string.share_prepare_failed)
                 return@launch
             }
+            val mime = resolved.mimeType.ifBlank { "image/*" }
             val intent = Intent(Intent.ACTION_ATTACH_DATA).apply {
-                setDataAndType(shareUri, media.mimeType.ifBlank { "image/*" })
+                setDataAndType(resolved.uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                putExtra("mimeType", media.mimeType.ifBlank { "image/*" })
+                putExtra("mimeType", mime)
             }
             val chooser = Intent.createChooser(intent, context.getString(R.string.set_as)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -5044,7 +5059,9 @@ class GalleryViewModel(
             val ready = ArrayList<Pair<Uri, String>>(items.size)
             for (item in items) {
                 ensureActive()
-                resolveShareUri(app, item)?.let { uri -> ready += uri to item.mimeType.ifBlank { "*/*" } }
+                resolveShareUri(app, item)?.let { resolved ->
+                    ready += resolved.uri to resolved.mimeType.ifBlank { "*/*" }
+                }
             }
             ensureActive()
             if (ready.isEmpty()) return@launch
@@ -5082,9 +5099,9 @@ class GalleryViewModel(
         }
         viewModelScope.launch {
             _transferProgress.value = TransferProgress(0, items.size)
-            val uris = withContext(Dispatchers.IO) {
+            val resolvedItems = withContext(Dispatchers.IO) {
                 cleanOldShareCache(context)
-                val list = ArrayList<Uri>(items.size)
+                val list = ArrayList<ResolvedShare>(items.size)
                 items.forEachIndexed { index, item ->
                     resolveShareUri(context, item)?.let(list::add)
                     _transferProgress.value = TransferProgress(index + 1, items.size)
@@ -5092,13 +5109,14 @@ class GalleryViewModel(
                 list
             }
             _transferProgress.value = null
-            if (uris.size < items.size) toast(R.string.share_prepare_failed)
-            if (uris.isEmpty()) return@launch
+            if (resolvedItems.size < items.size) toast(R.string.share_prepare_failed)
+            if (resolvedItems.isEmpty()) return@launch
+            val uris = ArrayList(resolvedItems.map { it.uri })
             val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                type = "*/*"
+                type = dev.ander.alexet.data.ShareCache.commonMimeType(resolvedItems.map { it.mimeType })
                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
                 if (uris.isNotEmpty()) {
-                    val clip = android.content.ClipData.newRawUri("Media", uris.first())
+                    val clip = android.content.ClipData.newRawUri(resolvedItems.first().displayName, uris.first())
                     for (i in 1 until uris.size) {
                         clip.addItem(android.content.ClipData.Item(uris[i]))
                     }

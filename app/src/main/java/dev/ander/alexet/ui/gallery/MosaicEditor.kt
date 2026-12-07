@@ -67,6 +67,7 @@ import dev.ander.alexet.data.MosaicRenderer
 import dev.ander.alexet.data.MosaicSnap
 import dev.ander.alexet.data.MosaicSource
 import dev.ander.alexet.ui.theme.AlexetTheme
+import dev.ander.alexet.ui.theme.SystemBarAppearance
 import dev.ander.alexet.ui.theme.tabular
 import java.io.File
 import kotlin.math.max
@@ -85,6 +86,8 @@ fun MosaicEditorPane(
     onCancel: () -> Unit,
     onDone: (List<MosaicPiece>) -> Unit,
 ) {
+    // Also force light icons on the underlying Activity window while the fullscreen Dialog is shown.
+    SystemBarAppearance(darkBackground = true)
     Dialog(
         onDismissRequest = { if (!saving) onCancel() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),

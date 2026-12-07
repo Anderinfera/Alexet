@@ -157,6 +157,7 @@ import com.google.accompanist.permissions.rememberMultiplePermissionsState
 import com.google.accompanist.permissions.shouldShowRationale
 import android.app.Activity
 import android.provider.DocumentsContract
+import android.view.WindowManager
 import dev.ander.alexet.R
 import android.os.Build
 import dev.ander.alexet.data.Album
@@ -676,6 +677,30 @@ fun GalleryApp(
     var pendingStickerUri by remember { mutableStateOf<Uri?>(null) }
     var showSetPrivateDialog by rememberSaveable { mutableStateOf(false) }
     var albumToDecrypt by remember { mutableStateOf<Album?>(null) }
+    val unlockedVaultPaths by SecureFolderManager.unlockedFolderPaths.collectAsStateWithLifecycle()
+    val protectRecents = unlockedVaultPaths.isNotEmpty() ||
+        uiState.viewerMedia?.isEncrypted == true ||
+        uiState.editingMedia?.isEncrypted == true ||
+        uiState.editingVideoList?.any { it.isEncrypted } == true
+    DisposableEffect(context, protectRecents) {
+        val activity = context.findActivity()
+        if (activity != null && protectRecents) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                activity.setRecentsScreenshotEnabled(false)
+            } else {
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+        onDispose {
+            if (activity != null && protectRecents) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    activity.setRecentsScreenshotEnabled(true)
+                } else {
+                    activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+        }
+    }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         // Private folders lock a minute after the app leaves the screen, not at once: turning the
@@ -1609,7 +1634,6 @@ fun GalleryApp(
     var lastViewerList by remember { mutableStateOf<List<GalleryMedia>>(emptyList()) }
     // Kept while the viewer fades out, like its list.
     var lastViewerAsPlayer by remember { mutableStateOf(false) }
-    val unlockedVaultPaths by SecureFolderManager.unlockedFolderPaths.collectAsStateWithLifecycle()
     LaunchedEffect(unlockedVaultPaths) {
         fun isLockedEncrypted(item: GalleryMedia): Boolean {
             if (!item.isEncrypted) return false

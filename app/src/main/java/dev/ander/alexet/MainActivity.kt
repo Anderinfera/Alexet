@@ -65,11 +65,18 @@ class MainActivity : FragmentActivity() {
         )
         // Recreated (rotation, fold, process restore) or reopened from Recents: the edit / view
         // intent that started the task was already handled; replaying it reopened the editor.
-        val replayed = savedInstanceState != null ||
-            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 ||
-            wasHandledInThisTask(intent)
-        Log.event("Lifecycle") { "onCreate task=$taskId restored=${savedInstanceState != null} intent=${intent.action} ${intent.data} replayed=$replayed" }
-        if (!replayed) handleIncoming(intent)
+        val caller = callerId()
+        val replayed = IncomingIntentGuard.isReplayedOnCreate(
+            hasSavedInstanceState = savedInstanceState != null,
+            intentFlags = intent.flags,
+            taskId = taskId,
+            action = intent.action,
+            dataUri = intent.data?.toString(),
+            caller = caller,
+            handledKeys = handledKeys(),
+        )
+        Log.event("Lifecycle") { "onCreate task=$taskId restored=${savedInstanceState != null} intent=${intent.action} ${intent.data} caller=$caller replayed=$replayed" }
+        if (!replayed) handleIncoming(intent, rememberForTask = true, caller = caller)
         setContent {
             AlexetTheme {
                 GalleryApp(
@@ -90,6 +97,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         frameMonitor?.stop()
+        if (isFinishing && isTaskRoot) {
+            forgetHandledForTask(taskId)
+        }
         super.onDestroy()
     }
 
@@ -153,7 +163,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         Log.event("Lifecycle") { "onNewIntent ${intent.action} ${intent.data}" }
         setIntent(intent)
-        handleIncoming(intent)
+        handleIncoming(intent, rememberForTask = false)
     }
 
     /** Snapshot of the visible spans, checked once the screenshot's capture time is known. */
@@ -166,20 +176,11 @@ class MainActivity : FragmentActivity() {
         return { time -> spans.any { time in it } }
     }
 
-    /**
-     * The system keeps the intent that created the task and recreates the activity with it after
-     * the process died (app update, low memory), even from the launcher icon and without saved
-     * state. Handled intents are remembered per task on disk, so an old "Edit" is not replayed.
-     * A new "Edit" either starts a new task (other id) or arrives through onNewIntent.
-     */
-    private fun handledKey(intent: Intent): String? {
-        if (intent.action != Intent.ACTION_EDIT && intent.action != Intent.ACTION_VIEW && intent.data == null) return null
-        return "$taskId|${intent.action}|${intent.data}"
-    }
-
-    private fun wasHandledInThisTask(intent: Intent): Boolean {
-        val key = handledKey(intent) ?: return false
-        return key in handledKeys()
+    private fun callerId(): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            launchedFromPackage?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return referrer?.host?.takeIf { it.isNotBlank() } ?: referrer?.toString()?.takeIf { it.isNotBlank() }
     }
 
     /**
@@ -192,19 +193,31 @@ class MainActivity : FragmentActivity() {
         return prefs.getStringSet(HANDLED_KEYS, emptySet()).orEmpty().toList() // older versions
     }
 
-    private fun rememberHandled(intent: Intent) {
-        val key = handledKey(intent) ?: return
-        val kept = handledKeys().filter { it != key }.takeLast(HANDLED_MAX - 1)
+    private fun rememberHandled(intent: Intent, caller: String?) {
+        val key = IncomingIntentGuard.handledKey(taskId, intent.action, intent.data?.toString(), caller) ?: return
+        val updated = IncomingIntentGuard.recordKey(handledKeys(), key, HANDLED_MAX)
         getSharedPreferences(HANDLED_PREFS, MODE_PRIVATE).edit()
-            .putString(HANDLED_LIST, (kept + key).joinToString("\n"))
+            .putString(HANDLED_LIST, updated.joinToString("\n"))
             .remove(HANDLED_KEYS)
             .apply()
     }
 
-    private fun handleIncoming(intent: Intent?) {
+    private fun forgetHandledForTask(taskId: Int) {
+        val existing = handledKeys()
+        val updated = IncomingIntentGuard.forgetTask(existing, taskId)
+        if (updated.size == existing.size) return
+        getSharedPreferences(HANDLED_PREFS, MODE_PRIVATE).edit()
+            .putString(HANDLED_LIST, updated.joinToString("\n"))
+            .remove(HANDLED_KEYS)
+            .apply()
+    }
+
+    private fun handleIncoming(intent: Intent?, rememberForTask: Boolean, caller: String? = null) {
         if (intent == null) return
-        Log.event("Intent") { "handle ${intent.action} ${intent.data} flags=0x${Integer.toHexString(intent.flags)}" }
-        rememberHandled(intent)
+        Log.event("Intent") { "handle ${intent.action} ${intent.data} flags=0x${Integer.toHexString(intent.flags)} remember=$rememberForTask" }
+        // Only task-root intents delivered to onCreate are remembered; onNewIntent deliveries
+        // are never replayed by the system as a task's baseIntent.
+        if (rememberForTask) rememberHandled(intent, caller)
         when {
             // A finished quick edit's notification: the gallery at the file's folder.
             intent.action == dev.ander.alexet.integration.ExportService.ACTION_SHOW_FOLDER -> {
@@ -244,5 +257,59 @@ class MainActivity : FragmentActivity() {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         window.attributes = params
+    }
+}
+
+/**
+ * Pure replay-detection logic for [MainActivity] incoming task-root intents (`ACTION_EDIT` / `ACTION_VIEW`).
+ *
+ * The system keeps the intent that created a task and can recreate the root activity with it after
+ * process death (LMK / app update), even from Recents or the launcher icon without saved state.
+ * Only `onCreate` task-root intents are recorded, and keys for a task are cleared when the root
+ * activity finishes cleanly (`isFinishing && isTaskRoot`), so reopening the same URI from another
+ * app or widget in a reused `singleTask` task is not falsely dropped.
+ */
+internal object IncomingIntentGuard {
+    fun baseKey(taskId: Int, action: String?, dataUri: String?): String? {
+        if (action != Intent.ACTION_EDIT && action != Intent.ACTION_VIEW && dataUri == null) return null
+        return "$taskId|${action.orEmpty()}|${dataUri.orEmpty()}"
+    }
+
+    fun handledKey(
+        taskId: Int,
+        action: String?,
+        dataUri: String?,
+        caller: String?,
+    ): String? {
+        val base = baseKey(taskId, action, dataUri) ?: return null
+        val cleanCaller = caller?.trim().orEmpty()
+        return if (cleanCaller.isEmpty()) base else "$base|$cleanCaller"
+    }
+
+    fun isReplayedOnCreate(
+        hasSavedInstanceState: Boolean,
+        intentFlags: Int,
+        taskId: Int,
+        action: String?,
+        dataUri: String?,
+        caller: String?,
+        handledKeys: Collection<String>,
+    ): Boolean {
+        if (hasSavedInstanceState) return true
+        if ((intentFlags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return true
+        val base = baseKey(taskId, action, dataUri) ?: return false
+        val cleanCaller = caller?.trim().orEmpty()
+        if (cleanCaller.isEmpty()) {
+            return handledKeys.any { it == base || it.startsWith("$base|") }
+        }
+        return "$base|$cleanCaller" in handledKeys || base in handledKeys
+    }
+
+    fun recordKey(existing: List<String>, key: String, maxEntries: Int = HANDLED_MAX): List<String> =
+        existing.filter { it != key }.takeLast((maxEntries - 1).coerceAtLeast(0)) + key
+
+    fun forgetTask(existing: List<String>, taskId: Int): List<String> {
+        val prefix = "$taskId|"
+        return existing.filterNot { it.startsWith(prefix) }
     }
 }

@@ -759,8 +759,9 @@ private fun ColorsEditor(
                         s.copy(customColors = colors.take(AiEffectStyle.MAX_COLORS))
                     }
                 },
-                onOpenEyedropper = {},
+                onOpenEyedropper = null,
                 onClose = { editing = null },
+                shape = RoundedCornerShape(28.dp),
             )
         }
     }

@@ -48,11 +48,15 @@ class AlexetApplication : Application(), SingletonImageLoader.Factory {
         // The settings file is read and parsed here, off the main thread, while the activity is
         // being set up: the screen's first use then finds it ready (it was read on the main thread).
         Thread({ runCatching { dev.ander.alexet.data.AppGraph.settings(this) } }, "SettingsWarmup").start()
-        // Decoded private images must not outlive a lock in the image memory cache.
+        // Decoded private images must not outlive a lock in the image memory cache or share cache.
         SecureFolderManager.onLocked = {
             if (imageLoaderCreated) {
                 runCatching { coil3.SingletonImageLoader.get(this).memoryCache?.clear() }
             }
+            dev.ander.alexet.data.ShareCache.purgePrivateAsync(
+                this,
+                dev.ander.alexet.data.ShareCache.PRIVATE_LOCK_GRACE_MS,
+            )
         }
         // Debug log: keep the last minutes on disk when the app crashes (read on the next "Create log").
         val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -114,6 +118,12 @@ class AlexetApplication : Application(), SingletonImageLoader.Factory {
             runCatching { ImageEditEngine.clearCaches() }
                 .onFailure { e -> Log.w(TAG, "Failed to clear ImageEditEngine caches on trim", e) }
             runCatching { dev.ander.alexet.ui.gallery.BackgroundBitmaps.trimHidden() }
+            if (SecureFolderManager.unlockedFolderPaths.value.isEmpty()) {
+                dev.ander.alexet.data.ShareCache.purgePrivateAsync(
+                    this,
+                    dev.ander.alexet.data.ShareCache.PRIVATE_LOCK_GRACE_MS,
+                )
+            }
         }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             if (imageLoaderCreated) {

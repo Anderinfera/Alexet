@@ -41,6 +41,7 @@ object StartupRecovery {
             runCatching { restoreInterruptedOverwrites(app) }.onFailure { AppLog.e(TAG, "Overwrite recovery failed", it) }
             runCatching { deleteLeftoverPartials(app) }.onFailure { AppLog.e(TAG, "Partial cleanup failed", it) }
             runCatching { SecureFolderManager.cleanUpInterrupted() }.onFailure { AppLog.e(TAG, "Private folder cleanup failed", it) }
+            runCatching { ShareCache.purgePrivate(app, olderThanMs = 0L) }.onFailure { AppLog.e(TAG, "Private share cache cleanup failed", it) }
             runCatching { deleteExportTemps(app) }.onFailure { AppLog.e(TAG, "Export temp cleanup failed", it) }
         }
     }
