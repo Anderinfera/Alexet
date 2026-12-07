@@ -142,24 +142,7 @@ fun MosaicEditorPane(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val (w, h, factor) = MosaicRenderer.outputSize(pieces)
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.surfaceContainerHigh,
-                            ) {
-                                Text(
-                                    text = if (factor < 1f) {
-                                        stringResource(R.string.mosaic_size_reduced, w, h)
-                                    } else {
-                                        stringResource(R.string.mosaic_size, w, h)
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                    color = colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
+                            MosaicOutputSizeBadge(pieces = pieces)
                         }
 
                         Button(
@@ -266,6 +249,16 @@ fun MosaicEditorPane(
                                             }
                                             selected = index
                                             val start = pieces[index]
+                                            val otherCount = (pieces.size - 1).coerceAtLeast(0)
+                                            val xs = ArrayList<Pair<Float, Float>>(otherCount)
+                                            val ys = ArrayList<Pair<Float, Float>>(otherCount)
+                                            for (i in pieces.indices) {
+                                                if (i != index) {
+                                                    val other = pieces[i]
+                                                    xs.add(other.x to other.right)
+                                                    ys.add(other.y to other.bottom)
+                                                }
+                                            }
                                             var total = Offset.Zero
                                             while (true) {
                                                 val event = awaitPointerEvent()
@@ -273,9 +266,6 @@ fun MosaicEditorPane(
                                                 if (!change.pressed) break
                                                 total += change.positionChange() / s
                                                 change.consume()
-                                                val others = pieces.filterIndexed { i, _ -> i != index }
-                                                val xs = others.map { it.x to it.right }
-                                                val ys = others.map { it.y to it.bottom }
                                                 pieces[index] = if (handle) {
                                                     resized(start, total, xs, ys, latestSnap)
                                                 } else {
@@ -348,6 +338,30 @@ fun MosaicEditorPane(
                 }
             }
         }
+    }
+}
+
+/** Isolated composable so outputSize recalculates and recomposes only this badge during drags. */
+@Composable
+private fun MosaicOutputSizeBadge(pieces: List<MosaicPiece>) {
+    val colors = MaterialTheme.colorScheme
+    val (w, h, factor) = MosaicRenderer.outputSize(pieces)
+    Surface(
+        shape = CircleShape,
+        color = colors.surfaceContainerHigh,
+    ) {
+        Text(
+            text = if (factor < 1f) {
+                stringResource(R.string.mosaic_size_reduced, w, h)
+            } else {
+                stringResource(R.string.mosaic_size, w, h)
+            },
+            style = MaterialTheme.typography.labelSmall.tabular(),
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
     }
 }
 

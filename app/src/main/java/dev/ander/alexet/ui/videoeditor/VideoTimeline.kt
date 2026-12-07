@@ -212,83 +212,18 @@ fun VideoTimeline(
                         .fillMaxHeight(),
                 ) {
                 // 1. Time Ruler (Top Bar)
-                val rulerTickMajor = colors.onSurfaceVariant.copy(alpha = 0.55f)
-                val rulerTickMinor = colors.onSurfaceVariant.copy(alpha = 0.25f)
                 val currentTotalDurationMs by rememberUpdatedState(totalDurationMs)
                 val currentPxPerMs by rememberUpdatedState(pxPerMs)
-                val currentStartMarginPx by rememberUpdatedState(startMarginPx)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(24.dp)
-                        .background(colors.surfaceContainerLow)
-                        .pointerInput(state) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                down.consume()
-                                state.isScrubbing = true
-                                try {
-                                    fun scrubTo(x: Float) {
-                                        val clickedMs = ((x - currentStartMarginPx) / currentPxPerMs)
-                                            .toLong()
-                                            .coerceIn(0L, currentTotalDurationMs)
-                                        state.playheadMs = clickedMs
-                                    }
-                                    scrubTo(down.position.x)
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                        if (!change.pressed) break
-                                        change.consume()
-                                        scrubTo(change.position.x)
-                                    }
-                                } finally {
-                                    state.isScrubbing = false
-                                }
-                            }
-                        },
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val secStep = when {
-                            scale > 2.0f -> 1L
-                            scale > 0.8f -> 2L
-                            scale > 0.1f -> 5L
-                            // Hours of video squeezed below the old minimum zoom: a tick a minute.
-                            else -> 60L
-                        }
-                        val majorTickHeight = size.height * 0.45f
-                        val minorTickHeight = size.height * 0.25f
-                        val strokeMajor = 1.dp.toPx()
-                        val strokeMinor = 0.8.dp.toPx()
-                        val colorMajor = rulerTickMajor
-                        val colorMinor = rulerTickMinor
-
-                        var curSec = 0L
-                        while (true) {
-                            val x = startMarginPx + (curSec * 1000L * pxPerMs)
-                            if (x > size.width) break
-
-                            // Major tick
-                            drawLine(
-                                color = colorMajor,
-                                start = Offset(x, size.height - majorTickHeight),
-                                end = Offset(x, size.height),
-                                strokeWidth = strokeMajor,
-                            )
-                            // Minor tick (half step)
-                            val halfX = startMarginPx + (curSec * 1000L + (secStep * 500L)) * pxPerMs
-                            if (halfX <= size.width) {
-                                drawLine(
-                                    color = colorMinor,
-                                    start = Offset(halfX, size.height - minorTickHeight),
-                                    end = Offset(halfX, size.height),
-                                    strokeWidth = strokeMinor,
-                                )
-                            }
-                            curSec += secStep
-                        }
-                    }
-                }
+                TimelineRuler(
+                    state = state,
+                    totalDurationMs = totalDurationMs,
+                    scale = scale,
+                    pxPerMs = pxPerMs,
+                    startMarginPx = startMarginPx,
+                    backgroundColor = colors.surfaceContainerLow,
+                    tickMajorColor = colors.onSurfaceVariant.copy(alpha = 0.55f),
+                    tickMinorColor = colors.onSurfaceVariant.copy(alpha = 0.25f),
+                )
 
                 // 2. Track V1: Video Clips (height 60dp, offset 26dp)
                 Box(
@@ -305,8 +240,7 @@ fun VideoTimeline(
                         val clipLeftDp = startMarginDp + with(density) { clipLeftPx.toDp() }
 
                         var initialDragStartMs by remember(clip.id) { mutableLongStateOf(0L) }
-                        var initialTrimStartMs by remember(clip.id) { mutableLongStateOf(0L) }
-                        var initialTrimEndMs by remember(clip.id) { mutableLongStateOf(0L) }
+                        val trimScratch = remember(clip.id) { TrimDragScratch() }
 
                         Box(
                             modifier = Modifier
@@ -389,12 +323,104 @@ fun VideoTimeline(
                         }
 
                         // Trim handles: thin ones on the edges, bigger ones outside when selected.
-                        val clipEndMs = clip.timelineStartMs + clip.trimmedDurationMs
-                        val otherClips = project.clips.filter { it.id != clip.id }
-                            .map { it.timelineStartMs to it.timelineStartMs + it.trimmedDurationMs }
-                        val currentClip by rememberUpdatedState(clip)
-                        var fixedRightMs by remember(clip.id) { mutableLongStateOf(0L) }
-                        var prevEndMs by remember(clip.id) { mutableLongStateOf(0L) }
+                        val currentClipState = rememberUpdatedState(clip)
+                        val startRoom = if (isSelected) {
+                            EdgeRoom(
+                                canGrow = clip.startTrimMs > 0L && clip.timelineStartMs > 0L,
+                                roomPx = roomBeforeItems(
+                                    edgeMs = clip.timelineStartMs,
+                                    selfId = clip.id,
+                                    items = project.clips,
+                                    pxPerMs = pxPerMs,
+                                    idOf = { it.id },
+                                    startOf = { it.timelineStartMs },
+                                    endOf = { it.timelineStartMs + it.trimmedDurationMs },
+                                ),
+                            )
+                        } else {
+                            EmptyEdgeRoom
+                        }
+                        val endRoom = if (isSelected) {
+                            val clipEndMs = clip.timelineStartMs + clip.trimmedDurationMs
+                            EdgeRoom(
+                                canGrow = clip.endTrimMs < clip.sourceDurationMs,
+                                roomPx = roomAfterItems(
+                                    edgeMs = clipEndMs,
+                                    selfId = clip.id,
+                                    items = project.clips,
+                                    pxPerMs = pxPerMs,
+                                    idOf = { it.id },
+                                    startOf = { it.timelineStartMs },
+                                    endOf = { it.timelineStartMs + it.trimmedDurationMs },
+                                ),
+                            )
+                        } else {
+                            EmptyEdgeRoom
+                        }
+                        val clipStartDrag = remember(clip.id, state, pxPerMs) {
+                            EdgeDrag(
+                                onStart = {
+                                    val c = currentClipState.value
+                                    state.isScrubbing = true
+                                    state.project.clips.indexOfFirst { it.id == c.id }
+                                        .takeIf { it >= 0 }?.let { state.selectClip(it) }
+                                    trimScratch.startTrimMs = c.startTrimMs
+                                    trimScratch.fixedRightMs = c.timelineStartMs + c.trimmedDurationMs
+                                    var prevEnd = 0L
+                                    val clips = state.project.clips
+                                    for (i in clips.indices) {
+                                        val other = clips[i]
+                                        if (other.id != c.id) {
+                                            val end = other.timelineStartMs + other.trimmedDurationMs
+                                            if (end <= c.timelineStartMs && end > prevEnd) prevEnd = end
+                                        }
+                                    }
+                                    trimScratch.prevEndMs = prevEnd
+                                },
+                                onDrag = { dragAmount ->
+                                    val c = currentClipState.value
+                                    val deltaMs = (dragAmount / pxPerMs * c.speed).toLong()
+                                    val maxDurationTimeline = (trimScratch.fixedRightMs - trimScratch.prevEndMs).coerceAtLeast(0L)
+                                    val minStart = (c.endTrimMs - (maxDurationTimeline * c.speed).toLong()).coerceAtLeast(0L)
+                                    val maxStart = (c.endTrimMs - 150L).coerceAtLeast(minStart)
+                                    trimScratch.startTrimMs = (trimScratch.startTrimMs + deltaMs).coerceIn(minStart, maxStart)
+                                    val newTrimmedDur = ((c.endTrimMs - trimScratch.startTrimMs) / c.speed).toLong()
+                                    val newTimelineStart = (trimScratch.fixedRightMs - newTrimmedDur).coerceAtLeast(trimScratch.prevEndMs)
+                                    state.updateClipTrim(c.id, trimScratch.startTrimMs, c.endTrimMs, newTimelineStart)
+                                    val actualStart = state.project.clips.find { it.id == c.id }?.timelineStartMs ?: newTimelineStart
+                                    state.playheadMs = actualStart
+                                },
+                                // The gesture is over: the next one is a new undo step and starts from where the item is.
+                                onEnd = {
+                                    state.isScrubbing = false
+                                    state.endGesture()
+                                },
+                            )
+                        }
+                        val clipEndDrag = remember(clip.id, state, pxPerMs) {
+                            EdgeDrag(
+                                onStart = {
+                                    val c = currentClipState.value
+                                    state.isScrubbing = true
+                                    state.project.clips.indexOfFirst { it.id == c.id }
+                                        .takeIf { it >= 0 }?.let { state.selectClip(it) }
+                                    trimScratch.endTrimMs = c.endTrimMs
+                                },
+                                onDrag = { dragAmount ->
+                                    val c = currentClipState.value
+                                    val deltaMs = (dragAmount / pxPerMs * c.speed).toLong()
+                                    val minEnd = (c.startTrimMs + 150L).coerceAtMost(c.sourceDurationMs)
+                                    trimScratch.endTrimMs = (trimScratch.endTrimMs + deltaMs).coerceIn(minEnd, c.sourceDurationMs)
+                                    state.updateClipTrim(c.id, c.startTrimMs, trimScratch.endTrimMs)
+                                    val currentTrimmed = ((trimScratch.endTrimMs - c.startTrimMs) / c.speed).toLong()
+                                    state.playheadMs = (c.timelineStartMs + currentTrimmed - 1L).coerceAtLeast(c.timelineStartMs)
+                                },
+                                onEnd = {
+                                    state.isScrubbing = false
+                                    state.endGesture()
+                                },
+                            )
+                        }
                         EdgeHandles(
                             itemId = clip.id,
                             pxPerMs = pxPerMs,
@@ -404,68 +430,10 @@ fun VideoTimeline(
                             color = accent,
                             innerWidth = 5.dp,
                             // More of the video before its start, and room on the timeline for it.
-                            startRoom = EdgeRoom(
-                                canGrow = clip.startTrimMs > 0L && clip.timelineStartMs > 0L,
-                                roomPx = roomBefore(clip.timelineStartMs, otherClips, pxPerMs),
-                            ),
-                            endRoom = EdgeRoom(
-                                canGrow = clip.endTrimMs < clip.sourceDurationMs,
-                                roomPx = roomAfter(clipEndMs, otherClips, pxPerMs),
-                            ),
-                            startDrag = EdgeDrag(
-                                onStart = {
-                                    val c = currentClip
-                                    state.isScrubbing = true
-                                    state.project.clips.indexOfFirst { it.id == c.id }
-                                        .takeIf { it >= 0 }?.let { state.selectClip(it) }
-                                    initialTrimStartMs = c.startTrimMs
-                                    fixedRightMs = c.timelineStartMs + c.trimmedDurationMs
-                                    prevEndMs = state.project.clips
-                                        .filter { it.id != c.id && (it.timelineStartMs + it.trimmedDurationMs) <= c.timelineStartMs }
-                                        .maxOfOrNull { it.timelineStartMs + it.trimmedDurationMs }
-                                        ?: 0L
-                                },
-                                onDrag = { dragAmount ->
-                                    val c = currentClip
-                                    val deltaMs = (dragAmount / pxPerMs * c.speed).toLong()
-                                    val maxDurationTimeline = (fixedRightMs - prevEndMs).coerceAtLeast(0L)
-                                    val minStart = (c.endTrimMs - (maxDurationTimeline * c.speed).toLong()).coerceAtLeast(0L)
-                                    val maxStart = (c.endTrimMs - 150L).coerceAtLeast(minStart)
-                                    initialTrimStartMs = (initialTrimStartMs + deltaMs).coerceIn(minStart, maxStart)
-                                    val newTrimmedDur = ((c.endTrimMs - initialTrimStartMs) / c.speed).toLong()
-                                    val newTimelineStart = (fixedRightMs - newTrimmedDur).coerceAtLeast(prevEndMs)
-                                    state.updateClipTrim(c.id, initialTrimStartMs, c.endTrimMs, newTimelineStart)
-                                    val actualStart = state.project.clips.find { it.id == c.id }?.timelineStartMs ?: newTimelineStart
-                                    state.playheadMs = actualStart
-                                },
-                                // The gesture is over: the next one is a new undo step and starts from where the item is.
-                                onEnd = {
-                                    state.isScrubbing = false
-                                    state.endGesture()
-                                },
-                            ),
-                            endDrag = EdgeDrag(
-                                onStart = {
-                                    val c = currentClip
-                                    state.isScrubbing = true
-                                    state.project.clips.indexOfFirst { it.id == c.id }
-                                        .takeIf { it >= 0 }?.let { state.selectClip(it) }
-                                    initialTrimEndMs = c.endTrimMs
-                                },
-                                onDrag = { dragAmount ->
-                                    val c = currentClip
-                                    val deltaMs = (dragAmount / pxPerMs * c.speed).toLong()
-                                    val minEnd = (c.startTrimMs + 150L).coerceAtMost(c.sourceDurationMs)
-                                    initialTrimEndMs = (initialTrimEndMs + deltaMs).coerceIn(minEnd, c.sourceDurationMs)
-                                    state.updateClipTrim(c.id, c.startTrimMs, initialTrimEndMs)
-                                    val currentTrimmed = ((initialTrimEndMs - c.startTrimMs) / c.speed).toLong()
-                                    state.playheadMs = (c.timelineStartMs + currentTrimmed - 1L).coerceAtLeast(c.timelineStartMs)
-                                },
-                                onEnd = {
-                                    state.isScrubbing = false
-                                    state.endGesture()
-                                },
-                            ),
+                            startRoom = startRoom,
+                            endRoom = endRoom,
+                            startDrag = clipStartDrag,
+                            endDrag = clipEndDrag,
                         )
                     }
                 }
@@ -484,8 +452,7 @@ fun VideoTimeline(
                         val audioWidthDp = with(density) { audioWidthPx.toDp() }
                         val audioLeftDp = startMarginDp + with(density) { audioLeftPx.toDp() }
 
-                        var initialAudioStartTrim by remember(audio.id) { mutableLongStateOf(0L) }
-                        var initialAudioEndTrim by remember(audio.id) { mutableLongStateOf(0L) }
+                        val audioScratch = remember(audio.id) { TrimDragScratch() }
 
                         Row(
                             modifier = Modifier
@@ -528,11 +495,80 @@ fun VideoTimeline(
                             )
                         }
 
-                        val audioEndMs = audio.timelineStartMs + audio.trimmedDurationMs
-                        val otherAudio = project.audioTracks.filter { it.id != audio.id }
-                            .map { it.timelineStartMs to it.timelineStartMs + it.trimmedDurationMs }
-                        val currentAudio by rememberUpdatedState(audio)
-                        var audioFixedRightMs by remember(audio.id) { mutableLongStateOf(0L) }
+                        val currentAudioState = rememberUpdatedState(audio)
+                        val audioStartRoom = if (isSelected) {
+                            EdgeRoom(
+                                canGrow = audio.startTrimMs > 0L && audio.timelineStartMs > 0L,
+                                roomPx = roomBeforeItems(
+                                    edgeMs = audio.timelineStartMs,
+                                    selfId = audio.id,
+                                    items = project.audioTracks,
+                                    pxPerMs = pxPerMs,
+                                    idOf = { it.id },
+                                    startOf = { it.timelineStartMs },
+                                    endOf = { it.timelineStartMs + it.trimmedDurationMs },
+                                ),
+                            )
+                        } else {
+                            EmptyEdgeRoom
+                        }
+                        val audioEndRoom = if (isSelected) {
+                            val audioEndMs = audio.timelineStartMs + audio.trimmedDurationMs
+                            EdgeRoom(
+                                canGrow = audio.endTrimMs < audio.sourceDurationMs,
+                                roomPx = roomAfterItems(
+                                    edgeMs = audioEndMs,
+                                    selfId = audio.id,
+                                    items = project.audioTracks,
+                                    pxPerMs = pxPerMs,
+                                    idOf = { it.id },
+                                    startOf = { it.timelineStartMs },
+                                    endOf = { it.timelineStartMs + it.trimmedDurationMs },
+                                ),
+                            )
+                        } else {
+                            EmptyEdgeRoom
+                        }
+                        val audioStartDrag = remember(audio.id, state, pxPerMs) {
+                            // The left edge trims the start and keeps the end where it is (as video clips do).
+                            EdgeDrag(
+                                onStart = {
+                                    val a = currentAudioState.value
+                                    state.selectAudio(a.id)
+                                    audioScratch.startTrimMs = a.startTrimMs
+                                    audioScratch.fixedRightMs = a.timelineStartMs + a.trimmedDurationMs
+                                },
+                                onDrag = { dragAmount ->
+                                    val a = currentAudioState.value
+                                    val deltaMs = (dragAmount / pxPerMs).toLong()
+                                    // Not past the start of the timeline: the end stays put.
+                                    val minStart = (a.endTrimMs - audioScratch.fixedRightMs).coerceAtLeast(0L)
+                                    val maxStart = (a.endTrimMs - 150L).coerceAtLeast(minStart)
+                                    audioScratch.startTrimMs = (audioScratch.startTrimMs + deltaMs).coerceIn(minStart, maxStart)
+                                    val newTimelineStart = (audioScratch.fixedRightMs - (a.endTrimMs - audioScratch.startTrimMs)).coerceAtLeast(0L)
+                                    state.updateAudioDuration(a.id, audioScratch.startTrimMs, a.endTrimMs, newTimelineStart)
+                                },
+                                // The gesture is over: the next one is a new undo step and starts from where the item is.
+                                onEnd = { state.endGesture() },
+                            )
+                        }
+                        val audioEndDrag = remember(audio.id, state, pxPerMs) {
+                            EdgeDrag(
+                                onStart = {
+                                    val a = currentAudioState.value
+                                    state.selectAudio(a.id)
+                                    audioScratch.endTrimMs = a.endTrimMs
+                                },
+                                onDrag = { dragAmount ->
+                                    val a = currentAudioState.value
+                                    val deltaMs = (dragAmount / pxPerMs).toLong()
+                                    val minEnd = (a.startTrimMs + 150L).coerceAtMost(a.sourceDurationMs)
+                                    audioScratch.endTrimMs = (audioScratch.endTrimMs + deltaMs).coerceIn(minEnd, maxOf(minEnd, a.sourceDurationMs))
+                                    state.updateAudioDuration(a.id, a.startTrimMs, audioScratch.endTrimMs)
+                                },
+                                onEnd = { state.endGesture() },
+                            )
+                        }
                         EdgeHandles(
                             itemId = audio.id,
                             pxPerMs = pxPerMs,
@@ -541,50 +577,10 @@ fun VideoTimeline(
                             selected = isSelected,
                             color = accent,
                             innerWidth = 7.dp,
-                            startRoom = EdgeRoom(
-                                canGrow = audio.startTrimMs > 0L && audio.timelineStartMs > 0L,
-                                roomPx = roomBefore(audio.timelineStartMs, otherAudio, pxPerMs),
-                            ),
-                            endRoom = EdgeRoom(
-                                canGrow = audio.endTrimMs < audio.sourceDurationMs,
-                                roomPx = roomAfter(audioEndMs, otherAudio, pxPerMs),
-                            ),
-                            // The left edge trims the start and keeps the end where it is (as video clips do).
-                            startDrag = EdgeDrag(
-                                onStart = {
-                                    val a = currentAudio
-                                    state.selectAudio(a.id)
-                                    initialAudioStartTrim = a.startTrimMs
-                                    audioFixedRightMs = a.timelineStartMs + a.trimmedDurationMs
-                                },
-                                onDrag = { dragAmount ->
-                                    val a = currentAudio
-                                    val deltaMs = (dragAmount / pxPerMs).toLong()
-                                    // Not past the start of the timeline: the end stays put.
-                                    val minStart = (a.endTrimMs - audioFixedRightMs).coerceAtLeast(0L)
-                                    val maxStart = (a.endTrimMs - 150L).coerceAtLeast(minStart)
-                                    initialAudioStartTrim = (initialAudioStartTrim + deltaMs).coerceIn(minStart, maxStart)
-                                    val newTimelineStart = (audioFixedRightMs - (a.endTrimMs - initialAudioStartTrim)).coerceAtLeast(0L)
-                                    state.updateAudioDuration(a.id, initialAudioStartTrim, a.endTrimMs, newTimelineStart)
-                                },
-                                // The gesture is over: the next one is a new undo step and starts from where the item is.
-                                onEnd = { state.endGesture() },
-                            ),
-                            endDrag = EdgeDrag(
-                                onStart = {
-                                    val a = currentAudio
-                                    state.selectAudio(a.id)
-                                    initialAudioEndTrim = a.endTrimMs
-                                },
-                                onDrag = { dragAmount ->
-                                    val a = currentAudio
-                                    val deltaMs = (dragAmount / pxPerMs).toLong()
-                                    val minEnd = (a.startTrimMs + 150L).coerceAtMost(a.sourceDurationMs)
-                                    initialAudioEndTrim = (initialAudioEndTrim + deltaMs).coerceIn(minEnd, maxOf(minEnd, a.sourceDurationMs))
-                                    state.updateAudioDuration(a.id, a.startTrimMs, initialAudioEndTrim)
-                                },
-                                onEnd = { state.endGesture() },
-                            ),
+                            startRoom = audioStartRoom,
+                            endRoom = audioEndRoom,
+                            startDrag = audioStartDrag,
+                            endDrag = audioEndDrag,
                         )
                     }
                 }
@@ -646,8 +642,53 @@ fun VideoTimeline(
                             )
                         }
 
-                        val otherTexts = project.textOverlays.filter { it.id != textOverlay.id }
-                            .map { it.startTimelineMs to it.endTimelineMs }
+                        val textStartRoom = if (isSelected) {
+                            EdgeRoom(
+                                canGrow = textOverlay.startTimelineMs > 0L,
+                                roomPx = roomBeforeItems(
+                                    edgeMs = textOverlay.startTimelineMs,
+                                    selfId = textOverlay.id,
+                                    items = project.textOverlays,
+                                    pxPerMs = pxPerMs,
+                                    idOf = { it.id },
+                                    startOf = { it.startTimelineMs },
+                                    endOf = { it.endTimelineMs },
+                                ),
+                            )
+                        } else {
+                            EmptyEdgeRoom
+                        }
+                        val textEndRoom = if (isSelected) {
+                            EdgeRoom(
+                                canGrow = true,
+                                roomPx = roomAfterItems(
+                                    edgeMs = textOverlay.endTimelineMs,
+                                    selfId = textOverlay.id,
+                                    items = project.textOverlays,
+                                    pxPerMs = pxPerMs,
+                                    idOf = { it.id },
+                                    startOf = { it.startTimelineMs },
+                                    endOf = { it.endTimelineMs },
+                                ),
+                            )
+                        } else {
+                            EmptyEdgeRoom
+                        }
+                        val textStartDrag = remember(textOverlay.id, state, pxPerMs) {
+                            EdgeDrag(
+                                onStart = { state.selectText(textOverlay.id) },
+                                onDrag = { dragAmount -> state.updateTextStart(textOverlay.id, (dragAmount / pxPerMs).toLong()) },
+                                // The gesture is over: the next one is a new undo step and starts from where the item is.
+                                onEnd = { state.endGesture() },
+                            )
+                        }
+                        val textEndDrag = remember(textOverlay.id, state, pxPerMs) {
+                            EdgeDrag(
+                                onStart = { state.selectText(textOverlay.id) },
+                                onDrag = { dragAmount -> state.updateTextEnd(textOverlay.id, (dragAmount / pxPerMs).toLong()) },
+                                onEnd = { state.endGesture() },
+                            )
+                        }
                         EdgeHandles(
                             itemId = textOverlay.id,
                             pxPerMs = pxPerMs,
@@ -657,25 +698,10 @@ fun VideoTimeline(
                             color = accent,
                             innerWidth = 7.dp,
                             // A text has no source length: it grows until the start of the timeline.
-                            startRoom = EdgeRoom(
-                                canGrow = textOverlay.startTimelineMs > 0L,
-                                roomPx = roomBefore(textOverlay.startTimelineMs, otherTexts, pxPerMs),
-                            ),
-                            endRoom = EdgeRoom(
-                                canGrow = true,
-                                roomPx = roomAfter(textOverlay.endTimelineMs, otherTexts, pxPerMs),
-                            ),
-                            startDrag = EdgeDrag(
-                                onStart = { state.selectText(textOverlay.id) },
-                                onDrag = { dragAmount -> state.updateTextStart(textOverlay.id, (dragAmount / pxPerMs).toLong()) },
-                                // The gesture is over: the next one is a new undo step and starts from where the item is.
-                                onEnd = { state.endGesture() },
-                            ),
-                            endDrag = EdgeDrag(
-                                onStart = { state.selectText(textOverlay.id) },
-                                onDrag = { dragAmount -> state.updateTextEnd(textOverlay.id, (dragAmount / pxPerMs).toLong()) },
-                                onEnd = { state.endGesture() },
-                            ),
+                            startRoom = textStartRoom,
+                            endRoom = textEndRoom,
+                            startDrag = textStartDrag,
+                            endDrag = textEndDrag,
                         )
                     }
                 }
@@ -737,8 +763,53 @@ fun VideoTimeline(
                             )
                         }
 
-                        val otherImages = project.imageOverlays.filter { it.id != imageOverlay.id }
-                            .map { it.startTimelineMs to it.endTimelineMs }
+                        val imageStartRoom = if (isSelected) {
+                            EdgeRoom(
+                                canGrow = imageOverlay.startTimelineMs > 0L,
+                                roomPx = roomBeforeItems(
+                                    edgeMs = imageOverlay.startTimelineMs,
+                                    selfId = imageOverlay.id,
+                                    items = project.imageOverlays,
+                                    pxPerMs = pxPerMs,
+                                    idOf = { it.id },
+                                    startOf = { it.startTimelineMs },
+                                    endOf = { it.endTimelineMs },
+                                ),
+                            )
+                        } else {
+                            EmptyEdgeRoom
+                        }
+                        val imageEndRoom = if (isSelected) {
+                            EdgeRoom(
+                                canGrow = true,
+                                roomPx = roomAfterItems(
+                                    edgeMs = imageOverlay.endTimelineMs,
+                                    selfId = imageOverlay.id,
+                                    items = project.imageOverlays,
+                                    pxPerMs = pxPerMs,
+                                    idOf = { it.id },
+                                    startOf = { it.startTimelineMs },
+                                    endOf = { it.endTimelineMs },
+                                ),
+                            )
+                        } else {
+                            EmptyEdgeRoom
+                        }
+                        val imageStartDrag = remember(imageOverlay.id, state, pxPerMs) {
+                            EdgeDrag(
+                                onStart = { state.selectImage(imageOverlay.id) },
+                                onDrag = { dragAmount -> state.updateImageStart(imageOverlay.id, (dragAmount / pxPerMs).toLong()) },
+                                // The gesture is over: the next one is a new undo step and starts from where the item is.
+                                onEnd = { state.endGesture() },
+                            )
+                        }
+                        val imageEndDrag = remember(imageOverlay.id, state, pxPerMs) {
+                            EdgeDrag(
+                                onStart = { state.selectImage(imageOverlay.id) },
+                                onDrag = { dragAmount -> state.updateImageEnd(imageOverlay.id, (dragAmount / pxPerMs).toLong()) },
+                                onEnd = { state.endGesture() },
+                            )
+                        }
                         EdgeHandles(
                             itemId = imageOverlay.id,
                             pxPerMs = pxPerMs,
@@ -748,25 +819,10 @@ fun VideoTimeline(
                             color = accent,
                             innerWidth = 7.dp,
                             // A sticker has no source length: it grows until the start of the timeline.
-                            startRoom = EdgeRoom(
-                                canGrow = imageOverlay.startTimelineMs > 0L,
-                                roomPx = roomBefore(imageOverlay.startTimelineMs, otherImages, pxPerMs),
-                            ),
-                            endRoom = EdgeRoom(
-                                canGrow = true,
-                                roomPx = roomAfter(imageOverlay.endTimelineMs, otherImages, pxPerMs),
-                            ),
-                            startDrag = EdgeDrag(
-                                onStart = { state.selectImage(imageOverlay.id) },
-                                onDrag = { dragAmount -> state.updateImageStart(imageOverlay.id, (dragAmount / pxPerMs).toLong()) },
-                                // The gesture is over: the next one is a new undo step and starts from where the item is.
-                                onEnd = { state.endGesture() },
-                            ),
-                            endDrag = EdgeDrag(
-                                onStart = { state.selectImage(imageOverlay.id) },
-                                onDrag = { dragAmount -> state.updateImageEnd(imageOverlay.id, (dragAmount / pxPerMs).toLong()) },
-                                onEnd = { state.endGesture() },
-                            ),
+                            startRoom = imageStartRoom,
+                            endRoom = imageEndRoom,
+                            startDrag = imageStartDrag,
+                            endDrag = imageEndDrag,
                         )
                     }
                 }
@@ -829,18 +885,111 @@ fun VideoTimeline(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         // Inverted Triangle Thumb Marker
+                        val thumbPath = remember { Path() }
                         Canvas(modifier = Modifier.size(14.dp, 11.dp)) {
-                            val path = Path().apply {
-                                moveTo(0f, 0f)
-                                lineTo(size.width, 0f)
-                                lineTo(size.width / 2f, size.height)
-                                close()
-                            }
-                            drawPath(path, playheadColor)
+                            thumbPath.rewind()
+                            thumbPath.moveTo(0f, 0f)
+                            thumbPath.lineTo(size.width, 0f)
+                            thumbPath.lineTo(size.width / 2f, size.height)
+                            thumbPath.close()
+                            drawPath(thumbPath, playheadColor)
                         }
                     }
                 }
             }
+            }
+        }
+    }
+}
+
+private class TrimDragScratch {
+    var startTrimMs: Long = 0L
+    var endTrimMs: Long = 0L
+    var fixedRightMs: Long = 0L
+    var prevEndMs: Long = 0L
+}
+
+@Composable
+private fun TimelineRuler(
+    state: VideoEditorStateHolder,
+    totalDurationMs: Long,
+    scale: Float,
+    pxPerMs: Float,
+    startMarginPx: Float,
+    backgroundColor: Color,
+    tickMajorColor: Color,
+    tickMinorColor: Color,
+) {
+    val currentTotalDurationMs by rememberUpdatedState(totalDurationMs)
+    val currentPxPerMs by rememberUpdatedState(pxPerMs)
+    val currentStartMarginPx by rememberUpdatedState(startMarginPx)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(24.dp)
+            .background(backgroundColor)
+            .pointerInput(state) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    state.isScrubbing = true
+                    try {
+                        fun scrubTo(x: Float) {
+                            val clickedMs = ((x - currentStartMarginPx) / currentPxPerMs)
+                                .toLong()
+                                .coerceIn(0L, currentTotalDurationMs)
+                            state.playheadMs = clickedMs
+                        }
+                        scrubTo(down.position.x)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            scrubTo(change.position.x)
+                        }
+                    } finally {
+                        state.isScrubbing = false
+                    }
+                }
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val secStep = when {
+                scale > 2.0f -> 1L
+                scale > 0.8f -> 2L
+                scale > 0.1f -> 5L
+                // Hours of video squeezed below the old minimum zoom: a tick a minute.
+                else -> 60L
+            }
+            val majorTickHeight = size.height * 0.45f
+            val minorTickHeight = size.height * 0.25f
+            val strokeMajor = 1.dp.toPx()
+            val strokeMinor = 0.8.dp.toPx()
+
+            var curSec = 0L
+            while (true) {
+                val x = startMarginPx + (curSec * 1000L * pxPerMs)
+                if (x > size.width) break
+
+                // Major tick
+                drawLine(
+                    color = tickMajorColor,
+                    start = Offset(x, size.height - majorTickHeight),
+                    end = Offset(x, size.height),
+                    strokeWidth = strokeMajor,
+                )
+                // Minor tick (half step)
+                val halfX = startMarginPx + (curSec * 1000L + (secStep * 500L)) * pxPerMs
+                if (halfX <= size.width) {
+                    drawLine(
+                        color = tickMinorColor,
+                        start = Offset(halfX, size.height - minorTickHeight),
+                        end = Offset(halfX, size.height),
+                        strokeWidth = strokeMinor,
+                    )
+                }
+                curSec += secStep
             }
         }
     }
@@ -864,17 +1013,36 @@ private fun PlayheadTimecode(state: VideoEditorStateHolder, totalDurationMs: Lon
     }
 }
 
-fun formatDurationMs(ms: Long): String {
-    val totalSeconds = ms / 1000
-    val millis = (ms % 1000) / 10
-    val minutes = totalSeconds / 60
-    val seconds = totalSeconds % 60
-    val hours = minutes / 60
-    val remMinutes = minutes % 60
-    return if (hours > 0) {
-        String.format("%02d:%02d:%02d.%02d", hours, remMinutes, seconds, millis)
+private fun StringBuilder.appendTwoDigits(value: Long) {
+    if (value in 0L..99L) {
+        val v = value.toInt()
+        append(('0'.code + v / 10).toChar())
+        append(('0'.code + v % 10).toChar())
     } else {
-        String.format("%02d:%02d.%02d", minutes, seconds, millis)
+        append(value)
+    }
+}
+
+fun formatDurationMs(ms: Long): String {
+    val clamped = ms.coerceAtLeast(0L)
+    val totalSeconds = clamped / 1000L
+    val millis = (clamped % 1000L) / 10L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    val hours = minutes / 60L
+    val remMinutes = minutes % 60L
+    return buildString(if (hours > 0L) 11 else 8) {
+        if (hours > 0L) {
+            appendTwoDigits(hours)
+            append(':')
+            appendTwoDigits(remMinutes)
+        } else {
+            appendTwoDigits(minutes)
+        }
+        append(':')
+        appendTwoDigits(seconds)
+        append('.')
+        appendTwoDigits(millis)
     }
 }
 

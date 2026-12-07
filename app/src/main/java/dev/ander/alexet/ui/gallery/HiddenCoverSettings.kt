@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,6 +75,10 @@ internal fun hiddenCoverStyleName(style: HiddenCoverStyle): Int = when (style) {
 /** Which color a picker dialog is changing. */
 private enum class HiddenCoverColorSlot { PLAIN, A, B, PALETTE_NEW }
 
+private val HiddenCoverStyleRows = HiddenCoverStyle.entries.chunked(4)
+private val HiddenCoverPreviewScrim = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))
+private val HueSpectrumBrush = Brush.horizontalGradient(List(13) { i -> Color.hsv(i * 30f % 360f, 0.8f, 0.9f) })
+
 /**
  * Settings of hidden folders' covers: the style (each tile shows it on a real cover) and its
  * options, with a large preview on top.
@@ -93,6 +98,40 @@ internal fun HiddenCoverSettingsPage(
     var picking by remember { mutableStateOf<HiddenCoverColorSlot?>(null) }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let(onPickImage)
+    }
+
+    // Buffer slider values locally during drag so SharedPreferences, GalleryApp, and the small
+    // style tiles only update on release, while the large preview stays live.
+    var pixels by remember(config.pixels) { mutableIntStateOf(config.pixels) }
+    var blur by remember(config.blur) { mutableIntStateOf(config.blur) }
+    var stripeCount by remember(config.stripeCount) { mutableIntStateOf(config.stripeCount) }
+    var stripeWidth by remember(config.stripeWidth) { mutableIntStateOf(config.stripeWidth) }
+    var checkerCells by remember(config.checkerCells) { mutableIntStateOf(config.checkerCells) }
+    var angle by remember(config.angle) { mutableIntStateOf(config.angle) }
+    var hueFrom by remember(config.hueFrom) { mutableIntStateOf(config.hueFrom) }
+    var hueTo by remember(config.hueTo) { mutableIntStateOf(config.hueTo) }
+    val liveConfig = if (
+        pixels == config.pixels &&
+        blur == config.blur &&
+        stripeCount == config.stripeCount &&
+        stripeWidth == config.stripeWidth &&
+        checkerCells == config.checkerCells &&
+        angle == config.angle &&
+        hueFrom == config.hueFrom &&
+        hueTo == config.hueTo
+    ) {
+        config
+    } else {
+        config.copy(
+            pixels = pixels,
+            blur = blur,
+            stripeCount = stripeCount,
+            stripeWidth = stripeWidth,
+            checkerCells = checkerCells,
+            angle = angle,
+            hueFrom = hueFrom,
+            hueTo = hueTo,
+        )
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -142,14 +181,14 @@ internal fun HiddenCoverSettingsPage(
                                 Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Center).size(48.dp))
                             }
                         } else {
-                            HiddenFolderCover(previewCover, config, Modifier.fillMaxSize())
+                            HiddenFolderCover(previewCover, liveConfig, Modifier.fillMaxSize())
                         }
                         Box(
                             Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))),
+                                .background(HiddenCoverPreviewScrim),
                         )
                         Text(
                             previewAlbum?.name ?: stringResource(R.string.settings_category_folders),
@@ -182,7 +221,7 @@ internal fun HiddenCoverSettingsPage(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        HiddenCoverStyle.entries.chunked(4).forEach { row ->
+                        HiddenCoverStyleRows.forEach { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { style ->
                                     StyleTile(
@@ -218,16 +257,20 @@ internal fun HiddenCoverSettingsPage(
                             HiddenCoverStyle.OFF -> Unit
                             HiddenCoverStyle.PIXELATE -> IntSlider(
                                 label = stringResource(R.string.hidden_cover_pixels),
-                                value = config.pixels,
+                                value = pixels,
                                 range = HiddenCoverConfig.MIN_PIXELS..HiddenCoverConfig.MAX_PIXELS,
-                                shown = "${config.pixels}×${config.pixels}",
-                            ) { v -> onUpdate { it.copy(pixels = v) } }
+                                shown = "${pixels}×${pixels}",
+                                onChange = { pixels = it },
+                                onFinished = { onUpdate { it.copy(pixels = pixels) } },
+                            )
                             HiddenCoverStyle.BLUR -> IntSlider(
                                 label = stringResource(R.string.hidden_cover_blur_strength),
-                                value = config.blur,
+                                value = blur,
                                 range = HiddenCoverConfig.MIN_BLUR..HiddenCoverConfig.MAX_BLUR,
-                                shown = config.blur.toString(),
-                            ) { v -> onUpdate { it.copy(blur = v) } }
+                                shown = blur.toString(),
+                                onChange = { blur = it },
+                                onFinished = { onUpdate { it.copy(blur = blur) } },
+                            )
                             HiddenCoverStyle.IMAGE -> FilledTonalButton(
                                 onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                                 shape = CircleShape,
@@ -245,34 +288,42 @@ internal fun HiddenCoverSettingsPage(
                                 if (stripes) {
                                     IntSlider(
                                         label = stringResource(R.string.hidden_cover_stripe_count),
-                                        value = config.stripeCount,
+                                        value = stripeCount,
                                         range = HiddenCoverConfig.MIN_STRIPES..HiddenCoverConfig.MAX_STRIPES,
-                                        shown = config.stripeCount.toString(),
-                                    ) { v -> onUpdate { it.copy(stripeCount = v) } }
+                                        shown = stripeCount.toString(),
+                                        onChange = { stripeCount = it },
+                                        onFinished = { onUpdate { it.copy(stripeCount = stripeCount) } },
+                                    )
                                     IntSlider(
                                         label = stringResource(R.string.hidden_cover_stripe_width),
-                                        value = config.stripeWidth,
+                                        value = stripeWidth,
                                         range = HiddenCoverConfig.MIN_STRIPE_WIDTH..HiddenCoverConfig.MAX_STRIPE_WIDTH,
-                                        shown = "${config.stripeWidth}%",
-                                    ) { v -> onUpdate { it.copy(stripeWidth = v) } }
+                                        shown = "${stripeWidth}%",
+                                        onChange = { stripeWidth = it },
+                                        onFinished = { onUpdate { it.copy(stripeWidth = stripeWidth) } },
+                                    )
                                 } else {
                                     // Further right: bigger squares, so fewer along a side.
                                     val min = HiddenCoverConfig.MIN_CELLS
                                     val max = HiddenCoverConfig.MAX_CELLS
                                     IntSlider(
                                         label = stringResource(R.string.hidden_cover_cells),
-                                        value = min + max - config.checkerCells,
+                                        value = min + max - checkerCells,
                                         range = min..max,
-                                        shown = "${config.checkerCells}×${config.checkerCells}",
-                                    ) { v -> onUpdate { it.copy(checkerCells = min + max - v) } }
+                                        shown = "${checkerCells}×${checkerCells}",
+                                        onChange = { v -> checkerCells = min + max - v },
+                                        onFinished = { onUpdate { it.copy(checkerCells = checkerCells) } },
+                                    )
                                 }
                                 IntSlider(
                                     label = stringResource(R.string.hidden_cover_angle),
-                                    value = config.angle,
+                                    value = angle,
                                     range = 0..179,
-                                    shown = if (config.randomOrientation) stringResource(R.string.hidden_cover_random_value) else "${config.angle}°",
+                                    shown = if (config.randomOrientation) stringResource(R.string.hidden_cover_random_value) else "${angle}°",
                                     enabled = !config.randomOrientation,
-                                ) { v -> onUpdate { it.copy(angle = v) } }
+                                    onChange = { angle = it },
+                                    onFinished = { onUpdate { it.copy(angle = angle) } },
+                                )
                                 ColorRow(
                                     stringResource(if (stripes) R.string.hidden_cover_color_stripes else R.string.hidden_cover_color_squares),
                                     config.colorA,
@@ -304,9 +355,17 @@ internal fun HiddenCoverSettingsPage(
                                     )
                                     when (config.colorLimit) {
                                         HiddenCoverColorLimit.NONE -> Unit
-                                        HiddenCoverColorLimit.RANGE -> HueRange(config.hueFrom, config.hueTo) { from, to ->
-                                            onUpdate { it.copy(hueFrom = from, hueTo = to) }
-                                        }
+                                        HiddenCoverColorLimit.RANGE -> HueRange(
+                                            from = hueFrom,
+                                            to = hueTo,
+                                            onChange = { from, to ->
+                                                hueFrom = from
+                                                hueTo = to
+                                            },
+                                            onFinished = {
+                                                onUpdate { it.copy(hueFrom = hueFrom, hueTo = hueTo) }
+                                            },
+                                        )
                                         HiddenCoverColorLimit.PALETTE -> PaletteEditor(
                                             palette = config.palette,
                                             onRemove = { i -> onUpdate { it.copy(palette = it.palette.filterIndexed { j, _ -> j != i }) } },
@@ -422,6 +481,7 @@ private fun IntSlider(
     range: IntRange,
     shown: String,
     enabled: Boolean = true,
+    onFinished: () -> Unit = {},
     onChange: (Int) -> Unit,
 ) {
     Column {
@@ -442,6 +502,7 @@ private fun IntSlider(
         Slider(
             value = value.coerceIn(range).toFloat(),
             onValueChange = { v -> v.roundToInt().takeIf { it != value }?.let(onChange) },
+            onValueChangeFinished = onFinished,
             valueRange = range.first.toFloat()..range.last.toFloat(),
             enabled = enabled,
         )
@@ -485,28 +546,43 @@ private fun ColorSwatch(color: Int, modifier: Modifier = Modifier) {
 
 /** Two hues (from, to) over a hue strip; the strip shows the range random colors come from. */
 @Composable
-private fun HueRange(from: Int, to: Int, onChange: (Int, Int) -> Unit) {
-    val spectrum = remember { List(13) { i -> Color.hsv(i * 30f % 360f, 0.8f, 0.9f) } }
+private fun HueRange(from: Int, to: Int, onChange: (Int, Int) -> Unit, onFinished: () -> Unit) {
+    val rangeBrush = remember(from, to) {
+        val span = if (to >= from) to - from else to + 360 - from
+        Brush.horizontalGradient(List(7) { i -> Color.hsv((from + span * i / 6f) % 360f, 0.8f, 0.9f) })
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(14.dp)
                 .clip(CircleShape)
-                .background(Brush.horizontalGradient(spectrum)),
+                .background(HueSpectrumBrush),
         )
         // The chosen range, from its first hue to its last (round through red when from > to).
-        val span = if (to >= from) to - from else to + 360 - from
-        val rangeColors = List(7) { i -> Color.hsv((from + span * i / 6f) % 360f, 0.8f, 0.9f) }
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(28.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Brush.horizontalGradient(rangeColors)),
+                .background(rangeBrush),
         )
-        IntSlider(stringResource(R.string.hidden_cover_hue_from), from, 0..359, "$from°") { v -> onChange(v, to) }
-        IntSlider(stringResource(R.string.hidden_cover_hue_to), to, 0..359, "$to°") { v -> onChange(from, v) }
+        IntSlider(
+            label = stringResource(R.string.hidden_cover_hue_from),
+            value = from,
+            range = 0..359,
+            shown = "$from°",
+            onChange = { v -> onChange(v, to) },
+            onFinished = onFinished,
+        )
+        IntSlider(
+            label = stringResource(R.string.hidden_cover_hue_to),
+            value = to,
+            range = 0..359,
+            shown = "$to°",
+            onChange = { v -> onChange(from, v) },
+            onFinished = onFinished,
+        )
     }
 }
 

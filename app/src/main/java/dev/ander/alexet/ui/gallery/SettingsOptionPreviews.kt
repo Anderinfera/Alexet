@@ -121,7 +121,7 @@ internal fun OptionPreview(
     OptionPreviewCanvas(
         kind = kind,
         active = active,
-        modifier = modifier.clip(RoundedCornerShape(10.dp)).clickable { open = true },
+        modifier = modifier.clip(PreviewClipShape).clickable { open = true },
         fullDuration = fullDuration,
         linearSelect = linearSelect,
     )
@@ -153,7 +153,7 @@ internal fun PreviewInfoCard(
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
+            shape = PreviewDialogShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Column(Modifier.padding(24.dp)) {
@@ -164,7 +164,7 @@ internal fun PreviewInfoCard(
                 )
                 Spacer(Modifier.height(16.dp))
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = PreviewStageShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -329,11 +329,11 @@ private fun OptionPreviewCanvas(
     val bezelColor = previewBezelColor()
     val viewportColor = previewViewportColor()
     val texts: List<Pair<String, TextUnit>> = when (kind) {
-        OptionPreviewKind.DURATION_FORMAT -> listOf((if (fullDuration) "0:12:34" else "12:34") to 7.sp)
-        OptionPreviewKind.ALL_FILES -> listOf("APK" to 5.5.sp)
-        OptionPreviewKind.HIDE_RAW -> listOf("RAW" to 5.sp)
-        OptionPreviewKind.SELECTION_ORDER -> listOf("1" to 6.sp, "2" to 6.sp, "3" to 6.sp)
-        OptionPreviewKind.RANDOM_NAMES -> listOf("IMG_2034.jpg" to 6.5.sp, "k3f9a2x.jpg" to 6.5.sp)
+        OptionPreviewKind.DURATION_FORMAT -> if (fullDuration) DurationFullLabels else DurationShortLabels
+        OptionPreviewKind.ALL_FILES -> AllFilesLabels
+        OptionPreviewKind.HIDE_RAW -> HideRawLabels
+        OptionPreviewKind.SELECTION_ORDER -> SelectionOrderLabels
+        OptionPreviewKind.RANDOM_NAMES -> RandomNamesLabels
         else -> emptyList()
     }
     // A few tiles of the scrolling grid are "videos": a jump by a whole row shows by them moving
@@ -349,12 +349,12 @@ private fun OptionPreviewCanvas(
     } else {
         emptyList()
     }
-    val shape = RoundedCornerShape(10.dp)
+    val scratchPath = remember { Path() }
     Canvas(
         modifier
             .size(width = 56.dp, height = 40.dp)
             .graphicsLayer { alpha = if (active) 1f else 0.45f }
-            .clip(shape)
+            .clip(PreviewClipShape)
             .then(onScreen.modifier),
     ) {
         val t = drawTime?.value ?: stillFrame
@@ -363,30 +363,30 @@ private fun OptionPreviewCanvas(
             OptionPreviewKind.EXTRA_VIEW -> drawExtraView(t, accent)
             OptionPreviewKind.EXTRA_VIEW_FOLDABLE -> Unit
             OptionPreviewKind.DYNAMIC_SPLIT -> drawDynamicSplit(t, accent)
-            OptionPreviewKind.FOLD_SPLIT -> drawFoldSplit(t, accent)
+            OptionPreviewKind.FOLD_SPLIT -> drawFoldSplit(t, accent, scratchPath)
             OptionPreviewKind.FOLD_SHOWS_FOLDERS -> drawFoldShowsFolders(t, accent)
-            OptionPreviewKind.DURATION_FORMAT -> drawDuration(t, accent, labels.firstOrNull())
-            OptionPreviewKind.SCROLLER -> drawScroller(t, accent)
-            OptionPreviewKind.SMOOTH_SCROLL -> drawSmoothScroll(t, accent, videoTiles)
-            OptionPreviewKind.ROW_SCROLL -> drawRowScroll(t, accent, videoTiles)
-            OptionPreviewKind.ALL_FILES -> drawAllFiles(t, accent, labels.firstOrNull())
-            OptionPreviewKind.OTHER_FILE_FOLDERS -> drawOtherFolders(t, accent)
-            OptionPreviewKind.HIDE_RAW -> drawHideRaw(t, accent, labels.firstOrNull())
-            OptionPreviewKind.HIDE_FAVORITES -> drawHideFavorites(t, accent)
+            OptionPreviewKind.DURATION_FORMAT -> drawDuration(t, accent, labels.firstOrNull(), scratchPath)
+            OptionPreviewKind.SCROLLER -> drawScroller(t, accent, scratchPath)
+            OptionPreviewKind.SMOOTH_SCROLL -> drawSmoothScroll(t, accent, videoTiles, scratchPath)
+            OptionPreviewKind.ROW_SCROLL -> drawRowScroll(t, accent, videoTiles, scratchPath)
+            OptionPreviewKind.ALL_FILES -> drawAllFiles(t, accent, labels.firstOrNull(), scratchPath)
+            OptionPreviewKind.OTHER_FILE_FOLDERS -> drawOtherFolders(t, accent, scratchPath)
+            OptionPreviewKind.HIDE_RAW -> drawHideRaw(t, accent, labels.firstOrNull(), scratchPath)
+            OptionPreviewKind.HIDE_FAVORITES -> drawHideFavorites(t, accent, scratchPath)
             OptionPreviewKind.REMEMBER_SCROLL -> drawRememberScroll(t, accent, viewportColor)
             OptionPreviewKind.NEW_CONTENT_TOP -> drawNewContentTop(t, accent)
-            OptionPreviewKind.NEWPIPE -> drawNewPipe(t, accent)
+            OptionPreviewKind.NEWPIPE -> drawNewPipe(t, accent, scratchPath)
             OptionPreviewKind.SELECT_STYLE -> drawSelectStyle(t, accent, linearSelect)
             OptionPreviewKind.SELECTION_ORDER -> drawSelectionOrder(t, accent, labels)
-            OptionPreviewKind.SPONSORBLOCK -> drawSponsorBlock(t, accent)
+            OptionPreviewKind.SPONSORBLOCK -> drawSponsorBlock(t, accent, scratchPath)
             OptionPreviewKind.SEARCH_FULLSCREEN -> drawSearchFullscreen(t, accent, viewportColor)
-            OptionPreviewKind.AI_SEARCH -> drawAiSearch(t, accent)
+            OptionPreviewKind.AI_SEARCH -> drawAiSearch(t, accent, scratchPath)
             OptionPreviewKind.SHOW_HIDDEN -> drawShowHidden(t, accent)
-            OptionPreviewKind.RANDOM_NAMES -> drawRandomNames(t, accent, labels)
-            OptionPreviewKind.STRIP_EXIF -> drawStripExif(t, accent)
-            OptionPreviewKind.STRIP_EXIF_SHARE -> drawStripExifShare(t, accent)
-            OptionPreviewKind.SHARP_THUMBNAILS -> drawSharpThumbnails(t, accent)
-            OptionPreviewKind.FILE_NAMES -> drawFileNames(t, accent, showNames = active)
+            OptionPreviewKind.RANDOM_NAMES -> drawRandomNames(t, accent, labels, scratchPath)
+            OptionPreviewKind.STRIP_EXIF -> drawStripExif(t, accent, scratchPath)
+            OptionPreviewKind.STRIP_EXIF_SHARE -> drawStripExifShare(t, accent, scratchPath)
+            OptionPreviewKind.SHARP_THUMBNAILS -> drawSharpThumbnails(t, accent, scratchPath)
+            OptionPreviewKind.FILE_NAMES -> drawFileNames(t, accent, showNames = active, path = scratchPath)
         }
     }
 }
@@ -435,22 +435,35 @@ private fun DrawScope.folder(r: Rect, color: Color) {
     drawRoundRect(color, Offset(r.left, r.top + tabH * 0.55f), Size(r.width, r.height - tabH * 0.55f), CornerRadius(1.5f * u))
 }
 
+private val PreviewDialogShape = RoundedCornerShape(AlexetDesignTokens.DialogCorner)
+private val PreviewStageShape = RoundedCornerShape(20.dp)
+private val DurationFullLabels = listOf("0:12:34" to 7.sp)
+private val DurationShortLabels = listOf("12:34" to 7.sp)
+private val AllFilesLabels = listOf("APK" to 5.5.sp)
+private val HideRawLabels = listOf("RAW" to 5.sp)
+private val SelectionOrderLabels = listOf("1" to 6.sp, "2" to 6.sp, "3" to 6.sp)
+private val RandomNamesLabels = listOf("IMG_2034.jpg" to 6.5.sp, "k3f9a2x.jpg" to 6.5.sp)
+private val HideRawPhotoFrom = intArrayOf(0, 2, 4, 6, 7)
+private val HideRawSlots = intArrayOf(1, 3, 5)
+private val SelectionOrderIndices = intArrayOf(5, 2, 7)
+private val StarCos = FloatArray(10) { i -> cos(-PI.toFloat() / 2f + i * PI.toFloat() / 5f) }
+private val StarSin = FloatArray(10) { i -> sin(-PI.toFloat() / 2f + i * PI.toFloat() / 5f) }
+
 /** A page with a folded corner and two text lines. */
-private fun DrawScope.docGlyph(c: Offset, r: Float, color: Color) {
+private fun DrawScope.docGlyph(c: Offset, r: Float, color: Color, path: Path) {
     val w = r * 1.4f
     val h = r * 1.8f
     val l = c.x - w / 2f
     val t = c.y - h / 2f
     val fold = w * 0.35f
-    val page = Path().apply {
-        moveTo(l, t)
-        lineTo(l + w - fold, t)
-        lineTo(l + w, t + fold)
-        lineTo(l + w, t + h)
-        lineTo(l, t + h)
-        close()
-    }
-    drawPath(page, color)
+    path.rewind()
+    path.moveTo(l, t)
+    path.lineTo(l + w - fold, t)
+    path.lineTo(l + w, t + fold)
+    path.lineTo(l + w, t + h)
+    path.lineTo(l, t + h)
+    path.close()
+    drawPath(path, color)
     val line = PreviewScreen.copy(alpha = 0.7f)
     drawLine(line, Offset(l + w * 0.2f, t + h * 0.5f), Offset(l + w * 0.8f, t + h * 0.5f), strokeWidth = 0.7f * u)
     drawLine(line, Offset(l + w * 0.2f, t + h * 0.7f), Offset(l + w * 0.65f, t + h * 0.7f), strokeWidth = 0.7f * u)
@@ -470,28 +483,27 @@ private fun DrawScope.zipGlyph(c: Offset, r: Float, color: Color) {
     }
 }
 
-private fun DrawScope.starGlyph(c: Offset, r: Float, color: Color) {
-    val path = Path()
+private fun DrawScope.starGlyph(c: Offset, r: Float, color: Color, path: Path) {
+    path.rewind()
     for (i in 0 until 10) {
-        val a = -PI.toFloat() / 2f + i * PI.toFloat() / 5f
         val rr = if (i % 2 == 0) r else r * 0.45f
-        val p = Offset(c.x + cos(a) * rr, c.y + sin(a) * rr)
-        if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+        val x = c.x + StarCos[i] * rr
+        val y = c.y + StarSin[i] * rr
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     path.close()
     drawPath(path, color)
 }
 
 /** A four-point sparkle. */
-private fun DrawScope.sparkle(c: Offset, r: Float, color: Color) {
-    val path = Path().apply {
-        moveTo(c.x, c.y - r)
-        quadraticTo(c.x, c.y, c.x + r, c.y)
-        quadraticTo(c.x, c.y, c.x, c.y + r)
-        quadraticTo(c.x, c.y, c.x - r, c.y)
-        quadraticTo(c.x, c.y, c.x, c.y - r)
-        close()
-    }
+private fun DrawScope.sparkle(c: Offset, r: Float, color: Color, path: Path) {
+    path.rewind()
+    path.moveTo(c.x, c.y - r)
+    path.quadraticTo(c.x, c.y, c.x + r, c.y)
+    path.quadraticTo(c.x, c.y, c.x, c.y + r)
+    path.quadraticTo(c.x, c.y, c.x - r, c.y)
+    path.quadraticTo(c.x, c.y, c.x, c.y - r)
+    path.close()
     drawPath(path, color)
 }
 
@@ -502,14 +514,13 @@ private fun DrawScope.eyeOffGlyph(c: Offset, r: Float, color: Color) {
     drawLine(color, Offset(c.x - r * 0.9f, c.y + r * 0.8f), Offset(c.x + r * 0.9f, c.y - r * 0.8f), strokeWidth = 1f * u, cap = StrokeCap.Round)
 }
 
-private fun DrawScope.pinGlyph(c: Offset, r: Float, color: Color) {
+private fun DrawScope.pinGlyph(c: Offset, r: Float, color: Color, path: Path) {
     val head = Offset(c.x, c.y - r * 0.3f)
-    val path = Path().apply {
-        moveTo(c.x - r * 0.55f, head.y + r * 0.2f)
-        lineTo(c.x, c.y + r)
-        lineTo(c.x + r * 0.55f, head.y + r * 0.2f)
-        close()
-    }
+    path.rewind()
+    path.moveTo(c.x - r * 0.55f, head.y + r * 0.2f)
+    path.lineTo(c.x, c.y + r)
+    path.lineTo(c.x + r * 0.55f, head.y + r * 0.2f)
+    path.close()
     drawPath(path, color)
     drawCircle(color, radius = r * 0.62f, center = head)
     drawCircle(PreviewScreen, radius = r * 0.25f, center = head)
@@ -527,16 +538,15 @@ private fun DrawScope.magnifier(c: Offset, r: Float, color: Color) {
 }
 
 /** A photo: sky, a sun and a hill. */
-private fun DrawScope.photo(r: Rect, accent: Color, alpha: Float = 1f) {
+private fun DrawScope.photo(r: Rect, accent: Color, path: Path, alpha: Float = 1f) {
     tile(r, accent.copy(alpha = 0.45f * alpha), 2f * u)
     drawCircle(PreviewWhite.copy(alpha = 0.85f * alpha), radius = r.width * 0.11f, center = Offset(r.left + r.width * 0.72f, r.top + r.height * 0.3f))
-    val hill = Path().apply {
-        moveTo(r.left + r.width * 0.08f, r.bottom - 1f * u)
-        lineTo(r.left + r.width * 0.42f, r.top + r.height * 0.4f)
-        lineTo(r.left + r.width * 0.78f, r.bottom - 1f * u)
-        close()
-    }
-    drawPath(hill, PreviewWhite.copy(alpha = 0.6f * alpha))
+    path.rewind()
+    path.moveTo(r.left + r.width * 0.08f, r.bottom - 1f * u)
+    path.lineTo(r.left + r.width * 0.42f, r.top + r.height * 0.4f)
+    path.lineTo(r.left + r.width * 0.78f, r.bottom - 1f * u)
+    path.close()
+    drawPath(path, PreviewWhite.copy(alpha = 0.6f * alpha))
 }
 
 /** A video tile's duration or a badge: text on a dark plate, its right edge at [right]. */
@@ -591,21 +601,20 @@ private fun DrawScope.drawDynamicSplit(t: Float, accent: Color) {
 }
 
 /** The screen bends at the hinge and the edge between the panes goes to the middle. */
-private fun DrawScope.drawFoldSplit(t: Float, accent: Color) {
+private fun DrawScope.drawFoldSplit(t: Float, accent: Color, path: Path) {
     val bend = ease(seg(t, 0.2f, 0.42f)) * (1f - ease(seg(t, 0.78f, 0.96f)))
     val area = Rect(3f * u, 4f * u, size.width - 3f * u, size.height - 4f * u)
     val mid = area.center.x
     val squeeze = 4f * u * bend
     val farX = area.right - 3f * u * bend
     drawRect(PreviewWhite.copy(alpha = 0.08f), area.topLeft, Size(mid - area.left, area.height))
-    val far = Path().apply {
-        moveTo(mid, area.top)
-        lineTo(farX, area.top + squeeze)
-        lineTo(farX, area.bottom - squeeze)
-        lineTo(mid, area.bottom)
-        close()
-    }
-    drawPath(far, PreviewWhite.copy(alpha = 0.08f + 0.05f * bend))
+    path.rewind()
+    path.moveTo(mid, area.top)
+    path.lineTo(farX, area.top + squeeze)
+    path.lineTo(farX, area.bottom - squeeze)
+    path.lineTo(mid, area.bottom)
+    path.close()
+    drawPath(path, PreviewWhite.copy(alpha = 0.08f + 0.05f * bend))
     val split = area.left + area.width * lerp(0.4f, 0.5f, bend)
     cells(Rect(area.left + 1.5f * u, area.top + 1.5f * u, split - 1.5f * u, area.bottom - 1.5f * u), 2, 2, 1.2f * u)
         .forEach { folder(it, accent.copy(alpha = 0.75f)) }
@@ -648,10 +657,10 @@ private fun DrawScope.drawFoldShowsFolders(t: Float, accent: Color) {
 }
 
 /** A playing video tile with its length as chosen. */
-private fun DrawScope.drawDuration(t: Float, accent: Color, label: TextLayoutResult?) {
+private fun DrawScope.drawDuration(t: Float, accent: Color, label: TextLayoutResult?, path: Path) {
     val r = Rect(5f * u, 4f * u, size.width - 5f * u, size.height - 4f * u)
     tile(r, accent.copy(alpha = 0.45f), 3f * u)
-    drawPlayTriangle(Offset(r.center.x - 1f * u, r.center.y - 3f * u), 4f * u, PreviewWhite)
+    drawPlayTriangle(Offset(r.center.x - 1f * u, r.center.y - 3f * u), 4f * u, PreviewWhite, path)
     labelAtRight(label, r.right - 3.5f * u, r.bottom - 8f * u, 1f)
     val y = r.bottom - 2.5f * u
     val x0 = r.left + 3f * u
@@ -660,7 +669,7 @@ private fun DrawScope.drawDuration(t: Float, accent: Color, label: TextLayoutRes
     drawLine(PreviewWhite, Offset(x0, y), Offset(lerp(x0, x1, t), y), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
 }
 
-private fun DrawScope.scrollingGrid(area: Rect, offset: Float, color: Color, videoTiles: Set<Int> = emptySet()) {
+private fun DrawScope.scrollingGrid(area: Rect, offset: Float, color: Color, path: Path, videoTiles: Set<Int> = emptySet()) {
     val gap = 1.5f * u
     val cell = (area.width - gap * 3f) / 4f
     clipRect(area.left, area.top, area.right, area.bottom) {
@@ -670,7 +679,7 @@ private fun DrawScope.scrollingGrid(area: Rect, offset: Float, color: Color, vid
             for (c in 0 until 4) {
                 val rect = Rect(Offset(area.left + c * (cell + gap), y), Size(cell, cell))
                 tile(rect, color, 1f * u)
-                if (r * 4 + c in videoTiles) drawPlayTriangle(rect.center, cell * 0.24f, PreviewWhite.copy(alpha = 0.9f))
+                if (r * 4 + c in videoTiles) drawPlayTriangle(rect.center, cell * 0.24f, PreviewWhite.copy(alpha = 0.9f), path)
             }
         }
     }
@@ -683,10 +692,10 @@ private fun DrawScope.gridTravel(area: Rect): Float {
 }
 
 /** A finger drags the handle at the edge and the whole grid follows. */
-private fun DrawScope.drawScroller(t: Float, accent: Color) {
+private fun DrawScope.drawScroller(t: Float, accent: Color, path: Path) {
     val area = Rect(3f * u, 3f * u, size.width - 10f * u, size.height - 3f * u)
     val p = ease(seg(t, 0.12f, 0.55f)) * (1f - ease(seg(t, 0.7f, 0.95f)))
-    scrollingGrid(area, p * gridTravel(area), PreviewWhite.copy(alpha = 0.35f))
+    scrollingGrid(area, p * gridTravel(area), PreviewWhite.copy(alpha = 0.35f), path)
     val x = size.width - 5f * u
     val pillH = 10f * u
     val pillY = lerp(area.top, area.bottom - pillH, p)
@@ -696,13 +705,13 @@ private fun DrawScope.drawScroller(t: Float, accent: Color) {
 }
 
 /** The grid glides back and forth without jumps (a faint trail shows the motion). */
-private fun DrawScope.drawSmoothScroll(t: Float, accent: Color, videoTiles: Set<Int>) {
+private fun DrawScope.drawSmoothScroll(t: Float, accent: Color, videoTiles: Set<Int>, path: Path) {
     val area = Rect(3f * u, 3f * u, size.width - 10f * u, size.height - 3f * u)
     val travel = gridTravel(area)
     val p = 0.5f - 0.5f * cos(2f * PI.toFloat() * t)
     val v = sin(2f * PI.toFloat() * t)
-    scrollingGrid(area, p * travel - v * 4f * u, PreviewWhite.copy(alpha = 0.08f))
-    scrollingGrid(area, p * travel, PreviewWhite.copy(alpha = 0.35f), videoTiles)
+    scrollingGrid(area, p * travel - v * 4f * u, PreviewWhite.copy(alpha = 0.08f), path)
+    scrollingGrid(area, p * travel, PreviewWhite.copy(alpha = 0.35f), path, videoTiles)
     val x = size.width - 5f * u
     val pillH = 10f * u
     val pillY = lerp(area.top, area.bottom - pillH, p)
@@ -714,14 +723,14 @@ private fun DrawScope.drawSmoothScroll(t: Float, accent: Color, videoTiles: Set<
  * The handle glides back and forth, and the grid follows it a whole row at a time: it stands
  * still between the jumps, and a row's worth of the handle's way moves it one row.
  */
-private fun DrawScope.drawRowScroll(t: Float, accent: Color, videoTiles: Set<Int>) {
+private fun DrawScope.drawRowScroll(t: Float, accent: Color, videoTiles: Set<Int>, path: Path) {
     val area = Rect(3f * u, 3f * u, size.width - 10f * u, size.height - 3f * u)
     val travel = gridTravel(area)
     val gap = 1.5f * u
     val row = (area.width - gap * 3f) / 4f + gap
     val p = 0.5f - 0.5f * cos(2f * PI.toFloat() * t)
     val rows = kotlin.math.round(p * travel / row)
-    scrollingGrid(area, (rows * row).coerceAtMost(travel), PreviewWhite.copy(alpha = 0.35f), videoTiles)
+    scrollingGrid(area, (rows * row).coerceAtMost(travel), PreviewWhite.copy(alpha = 0.35f), path, videoTiles)
     val x = size.width - 5f * u
     val pillH = 10f * u
     val pillY = lerp(area.top, area.bottom - pillH, p)
@@ -732,9 +741,9 @@ private fun DrawScope.drawRowScroll(t: Float, accent: Color, videoTiles: Set<Int
 // ----------------------------------------------------------------------------- Folders
 
 /** Documents, archives and apps join the pictures of a folder. */
-private fun DrawScope.drawAllFiles(t: Float, accent: Color, apk: TextLayoutResult?) {
+private fun DrawScope.drawAllFiles(t: Float, accent: Color, apk: TextLayoutResult?, path: Path) {
     val grid = squareCells(4, 2, 11f * u, 2f * u)
-    for (i in 0 until 5) photo(grid[i], accent)
+    for (i in 0 until 5) photo(grid[i], accent, path)
     for (k in 0 until 3) {
         val start = 0.3f + 0.07f * k
         val a = ease(seg(t, start, start + 0.14f)) * (1f - ease(seg(t, 0.84f, 0.96f)))
@@ -743,7 +752,7 @@ private fun DrawScope.drawAllFiles(t: Float, accent: Color, apk: TextLayoutResul
         tile(r, PreviewWhite.copy(alpha = 0.25f * a), 2f * u)
         val glyph = PreviewWhite.copy(alpha = 0.9f * a)
         when (k) {
-            0 -> docGlyph(r.center, 3.2f * u * a, glyph)
+            0 -> docGlyph(r.center, 3.2f * u * a, glyph, path)
             1 -> zipGlyph(r.center, 3f * u * a, glyph)
             else -> drawLabel(apk, r.center, a)
         }
@@ -751,29 +760,28 @@ private fun DrawScope.drawAllFiles(t: Float, accent: Color, apk: TextLayoutResul
 }
 
 /** A folder holding only other files (a document) joins the folders. */
-private fun DrawScope.drawOtherFolders(t: Float, accent: Color) {
+private fun DrawScope.drawOtherFolders(t: Float, accent: Color, path: Path) {
     val grid = squareCells(3, 2, 15f * u, 2.5f * u)
     for (i in 0 until 5) folder(grid[i], accent.copy(alpha = 0.75f))
     val a = ease(seg(t, 0.3f, 0.48f)) * (1f - ease(seg(t, 0.84f, 0.96f)))
     if (a > 0f) {
         val r = grid[5].scaled(a)
         folder(r, PreviewWhite.copy(alpha = 0.3f * a))
-        docGlyph(Offset(r.center.x, r.center.y + 1.5f * u * a), 3.4f * u * a, PreviewWhite.copy(alpha = a))
+        docGlyph(Offset(r.center.x, r.center.y + 1.5f * u * a), 3.4f * u * a, PreviewWhite.copy(alpha = a), path)
     }
 }
 
 /** Duplicate RAW copies disappear from the grid and the photos close up. */
-private fun DrawScope.drawHideRaw(t: Float, accent: Color, raw: TextLayoutResult?) {
+private fun DrawScope.drawHideRaw(t: Float, accent: Color, raw: TextLayoutResult?, path: Path) {
     val slots = squareCells(4, 2, 11f * u, 2f * u)
     val hide = ease(seg(t, 0.3f, 0.5f)) * (1f - ease(seg(t, 0.8f, 0.95f)))
     // Interleaved pairs (JPG + RAW): photos at 0, 2, 4, 6, 7 slide into 0..4 as RAWs at 1, 3, 5 fade.
-    val photoFrom = intArrayOf(0, 2, 4, 6, 7)
-    for (idx in photoFrom.indices) {
-        photo(lerpRect(slots[photoFrom[idx]], slots[idx], hide), accent)
+    for (idx in HideRawPhotoFrom.indices) {
+        photo(lerpRect(slots[HideRawPhotoFrom[idx]], slots[idx], hide), accent, path)
     }
     if (hide < 1f) {
         val a = 1f - hide
-        for (rawSlot in intArrayOf(1, 3, 5)) {
+        for (rawSlot in HideRawSlots) {
             val r = slots[rawSlot].scaled(a)
             tile(r, PreviewWhite.copy(alpha = 0.25f * a), 2f * u)
             drawLabel(raw, r.center, a)
@@ -782,7 +790,7 @@ private fun DrawScope.drawHideRaw(t: Float, accent: Color, raw: TextLayoutResult
 }
 
 /** The Favorites folder goes and the others close up. */
-private fun DrawScope.drawHideFavorites(t: Float, accent: Color) {
+private fun DrawScope.drawHideFavorites(t: Float, accent: Color, path: Path) {
     val slots = squareCells(4, 2, 11f * u, 2.5f * u)
     val hide = ease(seg(t, 0.3f, 0.5f)) * (1f - ease(seg(t, 0.8f, 0.95f)))
     for (i in 1 until 8) {
@@ -791,7 +799,7 @@ private fun DrawScope.drawHideFavorites(t: Float, accent: Color) {
     val fav = slots[0].scaled(1f - hide)
     if (hide < 1f) {
         folder(fav, PreviewWhite.copy(alpha = 0.35f * (1f - hide)))
-        starGlyph(Offset(fav.center.x, fav.center.y + 1f * u), 3.5f * u * (1f - hide), Color(0xFFFFC94D).copy(alpha = 1f - hide))
+        starGlyph(Offset(fav.center.x, fav.center.y + 1f * u), 3.5f * u * (1f - hide), Color(0xFFFFC94D).copy(alpha = 1f - hide), path)
     }
 }
 
@@ -850,7 +858,7 @@ private fun DrawScope.drawNewContentTop(t: Float, accent: Color) {
 }
 
 /** A download fills its ring; once done the tile unlocks and plays. */
-private fun DrawScope.drawNewPipe(t: Float, accent: Color) {
+private fun DrawScope.drawNewPipe(t: Float, accent: Color, path: Path) {
     val fade = seg(t, 0f, 0.05f) * (1f - seg(t, 0.93f, 1f))
     val r = Rect(Offset(center.x - 15f * u, center.y - 15f * u), Size(30f * u, 30f * u))
     tile(r, accent.copy(alpha = 0.45f * fade), 2.5f * u)
@@ -876,7 +884,7 @@ private fun DrawScope.drawNewPipe(t: Float, accent: Color) {
         drawLine(PreviewWhite.copy(alpha = a), Offset(c.x - 2.5f * u, c.y), Offset(c.x, c.y + 2.5f * u), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
         drawLine(PreviewWhite.copy(alpha = a), Offset(c.x + 2.5f * u, c.y), Offset(c.x, c.y + 2.5f * u), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
     }
-    if (done > 0f) drawPlayTriangle(r.center, 4.5f * u * done, PreviewWhite.copy(alpha = done * fade))
+    if (done > 0f) drawPlayTriangle(r.center, 4.5f * u * done, PreviewWhite.copy(alpha = done * fade), path)
 }
 
 // ----------------------------------------------------------------------------- Selection
@@ -914,10 +922,10 @@ private fun DrawScope.drawSelectStyle(t: Float, accent: Color, linear: Boolean) 
 /** Tiles tapped one after another get their numbers: the operations go in that order. */
 private fun DrawScope.drawSelectionOrder(t: Float, accent: Color, numbers: List<TextLayoutResult>) {
     val grid = squareCells(4, 2, 11f * u, 2.5f * u)
-    val order = listOf(5, 2, 7)
     val clear = 1f - seg(t, 0.86f, 0.95f)
     grid.forEach { tile(it, PreviewWhite.copy(alpha = 0.3f), 1.5f * u) }
-    order.forEachIndexed { k, idx ->
+    for (k in SelectionOrderIndices.indices) {
+        val idx = SelectionOrderIndices[k]
         val at = 0.12f + 0.22f * k
         val r = grid[idx]
         drawFinger(r.center, seg(t, at - 0.06f, at - 0.02f) * (1f - seg(t, at + 0.04f, at + 0.08f)))
@@ -936,7 +944,7 @@ private fun DrawScope.drawSelectionOrder(t: Float, accent: Color, numbers: List<
 // ----------------------------------------------------------------------------- Viewing
 
 /** The play head reaches a sponsor segment (green) and jumps over it. */
-private fun DrawScope.drawSponsorBlock(t: Float, accent: Color) {
+private fun DrawScope.drawSponsorBlock(t: Float, accent: Color, path: Path) {
     val w = size.width
     val h = size.height
     val y = h - 6f * u
@@ -954,10 +962,10 @@ private fun DrawScope.drawSponsorBlock(t: Float, accent: Color) {
     if (flash > 0f) {
         val c = Offset(w * 0.5f, h * 0.4f)
         val stroke = 1.6f * u
-        drawChevron(Offset(c.x - 2.5f * u, c.y), 3.5f * u, true, PreviewWhite.copy(alpha = flash), stroke)
-        drawChevron(Offset(c.x + 2.5f * u, c.y), 3.5f * u, true, PreviewWhite.copy(alpha = flash), stroke)
+        drawChevron(Offset(c.x - 2.5f * u, c.y), 3.5f * u, true, PreviewWhite.copy(alpha = flash), stroke, path)
+        drawChevron(Offset(c.x + 2.5f * u, c.y), 3.5f * u, true, PreviewWhite.copy(alpha = flash), stroke, path)
     }
-    if (raw < segA) drawPlayTriangle(Offset(w * 0.5f, h * 0.4f), 4f * u, PreviewWhite.copy(alpha = 0.4f))
+    if (raw < segA) drawPlayTriangle(Offset(w * 0.5f, h * 0.4f), 4f * u, PreviewWhite.copy(alpha = 0.4f), path)
 }
 
 // ----------------------------------------------------------------------------- Search
@@ -991,11 +999,11 @@ private fun DrawScope.drawSearchFullscreen(t: Float, accent: Color, viewportColo
 }
 
 /** A description is typed and the matching photos light up. */
-private fun DrawScope.drawAiSearch(t: Float, accent: Color) {
+private fun DrawScope.drawAiSearch(t: Float, accent: Color, path: Path) {
     val fade = 1f - seg(t, 0.88f, 0.98f)
     val bar = Rect(4f * u, 3f * u, size.width - 4f * u, 10f * u)
     drawRoundRect(PreviewWhite.copy(alpha = 0.22f), bar.topLeft, bar.size, CornerRadius(1.5f * u))
-    sparkle(Offset(bar.left + 3.5f * u, bar.center.y), 2.4f * u, accent)
+    sparkle(Offset(bar.left + 3.5f * u, bar.center.y), 2.4f * u, accent, path)
     val typed = seg(t, 0.06f, 0.34f) * fade
     if (typed > 0f) {
         val x0 = bar.left + 7.5f * u
@@ -1006,7 +1014,7 @@ private fun DrawScope.drawAiSearch(t: Float, accent: Color) {
     val pulse = 0.65f + 0.35f * sin(t * 6f * PI.toFloat())
     grid.forEachIndexed { i, r ->
         val match = i == 1 || i == 6
-        photo(r, accent, alpha = if (match) 1f else 1f - 0.6f * found)
+        photo(r, accent, path, alpha = if (match) 1f else 1f - 0.6f * found)
         if (match && found > 0f) {
             drawRoundRect(accent.copy(alpha = found * pulse), r.topLeft, r.size, CornerRadius(2f * u), style = Stroke(1.5f * u))
         }
@@ -1028,22 +1036,22 @@ private fun DrawScope.drawShowHidden(t: Float, accent: Color) {
 }
 
 /** A file's own name gives way to a random one. */
-private fun DrawScope.drawRandomNames(t: Float, accent: Color, names: List<TextLayoutResult>) {
+private fun DrawScope.drawRandomNames(t: Float, accent: Color, names: List<TextLayoutResult>, path: Path) {
     val r = Rect(Offset(center.x - 10f * u, 4f * u), Size(20f * u, 20f * u))
-    photo(r, accent)
+    photo(r, accent, path)
     val swap = ease(seg(t, 0.32f, 0.5f)) * (1f - ease(seg(t, 0.82f, 0.95f)))
     val y = r.bottom + 6f * u
     names.getOrNull(0)?.let { drawLabel(it, Offset(center.x, y - 4f * u * swap), 1f - swap) }
     names.getOrNull(1)?.let { drawLabel(it, Offset(center.x, y + 4f * u * (1f - swap)), swap) }
     val glint = 1f - abs(2f * swap - 1f)
-    if (glint > 0f) sparkle(Offset(r.right + 3f * u, r.top + 3f * u), 2.5f * u * glint, accent.copy(alpha = glint))
+    if (glint > 0f) sparkle(Offset(r.right + 3f * u, r.top + 3f * u), 2.5f * u * glint, accent.copy(alpha = glint), path)
 }
 
 /**
  * Three photo tiles; with [showNames] a name line is written under each, one after another, and
  * wiped before the next round. Without names the tiles stand alone.
  */
-private fun DrawScope.drawFileNames(t: Float, accent: Color, showNames: Boolean) {
+private fun DrawScope.drawFileNames(t: Float, accent: Color, showNames: Boolean, path: Path) {
     val cell = 13f * u
     val gap = 3f * u
     val nameGap = 3f * u
@@ -1052,7 +1060,7 @@ private fun DrawScope.drawFileNames(t: Float, accent: Color, showNames: Boolean)
     val tiles = squareCells(cols = 3, rows = 1, cell = cell, gap = gap, dy = dy)
     val wipe = 1f - ease(seg(t, 0.86f, 0.97f))
     tiles.forEachIndexed { i, r ->
-        photo(r, accent)
+        photo(r, accent, path)
         if (!showNames) return@forEachIndexed
         val written = ease(seg(t, 0.08f + i * 0.14f, 0.3f + i * 0.14f)) * wipe
         if (written <= 0f) return@forEachIndexed
@@ -1068,9 +1076,9 @@ private fun DrawScope.drawFileNames(t: Float, accent: Color, showNames: Boolean)
 }
 
 /** The location and camera tags drop off the photo. */
-private fun DrawScope.drawStripExif(t: Float, accent: Color) {
+private fun DrawScope.drawStripExif(t: Float, accent: Color, path: Path) {
     val r = Rect(Offset(center.x - 15f * u, center.y - 12f * u), Size(30f * u, 24f * u))
-    photo(r, accent)
+    photo(r, accent, path)
     val fall = ease(seg(t, 0.32f, 0.6f))
     val back = seg(t, 0f, 0.08f)
     val a = back * (1f - fall)
@@ -1078,7 +1086,7 @@ private fun DrawScope.drawStripExif(t: Float, accent: Color) {
     if (a > 0f) {
         val pin = Offset(r.right - 2f * u, r.top + 1f * u + drop)
         drawCircle(Color.Black.copy(alpha = 0.55f * a), radius = 4.6f * u, center = pin)
-        pinGlyph(pin, 3.2f * u, PreviewWhite.copy(alpha = a))
+        pinGlyph(pin, 3.2f * u, PreviewWhite.copy(alpha = a), path)
         val cam = Offset(r.right - 10f * u, r.top + 0.5f * u + drop * 1.2f)
         drawCircle(Color.Black.copy(alpha = 0.55f * a), radius = 4.6f * u, center = cam)
         cameraGlyph(cam, 2.8f * u, PreviewWhite.copy(alpha = a))
@@ -1086,7 +1094,7 @@ private fun DrawScope.drawStripExif(t: Float, accent: Color) {
 }
 
 /** Before sending, the location tag drops off; then the photo goes. */
-private fun DrawScope.drawStripExifShare(t: Float, accent: Color) {
+private fun DrawScope.drawStripExifShare(t: Float, accent: Color, path: Path) {
     val start = Rect(Offset(5f * u, center.y - 8f * u), Size(18f * u, 16f * u))
     val target = Offset(size.width - 10f * u, center.y)
     val appear = seg(t, 0f, 0.08f)
@@ -1095,22 +1103,22 @@ private fun DrawScope.drawStripExifShare(t: Float, accent: Color) {
     // Send target: a circle with an arrow.
     drawCircle(PreviewWhite.copy(alpha = 0.2f), radius = 6.5f * u, center = target)
     drawLine(PreviewWhite, Offset(target.x - 2.5f * u, target.y), Offset(target.x + 2.5f * u, target.y), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
-    drawChevron(Offset(target.x + 1.5f * u, target.y), 2.5f * u, true, PreviewWhite, 1.2f * u)
+    drawChevron(Offset(target.x + 1.5f * u, target.y), 2.5f * u, true, PreviewWhite, 1.2f * u, path)
     drawRipple(target, seg(t, 0.7f, 0.86f), accent)
-    if (fly < 1f) photo(r, accent, alpha = appear * (1f - seg(fly, 0.8f, 1f)))
+    if (fly < 1f) photo(r, accent, path, alpha = appear * (1f - seg(fly, 0.8f, 1f)))
     val fall = ease(seg(t, 0.18f, 0.36f))
     val a = appear * (1f - fall)
     if (a > 0f) {
         val pin = Offset(start.right - 1f * u, start.top + 1f * u + fall * 12f * u)
         drawCircle(Color.Black.copy(alpha = 0.55f * a), radius = 4.4f * u, center = pin)
-        pinGlyph(pin, 3f * u, PreviewWhite.copy(alpha = a))
+        pinGlyph(pin, 3f * u, PreviewWhite.copy(alpha = a), path)
     }
 }
 
 // ----------------------------------------------------------------------------- App
 
 /** A blocky, soft thumbnail turns sharp. */
-private fun DrawScope.drawSharpThumbnails(t: Float, accent: Color) {
+private fun DrawScope.drawSharpThumbnails(t: Float, accent: Color, path: Path) {
     val r = Rect(Offset(center.x - 17f * u, center.y - 14f * u), Size(34f * u, 28f * u))
     val sharp = ease(seg(t, 0.3f, 0.5f)) * (1f - ease(seg(t, 0.8f, 0.95f)))
     if (sharp < 1f) {
@@ -1135,7 +1143,7 @@ private fun DrawScope.drawSharpThumbnails(t: Float, accent: Color) {
             }
         }
     }
-    if (sharp > 0f) photo(r, accent, alpha = sharp)
+    if (sharp > 0f) photo(r, accent, path, alpha = sharp)
 }
 
 private fun inTriangle(p: Offset, a: Offset, b: Offset, c: Offset): Boolean {

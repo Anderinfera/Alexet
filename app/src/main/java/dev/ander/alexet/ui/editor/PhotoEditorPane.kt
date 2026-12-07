@@ -44,6 +44,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -639,12 +640,14 @@ fun PhotoEditorPane(
     // Live preview processing for Blur, Shadows, Highlights, and Sharpness.
     // Driven by snapshotFlow.conflate() instead of cancelling LaunchedEffect + delay(16), so
     // 120 Hz slider drags always render the latest state smoothly without starving/freezing.
+    val gifAnimatingState = rememberUpdatedState(gifAnimating)
     LaunchedEffect(Unit) {
         data class PreviewRequest(
             val full: Bitmap?,
             val gifBase: Bitmap?,
             val dragBase: Bitmap?,
             val sliderDragged: Boolean,
+            val gifAnimating: Boolean,
             val state: ImageEditState,
         )
         androidx.compose.runtime.snapshotFlow {
@@ -659,14 +662,17 @@ fun PhotoEditorPane(
                 gifBase = gifPausedBase,
                 dragBase = draggingBase,
                 sliderDragged = sliderDragged,
+                gifAnimating = gifAnimatingState.value,
                 state = currentState,
             )
         }
             .distinctUntilChanged { a, b ->
+                if (a.gifAnimating && b.gifAnimating) return@distinctUntilChanged true
                 a.full === b.full &&
                     a.gifBase === b.gifBase &&
-                    a.dragBase === b.dragBase &&
+                    a.gifAnimating == b.gifAnimating &&
                     a.sliderDragged == b.sliderDragged &&
+                    (!a.sliderDragged || a.dragBase === b.dragBase) &&
                     a.state.blur == b.state.blur &&
                     a.state.shadows == b.state.shadows &&
                     a.state.highlights == b.state.highlights &&
@@ -677,6 +683,12 @@ fun PhotoEditorPane(
             }
             .conflate()
             .collect { req ->
+                if (req.gifAnimating) {
+                    if (decodedBitmap === req.full && gifPausedBase === req.gifBase) {
+                        liveProcessedBitmap = null
+                    }
+                    return@collect
+                }
                 val full = req.full ?: return@collect
                 if (full.isRecycled) return@collect
                 val base = req.gifBase?.takeIf { !it.isRecycled }
@@ -916,7 +928,7 @@ fun PhotoEditorPane(
                 decodedBitmap = decodedBitmap,
                 // A paused GIF shows its current frame (with the effects once worked out).
                 liveProcessedBitmap = liveProcessedBitmap ?: gifPausedBase,
-                gifFrame = if (gifAnimating) ({ gifFrames.getOrNull(gifFrameIndex)?.bitmap }) else null,
+                gifFrame = if (gifAnimating) ({ gifFrames.getOrNull(gifFrameIndex) }) else null,
                 gifCrop = committedCrop,
                 onDecodedImageSize = { decodedImageSize = it },
                 selectedOverlayId = selectedOverlayId,
@@ -1168,7 +1180,7 @@ private fun PhotoEditorMainLayout(
     liveProcessedBitmap: Bitmap?,
     /** The GIF frame on screen while a GIF plays; null for photos and a paused GIF. */
     /** The playing GIF's current frame, read when drawing; null when no GIF plays. */
-    gifFrame: (() -> Bitmap?)?,
+    gifFrame: (() -> GifPreviewFrame?)?,
     /** Committed crop in source space, applied to [gifFrame] when it is drawn. */
     gifCrop: CropRect,
     onDecodedImageSize: (Size) -> Unit,
@@ -1545,10 +1557,10 @@ private fun PhotoEditorMainLayout(
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 // The frame is read here, when drawing: read in composition, every
                                 // GIF frame rebuilt the whole editor.
-                                val animatedFrame = gifFrame()?.takeIf { !it.isRecycled } ?: return@Canvas
-                                val frameImage = animatedFrame.asImageBitmap()
-                                val fw = animatedFrame.width
-                                val fh = animatedFrame.height
+                                val animatedFrame = gifFrame()?.takeIf { !it.bitmap.isRecycled } ?: return@Canvas
+                                val frameImage = animatedFrame.imageBitmap
+                                val fw = animatedFrame.bitmap.width
+                                val fh = animatedFrame.bitmap.height
                                 val left = (gifCrop.left * fw).roundToInt().coerceIn(0, fw - 1)
                                 val top = (gifCrop.top * fh).roundToInt().coerceIn(0, fh - 1)
                                 val right = (gifCrop.right * fw).roundToInt().coerceIn(left + 1, fw)
@@ -2593,7 +2605,11 @@ internal fun aspectOptionFor(ratio: Float?): AspectOption {
 }
 
 /** One frame of a GIF in the editor, at preview size. */
-private class GifPreviewFrame(val bitmap: Bitmap, val delayMs: Int)
+private class GifPreviewFrame(
+    val bitmap: Bitmap,
+    val delayMs: Int,
+    val imageBitmap: ImageBitmap = bitmap.asImageBitmap(),
+)
 
 /** Memory for a GIF's preview frames; a longer GIF keeps every n-th frame (delays added up). */
 private const val GIF_PREVIEW_BUDGET_BYTES = 96L * 1024L * 1024L
@@ -2627,7 +2643,7 @@ private fun loadGifPreviewFrames(context: android.content.Context, file: File?, 
             } else if (frames.isNotEmpty()) {
                 // A skipped frame's time goes to the frame shown before it.
                 val last = frames.removeAt(frames.lastIndex)
-                frames += GifPreviewFrame(last.bitmap, last.delayMs + pendingDelay)
+                frames += GifPreviewFrame(last.bitmap, last.delayMs + pendingDelay, last.imageBitmap)
                 pendingDelay = 0
             }
             true

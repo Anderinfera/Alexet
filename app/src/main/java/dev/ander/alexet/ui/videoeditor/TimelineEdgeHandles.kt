@@ -52,6 +52,8 @@ internal class EdgeDrag(
 @Immutable
 internal data class EdgeRoom(val canGrow: Boolean, val roomPx: Float?)
 
+internal val EmptyEdgeRoom = EdgeRoom(canGrow = false, roomPx = null)
+
 @Immutable
 internal data class EdgeHandleKey(val itemId: String, val pxPerMs: Float, val slot: String)
 
@@ -240,8 +242,10 @@ private fun EdgeWave(centerDp: Dp, gapDp: Dp, color: Color) {
 /** [phase] is read while drawing, so only the drawing follows the animation. */
 @Composable
 private fun EdgeWaveCanvas(centerDp: Dp, gapDp: Dp, color: Color, phase: () -> Float) {
+    val density = LocalDensity.current
     val width = maxOf(gapDp, WAVE_MIN_WIDTH)
     val path = androidx.compose.runtime.remember { Path() }
+    val waveStroke = androidx.compose.runtime.remember(density) { with(density) { Stroke(width = 2.dp.toPx()) } }
     Canvas(
         modifier = Modifier
             .offset(x = centerDp - width / 2)
@@ -253,24 +257,98 @@ private fun EdgeWaveCanvas(centerDp: Dp, gapDp: Dp, color: Color, phase: () -> F
         val cx = size.width / 2f
         val steps = 24
         val shift = phase()
-        path.reset()
+        path.rewind()
         for (i in 0..steps) {
             val y = size.height * i / steps
             val x = cx + amplitude * sin(shift + (y / size.height) * 4f * PI.toFloat())
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
-        drawPath(path, color, style = Stroke(width = 2.dp.toPx()))
+        drawPath(path, color, style = waveStroke)
     }
 }
 
 /** Free space (px) left of [edgeMs] before another item ([others]: start to end) ends; null: none there. */
-internal fun roomBefore(edgeMs: Long, others: List<Pair<Long, Long>>, pxPerMs: Float): Float? =
-    others.filter { (start, _) -> start < edgeMs }
-        .maxOfOrNull { (_, end) -> end }
-        ?.let { ((edgeMs - it) * pxPerMs).coerceAtLeast(0f) }
+internal fun roomBefore(edgeMs: Long, others: List<Pair<Long, Long>>, pxPerMs: Float): Float? {
+    var found = false
+    var maxEnd = Long.MIN_VALUE
+    for (i in others.indices) {
+        val pair = others[i]
+        if (pair.first < edgeMs) {
+            val end = pair.second
+            if (!found || end > maxEnd) {
+                found = true
+                maxEnd = end
+            }
+        }
+    }
+    return if (found) ((edgeMs - maxEnd) * pxPerMs).coerceAtLeast(0f) else null
+}
 
 /** Free space (px) right of [edgeMs] before another item ([others]: start to end) starts; null: none there. */
-internal fun roomAfter(edgeMs: Long, others: List<Pair<Long, Long>>, pxPerMs: Float): Float? =
-    others.filter { (_, end) -> end > edgeMs }
-        .minOfOrNull { (start, _) -> start }
-        ?.let { ((it - edgeMs) * pxPerMs).coerceAtLeast(0f) }
+internal fun roomAfter(edgeMs: Long, others: List<Pair<Long, Long>>, pxPerMs: Float): Float? {
+    var found = false
+    var minStart = Long.MAX_VALUE
+    for (i in others.indices) {
+        val pair = others[i]
+        if (pair.second > edgeMs) {
+            val start = pair.first
+            if (!found || start < minStart) {
+                found = true
+                minStart = start
+            }
+        }
+    }
+    return if (found) ((minStart - edgeMs) * pxPerMs).coerceAtLeast(0f) else null
+}
+
+/** Zero-allocation track scan for free space (px) left of [edgeMs] before any other item ends. */
+internal inline fun <T> roomBeforeItems(
+    edgeMs: Long,
+    selfId: String,
+    items: List<T>,
+    pxPerMs: Float,
+    idOf: (T) -> String,
+    startOf: (T) -> Long,
+    endOf: (T) -> Long,
+): Float? {
+    var found = false
+    var maxEnd = Long.MIN_VALUE
+    for (i in items.indices) {
+        val item = items[i]
+        if (idOf(item) == selfId) continue
+        if (startOf(item) < edgeMs) {
+            val end = endOf(item)
+            if (!found || end > maxEnd) {
+                found = true
+                maxEnd = end
+            }
+        }
+    }
+    return if (found) ((edgeMs - maxEnd) * pxPerMs).coerceAtLeast(0f) else null
+}
+
+/** Zero-allocation track scan for free space (px) right of [edgeMs] before any other item starts. */
+internal inline fun <T> roomAfterItems(
+    edgeMs: Long,
+    selfId: String,
+    items: List<T>,
+    pxPerMs: Float,
+    idOf: (T) -> String,
+    startOf: (T) -> Long,
+    endOf: (T) -> Long,
+): Float? {
+    var found = false
+    var minStart = Long.MAX_VALUE
+    for (i in items.indices) {
+        val item = items[i]
+        if (idOf(item) == selfId) continue
+        if (endOf(item) > edgeMs) {
+            val start = startOf(item)
+            if (!found || start < minStart) {
+                found = true
+                minStart = start
+            }
+        }
+    }
+    return if (found) ((minStart - edgeMs) * pxPerMs).coerceAtLeast(0f) else null
+}

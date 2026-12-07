@@ -114,7 +114,19 @@ fun WallpaperCropScreen(
     val context = LocalContext.current
     val foldableState = rememberFoldableState()
     var showResolutionsDialog by rememberSaveable { mutableStateOf(false) }
-    val targets = remember(context, foldableState.windowSizeClass, foldableState.foldingFeature, settings) {
+    val targets = remember(
+        context,
+        foldableState.windowSizeClass,
+        foldableState.foldingFeature,
+        settings?.customWallpaperFoldedWidth,
+        settings?.customWallpaperFoldedHeight,
+        settings?.customWallpaperUnfoldedWidth,
+        settings?.customWallpaperUnfoldedHeight,
+        settings?.lastDetectedFoldedWidth,
+        settings?.lastDetectedFoldedHeight,
+        settings?.lastDetectedUnfoldedWidth,
+        settings?.lastDetectedUnfoldedHeight,
+    ) {
         resolveWallpaperScreenTargets(context, foldableState, settings)
     }
 

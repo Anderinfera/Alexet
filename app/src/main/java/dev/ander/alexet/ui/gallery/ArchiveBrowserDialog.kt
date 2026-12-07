@@ -252,16 +252,19 @@ fun ArchiveBrowserDialog(
                                                     if (row.entry == null) onNavigate(row.path) else onOpenEntry(row.entry)
                                                 },
                                             ) {
-                                                ArchiveRowItem(
-                                                    row = row,
-                                                    subtitle = if (row.entry == null) {
-                                                        stringResource(R.string.archive_folder_files, row.fileCount)
-                                                    } else {
+                                                val subtitle = if (row.entry == null) {
+                                                    stringResource(R.string.archive_folder_files, row.fileCount)
+                                                } else {
+                                                    remember(row.entry, dateFormat) {
                                                         listOfNotNull(
                                                             row.entry.size.takeIf { it >= 0 }?.let { formatBytes(it) },
                                                             row.entry.modifiedMs.takeIf { it > 0 }?.let { dateFormat.format(java.util.Date(it)) },
                                                         ).joinToString(" · ")
-                                                    },
+                                                    }
+                                                }
+                                                ArchiveRowItem(
+                                                    row = row,
+                                                    subtitle = subtitle,
                                                     busy = row.entry != null && state.extracting == row.path,
                                                 )
                                             }

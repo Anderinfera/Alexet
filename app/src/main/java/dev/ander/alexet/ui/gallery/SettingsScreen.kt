@@ -1017,28 +1017,33 @@ private fun SettingsCategoryList(
     modifier: Modifier = Modifier,
 ) {
     val query = normalizeForSearch(searchQuery.trim())
-    // Every option's words, read and normalized once per language, not on each keystroke.
+    // Every option's words, read and normalized once per language, not on each keystroke or rotation.
     val searchContext = LocalContext.current
-    val searchConfiguration = LocalConfiguration.current
-    val searchTexts = remember(searchConfiguration) {
+    val searchLocales = LocalConfiguration.current.locales
+    val searchTexts = remember(searchLocales) {
         settingsSearchEntries.associateWith { entry -> settingsSearchText(searchContext, entry) }
     }
-    val visibleEntries = buildList {
-        for (cat in SettingsCategory.values()) {
-            val options = if (query.isEmpty()) {
-                emptyList()
-            } else {
-                settingsSearchEntries.filter { entry ->
-                    entry.category == cat &&
-                        entry.isVisible(settings, smartSearchAvailable, smartModelReady, backgroundAvailable) &&
-                        searchTexts.getValue(entry).contains(query)
+    val categoryTitleTexts = remember(searchLocales) {
+        SettingsCategory.values().associateWith { cat -> normalizeForSearch(searchContext.getString(cat.titleRes)) }
+    }
+    val visibleEntries = remember(query, searchTexts, categoryTitleTexts, settings, smartSearchAvailable, smartModelReady, backgroundAvailable) {
+        buildList {
+            for (cat in SettingsCategory.values()) {
+                val options = if (query.isEmpty()) {
+                    emptyList()
+                } else {
+                    settingsSearchEntries.filter { entry ->
+                        entry.category == cat &&
+                            entry.isVisible(settings, smartSearchAvailable, smartModelReady, backgroundAvailable) &&
+                            searchTexts.getValue(entry).contains(query)
+                    }
                 }
-            }
-            val categoryFits = query.isEmpty() ||
-                normalizeForSearch(stringResource(cat.titleRes)).contains(query) ||
-                normalizeForSearch(stringResource(cat.subtitleFor(settings))).contains(query)
-            if (categoryFits || options.isNotEmpty()) {
-                add(cat to options)
+                val categoryFits = query.isEmpty() ||
+                    categoryTitleTexts.getValue(cat).contains(query) ||
+                    normalizeForSearch(searchContext.getString(cat.subtitleFor(settings))).contains(query)
+                if (categoryFits || options.isNotEmpty()) {
+                    add(cat to options)
+                }
             }
         }
     }
@@ -5745,7 +5750,13 @@ private fun ActionCardsConfigSection(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .onGloballyPositioned { rootLayoutCoords = it },
+            .then(
+                if (isReorderingMode) {
+                    Modifier.onGloballyPositioned { rootLayoutCoords = it }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Column(
             modifier = Modifier
@@ -6151,7 +6162,13 @@ private fun ActionCardsConfigSection(
                         color = settingsCardColor(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .onGloballyPositioned { targetBounds[MENU_DROP_ZONE] = it.boundsInRoot() },
+                            .then(
+                                if (isReorderingMode) {
+                                    Modifier.onGloballyPositioned { targetBounds[MENU_DROP_ZONE] = it.boundsInRoot() }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         Column(
                             modifier = Modifier
@@ -6263,12 +6280,18 @@ private fun ActionCardsConfigSection(
                                         .fillMaxWidth()
                                         .height(ActionCardRowHeight)
                                         .padding(vertical = 2.dp)
-                                        .onGloballyPositioned {
-                                            targetBounds[targetCode] = it.boundsInRoot()
-                                            if (it.size.width > 0) {
-                                                cardRowWidthPx = it.size.width.toFloat()
-                                            }
-                                        },
+                                        .then(
+                                            if (isReorderingMode) {
+                                                Modifier.onGloballyPositioned {
+                                                    targetBounds[targetCode] = it.boundsInRoot()
+                                                    if (it.size.width > 0) {
+                                                        cardRowWidthPx = it.size.width.toFloat()
+                                                    }
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -6320,7 +6343,13 @@ private fun ActionCardsConfigSection(
                                                     if (isReorderingMode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                                     else Color.Transparent,
                                                 )
-                                                .onGloballyPositioned { handleCoords.value = it }
+                                                .then(
+                                                    if (isReorderingMode) {
+                                                        Modifier.onGloballyPositioned { handleCoords.value = it }
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
                                                 // menuIdx: hiding a card above shifts this one; the
                                                 // gesture must start from its current place.
                                                 .pointerInput(action, menuIdx, isReorderingMode) {
@@ -6400,7 +6429,13 @@ private fun ActionCardsConfigSection(
                 border = if (isHiddenZoneHovered) BorderStroke(2.dp, MaterialTheme.colorScheme.error) else null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onGloballyPositioned { targetBounds[HIDDEN_DROP_ZONE] = it.boundsInRoot() }
+                    .then(
+                        if (isReorderingMode) {
+                            Modifier.onGloballyPositioned { targetBounds[HIDDEN_DROP_ZONE] = it.boundsInRoot() }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .graphicsLayer {
                         scaleX = hiddenZoneScale
                         scaleY = hiddenZoneScale
@@ -6460,12 +6495,18 @@ private fun ActionCardsConfigSection(
                                         .fillMaxWidth()
                                         .height(ActionCardRowHeight)
                                         .padding(vertical = 2.dp)
-                                        .onGloballyPositioned {
-                                            targetBounds[hiddenItemKey] = it.boundsInRoot()
-                                            if (it.size.width > 0) {
-                                                cardRowWidthPx = it.size.width.toFloat()
-                                            }
-                                        },
+                                        .then(
+                                            if (isReorderingMode) {
+                                                Modifier.onGloballyPositioned {
+                                                    targetBounds[hiddenItemKey] = it.boundsInRoot()
+                                                    if (it.size.width > 0) {
+                                                        cardRowWidthPx = it.size.width.toFloat()
+                                                    }
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -6513,7 +6554,13 @@ private fun ActionCardsConfigSection(
                                             modifier = Modifier
                                                 .size(44.dp)
                                                 .clip(CircleShape)
-                                                .onGloballyPositioned { handleCoords.value = it }
+                                                .then(
+                                                    if (isReorderingMode) {
+                                                        Modifier.onGloballyPositioned { handleCoords.value = it }
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
                                                 .pointerInput(action, hiddenIdx, paddedSlots, visibleMenuActions, hiddenActions, isReorderingMode) {
                                                     if (isReorderingMode) {
                                                         detectDragGestures(

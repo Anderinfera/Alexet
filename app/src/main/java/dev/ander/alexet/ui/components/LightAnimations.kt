@@ -230,13 +230,17 @@ fun animateFloatAsState(
     visibilityThreshold: Float = 0.01f,
     label: String = "FloatAnimation",
     finishedListener: ((Float) -> Unit)? = null,
-): State<Float> = composeAnimateFloatAsState(
-    targetValue = targetValue,
-    animationSpec = if (LocalLightMode.current) snap() else animationSpec,
-    visibilityThreshold = visibilityThreshold,
-    label = label,
-    finishedListener = finishedListener,
-)
+): State<Float> = if (LocalLightMode.current && finishedListener == null) {
+    rememberUpdatedState(targetValue)
+} else {
+    composeAnimateFloatAsState(
+        targetValue = targetValue,
+        animationSpec = if (LocalLightMode.current) snap() else animationSpec,
+        visibilityThreshold = visibilityThreshold,
+        label = label,
+        finishedListener = finishedListener,
+    )
+}
 
 /** What [deferredAnimateFloatAsState] returns until its value first moves. */
 private class RestingFloat(override val value: Float) : State<Float>
@@ -255,6 +259,7 @@ fun deferredAnimateFloatAsState(
     visibilityThreshold: Float = 0.01f,
     label: String = "FloatAnimation",
 ): State<Float> {
+    if (LocalLightMode.current) return rememberUpdatedState(targetValue)
     // The original's Animatable starts at the first target it was given.
     val initialValue = remember { targetValue }
     val holder = remember { arrayOfNulls<Animatable<Float, AnimationVector1D>>(1) }
@@ -339,12 +344,16 @@ fun animateDpAsState(
     animationSpec: AnimationSpec<Dp> = spring(visibilityThreshold = Dp.VisibilityThreshold),
     label: String = "DpAnimation",
     finishedListener: ((Dp) -> Unit)? = null,
-): State<Dp> = composeAnimateDpAsState(
-    targetValue = targetValue,
-    animationSpec = if (LocalLightMode.current) snap() else animationSpec,
-    label = label,
-    finishedListener = finishedListener,
-)
+): State<Dp> = if (LocalLightMode.current && finishedListener == null) {
+    rememberUpdatedState(targetValue)
+} else {
+    composeAnimateDpAsState(
+        targetValue = targetValue,
+        animationSpec = if (LocalLightMode.current) snap() else animationSpec,
+        label = label,
+        finishedListener = finishedListener,
+    )
+}
 
 @Composable
 fun animateColorAsState(

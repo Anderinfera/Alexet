@@ -126,6 +126,18 @@ fun PhotoEditorOverlayCanvas(
     // In-progress stroke lives here: appending a point redraws this canvas only, instead of
     // copying the point list and recomposing the whole editor for every touch sample.
     val livePoints = remember { mutableStateListOf<NormPoint>() }
+    val liveStrokeCache = remember { LiveStrokePathCache() }
+    val liveStrokeColor = remember(liveStrokeTemplate.color, liveStrokeTemplate.alpha) {
+        Color(liveStrokeTemplate.color).let { it.copy(alpha = it.alpha * liveStrokeTemplate.alpha) }
+    }
+    val liveStrokeWidth = ImageEditEngine.brushWidthPx(liveStrokeTemplate.strokeWidthPx, imageRect.width)
+    val liveStrokeStyle = remember(liveStrokeWidth) {
+        Stroke(
+            width = liveStrokeWidth,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+    }
     // Paths of the finished strokes, built when the strokes or the image area change, not in
     // every frame of the stroke being drawn.
     val preparedStrokes = remember(brushStrokes, imageRect) { prepareBrushStrokes(brushStrokes, imageRect) }
@@ -214,7 +226,7 @@ fun PhotoEditorOverlayCanvas(
                     fontWeight = if (textItem.isBold) FontWeight.Bold else FontWeight.Normal,
                     fontStyle = if (textItem.isItalic) FontStyle.Italic else FontStyle.Normal,
                     textDecoration = when {
-                        textItem.isUnderline && textItem.isStrikethrough -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                        textItem.isUnderline && textItem.isStrikethrough -> UnderlineAndLineThrough
                         textItem.isUnderline -> TextDecoration.Underline
                         textItem.isStrikethrough -> TextDecoration.LineThrough
                         else -> TextDecoration.None
@@ -235,16 +247,16 @@ fun PhotoEditorOverlayCanvas(
             Canvas(modifier = Modifier.fillMaxSize().zIndex(15f)) {
                 val far = 20000f
                 val r = imageRect
-                val outside = listOf(
-                    Rect(r.left - far, r.top - far, r.right + far, r.top),
-                    Rect(r.left - far, r.bottom, r.right + far, r.bottom + far),
-                    Rect(r.left - far, r.top, r.left, r.bottom),
-                    Rect(r.right, r.top, r.right + far, r.bottom),
-                )
-                for (rect in outside) {
-                    drawRect(Color.Gray, rect.topLeft, rect.size, blendMode = BlendMode.Saturation)
-                    drawRect(Color.Black.copy(alpha = 0.55f), rect.topLeft, rect.size)
+                fun drawOutsideBand(left: Float, top: Float, right: Float, bottom: Float) {
+                    val topLeft = Offset(left, top)
+                    val sz = Size(right - left, bottom - top)
+                    drawRect(Color.Gray, topLeft, sz, blendMode = BlendMode.Saturation)
+                    drawRect(OutsideDimColor, topLeft, sz)
                 }
+                drawOutsideBand(r.left - far, r.top - far, r.right + far, r.top)
+                drawOutsideBand(r.left - far, r.bottom, r.right + far, r.bottom + far)
+                drawOutsideBand(r.left - far, r.top, r.left, r.bottom)
+                drawOutsideBand(r.right, r.top, r.right + far, r.bottom)
             }
         }
 
@@ -355,9 +367,20 @@ fun PhotoEditorOverlayCanvas(
                     },
             ) {
                 drawPreparedStrokes(preparedStrokes)
-                if (livePoints.isNotEmpty()) {
-                    // The live list itself (read only while drawing), not a copy per frame.
-                    drawBrushStrokes(listOf(liveStrokeTemplate.copy(points = livePoints)), imageRect)
+                val count = livePoints.size
+                if (count == 1) {
+                    liveStrokeCache.reset()
+                    val p0 = livePoints[0]
+                    drawCircle(
+                        color = liveStrokeColor,
+                        radius = liveStrokeWidth / 2f,
+                        center = Offset(imageRect.left + p0.x * imageRect.width, imageRect.top + p0.y * imageRect.height),
+                    )
+                } else if (count > 1) {
+                    val path = liveStrokeCache.sync(livePoints, imageRect)
+                    drawPath(path = path, color = liveStrokeColor, style = liveStrokeStyle)
+                } else {
+                    liveStrokeCache.reset()
                 }
             }
         } else if (brushStrokes.isNotEmpty()) {
@@ -454,6 +477,15 @@ fun PhotoEditorOverlayCanvas(
                         )
                     }
 
+                    val loupePaint = remember(colorMatrix) {
+                        android.graphics.Paint().apply {
+                            isFilterBitmap = false
+                            colorMatrix?.let { setColorFilter(android.graphics.ColorMatrixColorFilter(it)) }
+                        }
+                    }
+                    val loupeSrcRect = remember { android.graphics.Rect() }
+                    val loupeDstRect = remember { android.graphics.Rect() }
+
                     Box(
                         modifier = Modifier
                             .offset { IntOffset((loupeCenter.x - loupeRadiusPx).roundToInt(), (loupeCenter.y - loupeRadiusPx).roundToInt()) }
@@ -474,23 +506,19 @@ fun PhotoEditorOverlayCanvas(
                                 val centerPx = (norm.x * bmp.width).roundToInt()
                                 val centerPy = (norm.y * bmp.height).roundToInt()
                                 val sampleRadius = 8
-                                val srcRect = android.graphics.Rect(
+                                loupeSrcRect.set(
                                     (centerPx - sampleRadius).coerceAtLeast(0),
                                     (centerPy - sampleRadius).coerceAtLeast(0),
                                     (centerPx + sampleRadius).coerceAtMost(bmp.width),
                                     (centerPy + sampleRadius).coerceAtMost(bmp.height),
                                 )
-                                val dstRect = android.graphics.Rect(0, 0, size.width.toInt(), size.height.toInt())
-                                val paint = android.graphics.Paint().apply {
-                                    isFilterBitmap = false
-                                    colorMatrix?.let { setColorFilter(android.graphics.ColorMatrixColorFilter(it)) }
-                                }
+                                loupeDstRect.set(0, 0, size.width.toInt(), size.height.toInt())
                                 // Same orientation as the image on screen.
                                 withTransform({
                                     rotate(imageRotation.toFloat(), pivot = center)
                                     scale(if (imageFlipH) -1f else 1f, if (imageFlipV) -1f else 1f, pivot = center)
                                 }) {
-                                    drawContext.canvas.nativeCanvas.drawBitmap(bmp, srcRect, dstRect, paint)
+                                    drawContext.canvas.nativeCanvas.drawBitmap(bmp, loupeSrcRect, loupeDstRect, loupePaint)
                                 }
                             }
 
@@ -560,6 +588,10 @@ fun InteractiveBlurOverlay(
     onGestureEnd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val density = LocalDensity.current
+    val dashed = remember(density) {
+        with(density) { PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 8.dp.toPx())) }
+    }
     val currentOnGestureStart by rememberUpdatedState(onGestureStart)
     val currentOnGestureEnd by rememberUpdatedState(onGestureEnd)
     val currentConfig by rememberUpdatedState(config)
@@ -646,7 +678,6 @@ fun InteractiveBlurOverlay(
             val shadow = Color.Black.copy(alpha = 0.45f)
             val arrowW = 10.dp.toPx()
             val arrowH = 8.dp.toPx()
-            val dashed = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 8.dp.toPx()))
 
             // Chevron pointing away from the sharp area, tip at distance [at] (negative = up).
             fun chevron(at: Float, up: Boolean) {
@@ -807,12 +838,54 @@ private suspend fun AwaitPointerEventScope.trackTransform(
     }
 }
 
-/** One stroke ready to draw: a path (or a dot for a single point), its colour and width. */
+private val OutsideDimColor = Color.Black.copy(alpha = 0.55f)
+private val UnderlineAndLineThrough = TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+
+/**
+ * Incrementally maintained Path for the active brush stroke: appends only newly arrived touch
+ * points per frame instead of rebuilding 0..N and allocating a new Path at 120 Hz.
+ */
+private class LiveStrokePathCache {
+    val path = androidx.compose.ui.graphics.Path()
+    var builtCount = 0
+    var lastRect: Rect = Rect.Zero
+
+    fun reset() {
+        if (builtCount != 0) {
+            path.rewind()
+            builtCount = 0
+        }
+    }
+
+    fun sync(points: List<NormPoint>, imageRect: Rect): androidx.compose.ui.graphics.Path {
+        val count = points.size
+        if (imageRect != lastRect || count < builtCount) {
+            path.rewind()
+            builtCount = 0
+            lastRect = imageRect
+        }
+        val l = imageRect.left
+        val t = imageRect.top
+        val w = imageRect.width
+        val h = imageRect.height
+        while (builtCount < count) {
+            val p = points[builtCount]
+            val x = l + p.x * w
+            val y = t + p.y * h
+            if (builtCount == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            builtCount++
+        }
+        return path
+    }
+}
+
+/** One stroke ready to draw: a path (or a dot for a single point), its colour and cached Stroke. */
 private class PreparedStroke(
     val path: androidx.compose.ui.graphics.Path?,
     val dot: Offset?,
     val color: Color,
     val width: Float,
+    val stroke: Stroke?,
 )
 
 private fun prepareBrushStrokes(strokes: List<BrushStroke>, imageRect: Rect): List<PreparedStroke> =
@@ -822,7 +895,7 @@ private fun prepareBrushStrokes(strokes: List<BrushStroke>, imageRect: Rect): Li
         val strokeW = ImageEditEngine.brushWidthPx(stroke.strokeWidthPx, imageRect.width)
         fun at(p: NormPoint) = Offset(imageRect.left + p.x * imageRect.width, imageRect.top + p.y * imageRect.height)
         if (stroke.points.size == 1) {
-            PreparedStroke(null, at(stroke.points[0]), color, strokeW)
+            PreparedStroke(null, at(stroke.points[0]), color, strokeW, null)
         } else {
             val path = androidx.compose.ui.graphics.Path().apply {
                 val p0 = at(stroke.points[0])
@@ -832,7 +905,12 @@ private fun prepareBrushStrokes(strokes: List<BrushStroke>, imageRect: Rect): Li
                     lineTo(p.x, p.y)
                 }
             }
-            PreparedStroke(path, null, color, strokeW)
+            val style = Stroke(
+                width = strokeW,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round,
+            )
+            PreparedStroke(path, null, color, strokeW, style)
         }
     }
 
@@ -843,46 +921,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPreparedStrokes
             continue
         }
         val path = stroke.path ?: continue
-        drawPath(
-            path = path,
-            color = stroke.color,
-            style = Stroke(
-                width = stroke.width,
-                cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                join = androidx.compose.ui.graphics.StrokeJoin.Round,
-            ),
-        )
-    }
-}
-
-/** Brush strokes as the export draws them: one path per stroke, width relative to the image. */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBrushStrokes(strokes: List<BrushStroke>, imageRect: Rect) {
-    for (stroke in strokes) {
-        if (stroke.points.isEmpty()) continue
-        val color = Color(stroke.color).let { it.copy(alpha = it.alpha * stroke.alpha) }
-        val strokeW = ImageEditEngine.brushWidthPx(stroke.strokeWidthPx, imageRect.width)
-        fun at(p: NormPoint) = Offset(imageRect.left + p.x * imageRect.width, imageRect.top + p.y * imageRect.height)
-        if (stroke.points.size == 1) {
-            drawCircle(color = color, radius = strokeW / 2f, center = at(stroke.points[0]))
-            continue
-        }
-        val path = androidx.compose.ui.graphics.Path().apply {
-            val p0 = at(stroke.points[0])
-            moveTo(p0.x, p0.y)
-            for (k in 1 until stroke.points.size) {
-                val p = at(stroke.points[k])
-                lineTo(p.x, p.y)
-            }
-        }
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(
-                width = strokeW,
-                cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                join = androidx.compose.ui.graphics.StrokeJoin.Round,
-            ),
-        )
+        val style = stroke.stroke ?: continue
+        drawPath(path = path, color = stroke.color, style = style)
     }
 }
 

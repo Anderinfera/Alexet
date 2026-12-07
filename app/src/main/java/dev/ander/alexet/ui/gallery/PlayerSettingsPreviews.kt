@@ -64,6 +64,9 @@ internal enum class PlayerPreviewKind {
 
 internal val PreviewScreen = Color(0xFF1C1D20)
 internal val PreviewWhite = Color.White
+internal val PreviewClipShape = RoundedCornerShape(10.dp)
+private val SunRayCos = FloatArray(8) { cos(it * PI.toFloat() / 4f) }
+private val SunRaySin = FloatArray(8) { sin(it * PI.toFloat() / 4f) }
 
 /** Theme-adaptive M3 outer bezel framing option and player previews. */
 @Composable
@@ -110,7 +113,7 @@ internal fun PlayerOptionPreview(
     hideSeconds: Int = 4,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
-    PlayerPreviewCanvas(kind, active, modifier.clip(RoundedCornerShape(10.dp)).clickable { open = true }, speed, seekSeconds, hideSeconds)
+    PlayerPreviewCanvas(kind, active, modifier.clip(PreviewClipShape).clickable { open = true }, speed, seekSeconds, hideSeconds)
     if (open) {
         val (title, info) = playerPreviewInfo(kind)
         PreviewInfoCard(
@@ -203,27 +206,27 @@ private fun PlayerPreviewCanvas(
     } else {
         null
     }
-    val shape = RoundedCornerShape(10.dp)
+    val scratchPath = remember { Path() }
     Canvas(
         modifier
             .size(width = 56.dp, height = 40.dp)
             .graphicsLayer { alpha = if (active) 1f else 0.45f }
-            .clip(shape)
+            .clip(PreviewClipShape)
             .then(onScreen.modifier),
     ) {
         val t = drawTime?.value ?: stillFrame
         drawPreviewFrame(bezelColor = bezelColor, viewportColor = viewportColor)
         when (kind) {
-            PlayerPreviewKind.VOLUME -> drawSideSwipe(t, rightSide = true, accent = accent)
-            PlayerPreviewKind.BRIGHTNESS -> drawSideSwipe(t, rightSide = false, accent = accent)
+            PlayerPreviewKind.VOLUME -> drawSideSwipe(t, rightSide = true, accent = accent, path = scratchPath)
+            PlayerPreviewKind.BRIGHTNESS -> drawSideSwipe(t, rightSide = false, accent = accent, path = scratchPath)
             PlayerPreviewKind.LONG_PRESS -> drawLongPress(t, speed, accent, label)
-            PlayerPreviewKind.DOUBLE_TAP -> drawDoubleTap(t, accent, label)
-            PlayerPreviewKind.AUTO_HIDE -> drawAutoHide(t * cycleMs, safeHideSeconds, accent, label)
-            PlayerPreviewKind.DOUBLE_CLICK_PLAYER -> drawDoubleClickToPlayer(t, accent)
-            PlayerPreviewKind.NAV_ARROWS -> drawNavArrows(t, accent)
-            PlayerPreviewKind.GIF -> drawGif(t, active, accent, label)
-            PlayerPreviewKind.PIP -> drawPip(t, accent)
-            PlayerPreviewKind.BACKGROUND_PLAY -> drawBackgroundPlay(t, accent)
+            PlayerPreviewKind.DOUBLE_TAP -> drawDoubleTap(t, accent, label, scratchPath)
+            PlayerPreviewKind.AUTO_HIDE -> drawAutoHide(t * cycleMs, safeHideSeconds, accent, label, scratchPath)
+            PlayerPreviewKind.DOUBLE_CLICK_PLAYER -> drawDoubleClickToPlayer(t, accent, scratchPath)
+            PlayerPreviewKind.NAV_ARROWS -> drawNavArrows(t, accent, scratchPath)
+            PlayerPreviewKind.GIF -> drawGif(t, active, accent, label, scratchPath)
+            PlayerPreviewKind.PIP -> drawPip(t, accent, scratchPath)
+            PlayerPreviewKind.BACKGROUND_PLAY -> drawBackgroundPlay(t, accent, scratchPath)
         }
     }
 }
@@ -269,28 +272,26 @@ internal fun DrawScope.drawLabel(label: TextLayoutResult?, center: Offset, alpha
     drawText(label, topLeft = topLeft, alpha = alpha)
 }
 
-internal fun DrawScope.drawPlayTriangle(center: Offset, radius: Float, color: Color) {
-    val path = Path().apply {
-        moveTo(center.x - radius * 0.6f, center.y - radius)
-        lineTo(center.x + radius, center.y)
-        lineTo(center.x - radius * 0.6f, center.y + radius)
-        close()
-    }
+internal fun DrawScope.drawPlayTriangle(center: Offset, radius: Float, color: Color, path: Path = Path()) {
+    path.rewind()
+    path.moveTo(center.x - radius * 0.6f, center.y - radius)
+    path.lineTo(center.x + radius, center.y)
+    path.lineTo(center.x - radius * 0.6f, center.y + radius)
+    path.close()
     drawPath(path, color)
 }
 
-internal fun DrawScope.drawChevron(center: Offset, half: Float, pointsRight: Boolean, color: Color, stroke: Float) {
+internal fun DrawScope.drawChevron(center: Offset, half: Float, pointsRight: Boolean, color: Color, stroke: Float, path: Path = Path()) {
     val dir = if (pointsRight) 1f else -1f
-    val path = Path().apply {
-        moveTo(center.x - dir * half * 0.5f, center.y - half)
-        lineTo(center.x + dir * half * 0.5f, center.y)
-        lineTo(center.x - dir * half * 0.5f, center.y + half)
-    }
+    path.rewind()
+    path.moveTo(center.x - dir * half * 0.5f, center.y - half)
+    path.lineTo(center.x + dir * half * 0.5f, center.y)
+    path.lineTo(center.x - dir * half * 0.5f, center.y + half)
     drawPath(path, color, style = Stroke(stroke, cap = StrokeCap.Round))
 }
 
 /** Volume (right edge) or brightness (left edge): a finger slides up and the level fills. */
-private fun DrawScope.drawSideSwipe(t: Float, rightSide: Boolean, accent: Color) {
+private fun DrawScope.drawSideSwipe(t: Float, rightSide: Boolean, accent: Color, path: Path) {
     val w = size.width
     val h = size.height
     val move = ease(seg(t, 0.15f, 0.65f))
@@ -314,16 +315,15 @@ private fun DrawScope.drawSideSwipe(t: Float, rightSide: Boolean, accent: Color)
     val glyph = PreviewWhite.copy(alpha = 0.35f + 0.65f * shown)
     if (rightSide) {
         val u = 1.dp.toPx()
-        val body = Path().apply {
-            moveTo(c.x - 5f * u, c.y - 2.5f * u)
-            lineTo(c.x - 2f * u, c.y - 2.5f * u)
-            lineTo(c.x + 2f * u, c.y - 6f * u)
-            lineTo(c.x + 2f * u, c.y + 6f * u)
-            lineTo(c.x - 2f * u, c.y + 2.5f * u)
-            lineTo(c.x - 5f * u, c.y + 2.5f * u)
-            close()
-        }
-        drawPath(body, glyph)
+        path.rewind()
+        path.moveTo(c.x - 5f * u, c.y - 2.5f * u)
+        path.lineTo(c.x - 2f * u, c.y - 2.5f * u)
+        path.lineTo(c.x + 2f * u, c.y - 6f * u)
+        path.lineTo(c.x + 2f * u, c.y + 6f * u)
+        path.lineTo(c.x - 2f * u, c.y + 2.5f * u)
+        path.lineTo(c.x - 5f * u, c.y + 2.5f * u)
+        path.close()
+        drawPath(path, glyph)
         val waves = 1 + (level * 2.99f).toInt()
         repeat(waves) { i ->
             val r = (4f + 3f * i) * u
@@ -340,10 +340,13 @@ private fun DrawScope.drawSideSwipe(t: Float, rightSide: Boolean, accent: Color)
     } else {
         val u = 1.dp.toPx()
         drawCircle(glyph, radius = (2f + 1.5f * level) * u, center = c)
-        repeat(8) { i ->
-            val a = i * PI.toFloat() / 4f
-            val dir = Offset(cos(a), sin(a))
-            drawLine(glyph, c + dir * (5f * u), c + dir * ((6.5f + 1.5f * level) * u), strokeWidth = 1.2f * u, cap = StrokeCap.Round)
+        val innerR = 5f * u
+        val outerR = (6.5f + 1.5f * level) * u
+        val sw = 1.2f * u
+        for (i in 0 until 8) {
+            val dx = SunRayCos[i]
+            val dy = SunRaySin[i]
+            drawLine(glyph, Offset(c.x + dx * innerR, c.y + dy * innerR), Offset(c.x + dx * outerR, c.y + dy * outerR), strokeWidth = sw, cap = StrokeCap.Round)
         }
     }
 
@@ -374,7 +377,7 @@ private fun DrawScope.drawLongPress(t: Float, speed: Float, accent: Color, label
 }
 
 /** Two taps on the right: the step jumps forward and shows as "+Ns". */
-private fun DrawScope.drawDoubleTap(t: Float, accent: Color, label: TextLayoutResult?) {
+private fun DrawScope.drawDoubleTap(t: Float, accent: Color, label: TextLayoutResult?, path: Path) {
     val w = size.width
     val h = size.height
     val tap = Offset(w * 0.72f, h * 0.55f)
@@ -388,8 +391,8 @@ private fun DrawScope.drawDoubleTap(t: Float, accent: Color, label: TextLayoutRe
     if (shown > 0f) {
         val cy = h * 0.3f
         val stroke = 1.4.dp.toPx()
-        drawChevron(Offset(w * 0.7f, cy), 3.dp.toPx(), true, PreviewWhite.copy(alpha = shown), stroke)
-        drawChevron(Offset(w * 0.7f + 4.dp.toPx(), cy), 3.dp.toPx(), true, PreviewWhite.copy(alpha = shown), stroke)
+        drawChevron(Offset(w * 0.7f, cy), 3.dp.toPx(), true, PreviewWhite.copy(alpha = shown), stroke, path)
+        drawChevron(Offset(w * 0.7f + 4.dp.toPx(), cy), 3.dp.toPx(), true, PreviewWhite.copy(alpha = shown), stroke, path)
     }
     drawLabel(label, Offset(w * 0.72f, h * 0.72f), shown)
 
@@ -403,7 +406,7 @@ private fun DrawScope.drawDoubleTap(t: Float, accent: Color, label: TextLayoutRe
 }
 
 /** A tap brings the controls; they go after the chosen time, counted down around the play button. */
-private fun DrawScope.drawAutoHide(ms: Float, hideSeconds: Int, accent: Color, label: TextLayoutResult?) {
+private fun DrawScope.drawAutoHide(ms: Float, hideSeconds: Int, accent: Color, label: TextLayoutResult?, path: Path) {
     val w = size.width
     val h = size.height
     val hideMs = safeAutoHideSeconds(hideSeconds) * 1000f
@@ -414,7 +417,7 @@ private fun DrawScope.drawAutoHide(ms: Float, hideSeconds: Int, accent: Color, l
     if (visible <= 0f) return
 
     drawRect(Color.Black.copy(alpha = 0.3f * visible))
-    drawPlayTriangle(c, 4.dp.toPx(), PreviewWhite.copy(alpha = visible))
+    drawPlayTriangle(c, 4.dp.toPx(), PreviewWhite.copy(alpha = visible), path)
     // Time left before they hide.
     val left = 1f - seg(ms, 300f, 300f + hideMs)
     val r = 8.dp.toPx()
@@ -436,36 +439,46 @@ private fun DrawScope.drawAutoHide(ms: Float, hideSeconds: Int, accent: Color, l
 }
 
 /** Double tap on a video tile in the grid: it opens straight in the player. */
-private fun DrawScope.drawDoubleClickToPlayer(t: Float, accent: Color) {
+private fun DrawScope.drawDoubleClickToPlayer(t: Float, accent: Color, path: Path) {
     val w = size.width
     val h = size.height
     val gap = 3.dp.toPx()
     val tileW = (w - gap * 4f) / 3f
     val tileH = tileW * 0.85f
     val top = (h - tileH) / 2f
-    val tiles = List(3) { i -> Rect(Offset(gap + i * (tileW + gap), top), Size(tileW, tileH)) }
     val radius = CornerRadius(2.dp.toPx())
-    tiles.forEachIndexed { i, r ->
-        if (i != 1) drawRoundRect(PreviewWhite.copy(alpha = 0.22f), r.topLeft, r.size, radius)
-    }
+    val tileSize = Size(tileW, tileH)
+    val dimTileColor = PreviewWhite.copy(alpha = 0.22f)
+    drawRoundRect(dimTileColor, Offset(gap, top), tileSize, radius)
+    drawRoundRect(dimTileColor, Offset(gap + 2f * (tileW + gap), top), tileSize, radius)
     val open = ease(seg(t, 0.42f, 0.58f)) * (1f - seg(t, 0.92f, 1f))
-    val from = tiles[1]
-    val rect = Rect(
-        lerp(from.left, 0f, open),
-        lerp(from.top, 0f, open),
-        lerp(from.right, w, open),
-        lerp(from.bottom, h, open),
+    val fromLeft = gap + tileW + gap
+    val fromRight = fromLeft + tileW
+    val fromBottom = top + tileH
+    val rectLeft = lerp(fromLeft, 0f, open)
+    val rectTop = lerp(top, 0f, open)
+    val rectRight = lerp(fromRight, w, open)
+    val rectBottom = lerp(fromBottom, h, open)
+    drawRoundRect(
+        accent.copy(alpha = 0.55f + 0.2f * open),
+        Offset(rectLeft, rectTop),
+        Size(rectRight - rectLeft, rectBottom - rectTop),
+        CornerRadius(lerp(2.dp.toPx(), 0f, open)),
     )
-    drawRoundRect(accent.copy(alpha = 0.55f + 0.2f * open), rect.topLeft, rect.size, CornerRadius(lerp(2.dp.toPx(), 0f, open)))
-    drawPlayTriangle(rect.center, lerp(2.5.dp.toPx(), 5.dp.toPx(), open), PreviewWhite)
-    val tap = from.center + Offset(2.dp.toPx(), 3.dp.toPx())
+    drawPlayTriangle(
+        Offset((rectLeft + rectRight) / 2f, (rectTop + rectBottom) / 2f),
+        lerp(2.5.dp.toPx(), 5.dp.toPx(), open),
+        PreviewWhite,
+        path,
+    )
+    val tap = Offset(fromLeft + tileW / 2f + 2.dp.toPx(), top + tileH / 2f + 3.dp.toPx())
     drawFinger(tap, seg(t, 0.04f, 0.1f) * (1f - seg(t, 0.38f, 0.44f)))
     drawRipple(tap, seg(t, 0.1f, 0.3f), PreviewWhite)
     drawRipple(tap, seg(t, 0.2f, 0.4f), PreviewWhite)
 }
 
 /** Side arrows: a tap on the right one slides to the next picture, the left one back. */
-private fun DrawScope.drawNavArrows(t: Float, accent: Color) {
+private fun DrawScope.drawNavArrows(t: Float, accent: Color, path: Path) {
     val w = size.width
     val h = size.height
     val forward = ease(seg(t, 0.35f, 0.5f)) - ease(seg(t, 0.8f, 0.95f))
@@ -479,14 +492,14 @@ private fun DrawScope.drawNavArrows(t: Float, accent: Color) {
     val stroke = 1.6.dp.toPx()
     val left = Offset(5.dp.toPx(), cy)
     val right = Offset(w - 5.dp.toPx(), cy)
-    drawChevron(left, half, false, PreviewWhite, stroke)
-    drawChevron(right, half, true, PreviewWhite, stroke)
+    drawChevron(left, half, false, PreviewWhite, stroke, path)
+    drawChevron(right, half, true, PreviewWhite, stroke, path)
     drawRipple(right, seg(t, 0.25f, 0.45f), PreviewWhite)
     drawRipple(left, seg(t, 0.7f, 0.9f), PreviewWhite)
 }
 
 /** A GIF tile playing by itself; off, it waits for a tap. */
-private fun DrawScope.drawGif(t: Float, active: Boolean, accent: Color, label: TextLayoutResult?) {
+private fun DrawScope.drawGif(t: Float, active: Boolean, accent: Color, label: TextLayoutResult?, path: Path) {
     val w = size.width
     val h = size.height
     val tri = if (t < 0.5f) t * 2f else 2f - t * 2f
@@ -494,14 +507,14 @@ private fun DrawScope.drawGif(t: Float, active: Boolean, accent: Color, label: T
     drawLine(PreviewWhite.copy(alpha = 0.25f), Offset(w * 0.12f, h * 0.82f), Offset(w * 0.88f, h * 0.82f), strokeWidth = 1.dp.toPx())
     drawCircle(accent, radius = 4.dp.toPx(), center = ball)
     drawLabel(label, Offset(11.dp.toPx(), 8.dp.toPx()), 1f, background = Color.Black.copy(alpha = 0.6f))
-    if (!active) drawPlayTriangle(Offset(w * 0.5f, h * 0.45f), 5.dp.toPx(), PreviewWhite)
+    if (!active) drawPlayTriangle(Offset(w * 0.5f, h * 0.45f), 5.dp.toPx(), PreviewWhite, path)
 }
 
 /**
  * Picture in picture: the button at the top is tapped, the video shrinks into a small window in
  * the corner, over other apps (tiles), and plays on there.
  */
-private fun DrawScope.drawPip(t: Float, accent: Color) {
+private fun DrawScope.drawPip(t: Float, accent: Color, path: Path) {
     val w = size.width
     val h = size.height
     val button = Offset(w - 7.dp.toPx(), 6.dp.toPx())
@@ -542,7 +555,7 @@ private fun DrawScope.drawPip(t: Float, accent: Color) {
         cornerRadius = CornerRadius(3.dp.toPx()),
         style = Stroke(1.dp.toPx()),
     )
-    drawPlayTriangle(frame.center, lerp(5.dp.toPx(), 3.dp.toPx(), f), PreviewWhite.copy(alpha = 0.85f))
+    drawPlayTriangle(frame.center, lerp(5.dp.toPx(), 3.dp.toPx(), f), PreviewWhite.copy(alpha = 0.85f), path)
     // The button (a small window in a frame), until the video has gone.
     val buttonAlpha = 1f - seg(t, 0.25f, 0.35f) * (1f - back)
     if (buttonAlpha > 0f) {
@@ -569,13 +582,13 @@ private fun DrawScope.drawPip(t: Float, accent: Color) {
  * Background playback: the app is left (the screen goes dark), the sound plays on (waves), and
  * the notification at the top has the pause button.
  */
-private fun DrawScope.drawBackgroundPlay(t: Float, accent: Color) {
+private fun DrawScope.drawBackgroundPlay(t: Float, accent: Color, path: Path) {
     val w = size.width
     val h = size.height
     val dark = ease(seg(t, 0.15f, 0.35f)) * (1f - seg(t, 0.9f, 1f))
     // The video, fading out as the app is left.
     drawRect(Color(0xFF34363C).copy(alpha = 1f - dark))
-    drawPlayTriangle(Offset(w / 2f, h / 2f), 5.dp.toPx(), PreviewWhite.copy(alpha = 0.85f * (1f - dark)))
+    drawPlayTriangle(Offset(w / 2f, h / 2f), 5.dp.toPx(), PreviewWhite.copy(alpha = 0.85f * (1f - dark)), path)
     if (dark <= 0f) return
     // Sound waves around a note: it still plays.
     val center = Offset(w / 2f, h * 0.62f)

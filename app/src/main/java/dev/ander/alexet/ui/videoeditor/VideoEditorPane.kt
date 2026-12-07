@@ -146,7 +146,7 @@ fun VideoEditorPane(
     // Display aspect of each clip with its rotation tag applied. MediaStore sizes ignore that tag,
     // so a portrait recording (landscape frames + 90°) looked landscape and got stretched.
     val displayAspects = remember { mutableStateMapOf<Long, Float>() }
-    val clipMediaIds = state.project.clips.map { it.media.id }.distinct()
+    val clipMediaIds = remember(state.project.clips) { state.project.clips.map { it.media.id }.distinct() }
     LaunchedEffect(state, clipMediaIds) {
         val missing = state.project.clips.map { it.media }.distinctBy { it.id }.filter { it.id !in displayAspects }
         if (missing.isNotEmpty()) {
@@ -824,30 +824,37 @@ fun VideoEditorPane(
                             update = { textureView ->
                                 val currentClip = playheadClip ?: activeClip
                                 // Runs on every frame of playback: the layer is set again only when the
-                                // colour settings change (a new matrix, paint and layer each frame before).
+                                // colour settings change (reusing a single Paint and primitive cache).
                                 // Neutral values need no layer: an offscreen layer on every 4K frame
                                 // only cost GPU time and battery.
-                                val adjust = currentClip
-                                    ?.takeUnless {
-                                        it.brightness == 0f && it.contrast == 0f && it.saturation == 0f && it.gamma == 1f
-                                    }
-                                    ?.let { listOf(it.brightness, it.contrast, it.saturation, it.gamma) }
-                                if (textureView.getTag(R.id.video_preview_adjust) != adjust) {
-                                    textureView.setTag(R.id.video_preview_adjust, adjust)
-                                    if (currentClip != null && adjust != null) {
+                                val cache = (textureView.getTag(R.id.video_preview_adjust) as? VideoPreviewAdjustCache)
+                                    ?: VideoPreviewAdjustCache().also { textureView.setTag(R.id.video_preview_adjust, it) }
+                                if (currentClip != null &&
+                                    (currentClip.brightness != 0f || currentClip.contrast != 0f || currentClip.saturation != 0f || currentClip.gamma != 1f)
+                                ) {
+                                    val b = currentClip.brightness
+                                    val c = currentClip.contrast
+                                    val s = currentClip.saturation
+                                    val g = currentClip.gamma
+                                    if (!cache.active || cache.b != b || cache.c != c || cache.s != s || cache.g != g) {
+                                        cache.active = true
+                                        cache.b = b
+                                        cache.c = c
+                                        cache.s = s
+                                        cache.g = g
                                         val cmArray = ImageEditEngine.createColorMatrixArray(
-                                            brightness = currentClip.brightness,
-                                            contrast = currentClip.contrast,
-                                            saturation = currentClip.saturation,
-                                            gamma = currentClip.gamma,
+                                            brightness = b,
+                                            contrast = c,
+                                            saturation = s,
+                                            gamma = g,
                                         )
-                                        val paint = Paint().apply {
-                                            colorFilter = ColorMatrixColorFilter(cmArray)
-                                        }
-                                        textureView.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
-                                    } else {
-                                        textureView.setLayerType(View.LAYER_TYPE_NONE, null)
+                                        cache.paint.colorFilter = ColorMatrixColorFilter(cmArray)
+                                        textureView.setLayerType(View.LAYER_TYPE_HARDWARE, cache.paint)
                                     }
+                                } else if (cache.active) {
+                                    cache.active = false
+                                    cache.paint.colorFilter = null
+                                    textureView.setLayerType(View.LAYER_TYPE_NONE, null)
                                 }
                             },
                             modifier = Modifier
@@ -1231,6 +1238,16 @@ private fun readDisplayAspect(context: Context, media: GalleryMedia): Float? {
     } finally {
         runCatching { retriever.release() }
     }
+}
+
+/** Reusable paint & primitive adjust cache attached to the preview TextureView tag. */
+private class VideoPreviewAdjustCache {
+    val paint: Paint = Paint()
+    var active: Boolean = false
+    var b: Float = 0f
+    var c: Float = 0f
+    var s: Float = 0f
+    var g: Float = 1f
 }
 
 /** A clip whose position is this close to its trim end is treated as finished. */

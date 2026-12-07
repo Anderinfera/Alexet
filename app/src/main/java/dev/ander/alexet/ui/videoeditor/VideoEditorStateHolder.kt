@@ -490,15 +490,50 @@ class VideoEditorStateHolder(
 
     /**
      * Snaps timeMs to the closest snap point if within thresholdMs.
+     * Scans the 4 track lists directly to avoid per-drag-frame LinkedHashSet/ArrayList allocations.
      */
     fun snapTimestamp(timeMs: Long, excludeId: String? = null, thresholdMs: Long = 200L): Long {
         var closest = timeMs
-        var minDiff = thresholdMs + 1
-        for (pt in getTimelineSnapPoints(excludeId)) {
+        var minDiff = thresholdMs + 1L
+        fun consider(pt: Long) {
             val diff = kotlin.math.abs(timeMs - pt)
             if (diff < minDiff && diff <= thresholdMs) {
                 minDiff = diff
                 closest = pt
+            }
+        }
+        consider(0L)
+        consider(playheadMs)
+        val clips = project.clips
+        for (i in clips.indices) {
+            val clip = clips[i]
+            if (clip.id != excludeId) {
+                consider(clip.timelineStartMs)
+                consider(clip.timelineStartMs + clip.trimmedDurationMs)
+            }
+        }
+        val audioTracks = project.audioTracks
+        for (i in audioTracks.indices) {
+            val audio = audioTracks[i]
+            if (audio.id != excludeId) {
+                consider(audio.timelineStartMs)
+                consider(audio.timelineStartMs + audio.trimmedDurationMs)
+            }
+        }
+        val textOverlays = project.textOverlays
+        for (i in textOverlays.indices) {
+            val text = textOverlays[i]
+            if (text.id != excludeId) {
+                consider(text.startTimelineMs)
+                consider(text.endTimelineMs)
+            }
+        }
+        val imageOverlays = project.imageOverlays
+        for (i in imageOverlays.indices) {
+            val img = imageOverlays[i]
+            if (img.id != excludeId) {
+                consider(img.startTimelineMs)
+                consider(img.endTimelineMs)
             }
         }
         return closest

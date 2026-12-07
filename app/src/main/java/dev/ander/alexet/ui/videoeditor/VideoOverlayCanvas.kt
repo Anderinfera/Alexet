@@ -73,6 +73,15 @@ import dev.ander.alexet.data.videoeditor.VideoExportPlanner
 import dev.ander.alexet.data.videoeditor.VideoProjectAspectRatio
 import kotlin.math.roundToInt
 
+private val FramingScrimColor = Color.Black.copy(alpha = 0.58f)
+private val FramingDashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+private val VideoUnderlineAndLineThrough = androidx.compose.ui.text.style.TextDecoration.combine(
+    listOf(
+        androidx.compose.ui.text.style.TextDecoration.Underline,
+        androidx.compose.ui.text.style.TextDecoration.LineThrough,
+    ),
+)
+
 @Composable
 fun VideoOverlayCanvas(
     state: VideoEditorStateHolder,
@@ -279,16 +288,19 @@ fun VideoOverlayCanvas(
                 .zIndex(1f),
         ) {
             if (isFramingActive && targetAspect != null) {
+                val framingDensity = LocalDensity.current
+                val framingStroke = remember(framingDensity) {
+                    with(framingDensity) { Stroke(width = 2.dp.toPx(), pathEffect = FramingDashEffect) }
+                }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     // Draw dark ghost scrim outside the aspect box
-                    val scrimColor = Color.Black.copy(alpha = 0.58f)
                     if (leftScrim > 0) {
-                        drawRect(scrimColor, Offset(0f, 0f), Size(leftScrim, containerHeight))
-                        drawRect(scrimColor, Offset(leftScrim + frameWidth, 0f), Size(leftScrim, containerHeight))
+                        drawRect(FramingScrimColor, Offset(0f, 0f), Size(leftScrim, containerHeight))
+                        drawRect(FramingScrimColor, Offset(leftScrim + frameWidth, 0f), Size(leftScrim, containerHeight))
                     }
                     if (topScrim > 0) {
-                        drawRect(scrimColor, Offset(0f, 0f), Size(containerWidth, topScrim))
-                        drawRect(scrimColor, Offset(0f, topScrim + frameHeight), Size(containerWidth, topScrim))
+                        drawRect(FramingScrimColor, Offset(0f, 0f), Size(containerWidth, topScrim))
+                        drawRect(FramingScrimColor, Offset(0f, topScrim + frameHeight), Size(containerWidth, topScrim))
                     }
 
                     // Dashed bounding rectangle around aspect frame
@@ -296,10 +308,7 @@ fun VideoOverlayCanvas(
                         color = accent,
                         topLeft = Offset(leftScrim, topScrim),
                         size = Size(frameWidth, frameHeight),
-                        style = Stroke(
-                            width = 2.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
-                        ),
+                        style = framingStroke,
                     )
                 }
             }
@@ -371,12 +380,12 @@ fun VideoOverlayCanvas(
                         fontSize = item.fontSize.sp,
                         fontWeight = if (item.isBold) FontWeight.Bold else FontWeight.Normal,
                         fontStyle = if (item.isItalic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
-                        textDecoration = androidx.compose.ui.text.style.TextDecoration.combine(
-                            listOfNotNull(
-                                androidx.compose.ui.text.style.TextDecoration.Underline.takeIf { item.isUnderline },
-                                androidx.compose.ui.text.style.TextDecoration.LineThrough.takeIf { item.isStrikethrough },
-                            ),
-                        ),
+                        textDecoration = when {
+                            item.isUnderline && item.isStrikethrough -> VideoUnderlineAndLineThrough
+                            item.isUnderline -> androidx.compose.ui.text.style.TextDecoration.Underline
+                            item.isStrikethrough -> androidx.compose.ui.text.style.TextDecoration.LineThrough
+                            else -> androidx.compose.ui.text.style.TextDecoration.None
+                        },
                         textAlign = when (item.alignment) {
                             0 -> androidx.compose.ui.text.style.TextAlign.Left
                             2 -> androidx.compose.ui.text.style.TextAlign.Right

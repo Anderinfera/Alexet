@@ -170,4 +170,30 @@ class VideoEditorStateHolderTest {
         assertEquals(0L, previousClipTargetMs(clips, 6_000L))
         assertEquals(8_000L, nextClipTargetMs(clips, 6_000L, total))
     }
+
+    @Test
+    fun snapTimestampMatchesDirectScanAndExclusion() {
+        val clip1 = VideoClipItem(media = sampleVideo(1L, 3_000L), sourceDurationMs = 3_000L, timelineStartMs = 0L, startTrimMs = 0L, endTrimMs = 3_000L)
+        val clip2 = VideoClipItem(media = sampleVideo(2L, 3_000L), sourceDurationMs = 3_000L, timelineStartMs = 5_000L, startTrimMs = 0L, endTrimMs = 3_000L)
+        val state = VideoEditorStateHolder(
+            listOf(clip1.media),
+            stubContext(),
+            restored = VideoProjectState(clips = listOf(clip1, clip2)),
+        )
+        try {
+            state.playheadMs = 2_000L
+            // Snaps to playhead within threshold
+            assertEquals(2_000L, state.snapTimestamp(2_120L, thresholdMs = 200L))
+            // Snaps to clip2 start when clip1 is excluded
+            assertEquals(5_000L, state.snapTimestamp(4_900L, excludeId = clip1.id, thresholdMs = 200L))
+            // Excludes clip2's own boundaries when snapping clip2
+            assertEquals(4_900L, state.snapTimestamp(4_900L, excludeId = clip2.id, thresholdMs = 200L))
+            // Snaps to 0L
+            assertEquals(0L, state.snapTimestamp(150L, excludeId = clip1.id, thresholdMs = 200L))
+            // Unchanged outside threshold
+            assertEquals(3_800L, state.snapTimestamp(3_800L, thresholdMs = 200L))
+        } finally {
+            state.release()
+        }
+    }
 }

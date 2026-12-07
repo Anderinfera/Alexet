@@ -13,7 +13,7 @@ import dev.ander.alexet.ui.components.DialogCheckRow
 import dev.ander.alexet.ui.components.DialogIconBadge
 import dev.ander.alexet.ui.components.DialogRadioRow
 import androidx.compose.animation.core.Spring
-import dev.ander.alexet.ui.components.animateFloatAsState
+import dev.ander.alexet.ui.components.deferredAnimateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -780,8 +780,9 @@ fun AlbumPickerDialog(
                     ) {
                         items(displayed, key = { it.id }) { album ->
                             val isSelected = album.id == selectedId
-                            val itemScale by animateFloatAsState(
+                            val itemScale by deferredAnimateFloatAsState(
                                 targetValue = if (isSelected) 0.93f else 1f,
+                                restingValue = 1f,
                                 animationSpec = spring(
                                     stiffness = Spring.StiffnessMediumLow,
                                     dampingRatio = Spring.DampingRatioMediumBouncy,

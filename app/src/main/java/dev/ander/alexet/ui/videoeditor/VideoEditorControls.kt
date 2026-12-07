@@ -142,7 +142,7 @@ fun VideoEditorControls(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        listOf(-1000L to "-1s", -100L to "-100ms", 100L to "+100ms", 1000L to "+1s").forEach { (delta, label) ->
+                        PlayheadStepPresets.forEach { (delta, label) ->
                             FilledTonalButton(
                                 onClick = { state.seekTo(state.playheadMs + delta) },
                                 shape = CircleShape,
@@ -210,12 +210,11 @@ fun VideoEditorControls(
                     }
 
                     // Speed Pill Chips
-                    val speedOptions = remember { listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f) }
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(speedOptions) { spd ->
+                        items(SpeedPresets) { spd ->
                             val selected = currentSpeed == spd
                             VideoToolPillChip(
                                 selected = selected,
@@ -632,7 +631,7 @@ fun VideoEditorControls(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                             ) {
-                                listOf(0f, 90f, 180f, 270f).forEach { deg ->
+                                OverlayRotationPresets.forEach { deg ->
                                     VideoToolPillChip(
                                         selected = selectedText.rotationDeg.roundToInt() == deg.toInt(),
                                         onClick = {
@@ -768,7 +767,7 @@ fun VideoEditorControls(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                             ) {
-                                listOf(0f, 90f, 180f, 270f).forEach { deg ->
+                                OverlayRotationPresets.forEach { deg ->
                                     VideoToolPillChip(
                                         selected = selectedImage.rotationDeg.roundToInt() == deg.toInt(),
                                         onClick = {
@@ -1204,3 +1203,7 @@ private fun VideoToolPillChip(
         },
     )
 }
+
+private val PlayheadStepPresets = listOf(-1000L to "-1s", -100L to "-100ms", 100L to "+100ms", 1000L to "+1s")
+private val SpeedPresets = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f)
+private val OverlayRotationPresets = listOf(0f, 90f, 180f, 270f)

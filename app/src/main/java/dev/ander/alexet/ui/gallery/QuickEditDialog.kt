@@ -460,34 +460,47 @@ private fun rememberEdgeBlur(scroll: ScrollState): Modifier {
     val bandPx = with(LocalDensity.current) { 44.dp.toPx() }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val shader = remember { RuntimeShader(EDGE_BLUR_SHADER) }
-        return Modifier.graphicsLayer {
-            val amount = (scroll.value / bandPx).coerceIn(0f, 1f)
-            renderEffect = if (amount <= 0f) {
-                null
-            } else {
-                shader.setFloatUniform("band", bandPx)
-                shader.setFloatUniform("amount", amount)
-                android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+        return remember(scroll, bandPx, shader) {
+            var cachedAmount = Float.NaN
+            var cachedEffect: androidx.compose.ui.graphics.RenderEffect? = null
+            Modifier.graphicsLayer {
+                val amount = (scroll.value / bandPx).coerceIn(0f, 1f)
+                if (amount != cachedAmount) {
+                    cachedAmount = amount
+                    cachedEffect = if (amount <= 0f) {
+                        null
+                    } else {
+                        shader.setFloatUniform("band", bandPx)
+                        shader.setFloatUniform("amount", amount)
+                        android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+                    }
+                }
+                renderEffect = cachedEffect
             }
         }
     }
-    return Modifier
-        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            val amount = (scroll.value / bandPx).coerceIn(0f, 1f)
-            if (amount > 0f) {
-                drawRect(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 1f - amount),
-                        1f to Color.Black,
-                        startY = 0f,
-                        endY = bandPx,
-                    ),
-                    blendMode = BlendMode.DstIn,
-                )
+    return remember(scroll, bandPx) {
+        var cachedAmount = Float.NaN
+        var cachedBrush: Brush? = null
+        Modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val amount = (scroll.value / bandPx).coerceIn(0f, 1f)
+                if (amount > 0f) {
+                    if (amount != cachedAmount) {
+                        cachedAmount = amount
+                        cachedBrush = Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 1f - amount),
+                            1f to Color.Black,
+                            startY = 0f,
+                            endY = bandPx,
+                        )
+                    }
+                    cachedBrush?.let { drawRect(it, blendMode = BlendMode.DstIn) }
+                }
             }
-        }
+    }
 }
 
 /** Blur growing toward the top edge over [band] px, fading out there too ([amount] 0..1). */
