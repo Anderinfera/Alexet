@@ -4,16 +4,17 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -87,37 +88,72 @@ fun AiNexus(
     loop: Boolean = false,
 ) {
     val style = config.style(AiEffect.RESULTS_NEXUS)
-    val strength by if (loop && config.isTimed(AiEffect.RESULTS_NEXUS)) {
+    val strengthState = if (loop && config.isTimed(AiEffect.RESULTS_NEXUS)) {
         rememberLoopingGlow(style.durationMs)
     } else {
         rememberEffectStrength(config, AiEffect.RESULTS_NEXUS, active, trigger)
     }
-    if (!style.enabled || strength <= 0f || LocalLightMode.current) return
+    // Only recompose when crossing 0f visibility; animated strength values are read in draw phase.
+    val visible by remember(strengthState) { derivedStateOf { strengthState.value > 0f } }
+    if (!style.enabled || !visible || LocalLightMode.current) return
     val colors = aiColors(config, AiEffect.RESULTS_NEXUS)
     val trails = remember { NexusTrails() }
-    var frameNanos by remember { mutableLongStateOf(0L) }
+    val frameNanos = remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
-        while (true) withFrameNanos { frameNanos = it }
+        while (true) withFrameNanos { frameNanos.longValue = it }
     }
-    // One path for the mask, refilled each frame instead of a new one.
-    val mask = remember { Path().apply { fillType = PathFillType.EvenOdd } }
+    // Cached EvenOdd clip mask: only rebuilt when the visible tile rects, canvas size, or radius change.
+    val maskCache = remember { NexusMaskCache() }
     // Its own layer: each frame redraws only the lights, not the photos.
     Canvas(modifier.fillMaxSize().graphicsLayer()) {
-        val now = frameNanos
+        val now = frameNanos.longValue
+        val strength = strengthState.value
+        if (strength <= 0f) return@Canvas
         val g = grid() ?: return@Canvas
         if (g.tiles.isEmpty()) return@Canvas
         // The speed is read every frame: a change applies to the trails already running.
         trails.step(now, g, size.width, size.height, style.count, style.speed * 1.dp.toPx())
-        mask.rewind()
-        mask.fillType = PathFillType.EvenOdd
-        mask.addRect(Rect(Offset.Zero, size))
-        val r = CornerRadius(TILE_RADIUS.toPx())
-        for (t in g.tiles) mask.addRoundRect(RoundRect(t, r))
+        val mask = maskCache.update(g, size, TILE_RADIUS.toPx())
         val head = 2.6.dp.toPx() * style.width.coerceIn(0.6f, 1.8f)
         val fade = END_FADE.toPx()
         clipPath(mask) {
             for (t in trails.list) drawTrail(t, g, colors, head, fade, strength * style.brightness)
         }
+    }
+}
+
+private class NexusMaskCache {
+    private val path = Path().apply { fillType = PathFillType.EvenOdd }
+    private var lastGrid: NexusGrid? = null
+    private var lastTiles: List<Rect>? = null
+    private var lastSize: Size = Size.Unspecified
+    private var lastRadius = Float.NaN
+
+    fun update(g: NexusGrid, size: Size, radiusPx: Float): Path {
+        val sameBounds = lastSize == size && lastRadius == radiusPx
+        if (sameBounds && (g === lastGrid || sameTiles(lastTiles, g.tiles))) {
+            lastGrid = g
+            return path
+        }
+        path.rewind()
+        path.fillType = PathFillType.EvenOdd
+        path.addRect(Rect(Offset.Zero, size))
+        val r = CornerRadius(radiusPx)
+        for (t in g.tiles) path.addRoundRect(RoundRect(t, r))
+        lastGrid = g
+        lastTiles = g.tiles
+        lastSize = size
+        lastRadius = radiusPx
+        return path
+    }
+
+    private fun sameTiles(a: List<Rect>?, b: List<Rect>): Boolean {
+        if (a === b) return true
+        if (a == null || a.size != b.size) return false
+        for (i in a.indices) {
+            if (a[i] != b[i]) return false
+        }
+        return true
     }
 }
 
@@ -219,6 +255,8 @@ private fun DrawScope.drawTrail(t: Trail, g: NexusGrid, colors: List<Color>, hea
     val a = strength.coerceIn(0f, 1f)
     val tail = t.pos - t.dir * t.length
     val stops = TAIL_STOPS
+    val tailPt = point(tail)
+    val headPt = point(t.pos)
     // Tail: fades to nothing behind the head, round ends.
     drawLine(
         brush = Brush.linearGradient(
@@ -226,11 +264,11 @@ private fun DrawScope.drawTrail(t: Trail, g: NexusGrid, colors: List<Color>, hea
                 val s = tail + (t.pos - tail) * i / stops
                 color.copy(alpha = 0.85f * (i / stops.toFloat()) * along(s))
             },
-            start = point(tail),
-            end = point(t.pos),
+            start = tailPt,
+            end = headPt,
         ),
-        start = point(tail),
-        end = point(t.pos),
+        start = tailPt,
+        end = headPt,
         strokeWidth = head * 0.9f,
         cap = StrokeCap.Round,
         alpha = a,
@@ -238,14 +276,13 @@ private fun DrawScope.drawTrail(t: Trail, g: NexusGrid, colors: List<Color>, hea
     // Head: a soft round glow with a bright core.
     val headAlpha = a * along(t.pos)
     if (headAlpha <= 0.001f) return
-    val center = point(t.pos)
     drawCircle(
-        brush = Brush.radialGradient(listOf(color, color.copy(alpha = 0.35f), Color.Transparent), center = center, radius = head * 1.6f),
+        brush = Brush.radialGradient(listOf(color, color.copy(alpha = 0.35f), Color.Transparent), center = headPt, radius = head * 1.6f),
         radius = head * 1.6f,
-        center = center,
+        center = headPt,
         alpha = headAlpha,
     )
-    drawCircle(Color.White.copy(alpha = 0.7f), radius = head * 0.45f, center = center, alpha = headAlpha)
+    drawCircle(Color.White.copy(alpha = 0.7f), radius = head * 0.45f, center = headPt, alpha = headAlpha)
 }
 
 private const val TAIL_STOPS = 10

@@ -279,4 +279,56 @@ class ImageEditEngineTest {
         val tilted = above.copy(focusAngle = 30f)
         assertEquals(330f, ImageEditEngine.blurSourceToDisplay(tilted, 0, flipH = true, flipV = false).focusAngle, 0.001f)
     }
+
+    @Test
+    fun hasTransparentPixelInBandsMatchesThresholdAndReducesBandReads() {
+        val w = 1024
+        val h = 300
+        val opaqueAlpha128 = (128 shl 24) or 0x00FFFFFF
+        val transparentAlpha127 = (127 shl 24) or 0x00FFFFFF
+
+        // 1. All pixels with alpha == 128 -> opaque (false), read in 3 bands instead of 300 rows.
+        var calls = 0
+        val opaqueResult = ImageEditEngine.hasTransparentPixelInBands(w, h) { buf, _, rows ->
+            calls++
+            buf.fill(opaqueAlpha128, 0, w * rows)
+        }
+        assertFalse(opaqueResult)
+        assertEquals(3, calls)
+
+        // 2. Single transparent pixel at the very last pixel of the final partial band -> true.
+        calls = 0
+        val lastPixelResult = ImageEditEngine.hasTransparentPixelInBands(w, h) { buf, y, rows ->
+            calls++
+            val count = w * rows
+            buf.fill(opaqueAlpha128, 0, count)
+            if (y + rows == h) {
+                buf[count - 1] = transparentAlpha127
+            }
+        }
+        assertTrue(lastPixelResult)
+        assertEquals(3, calls)
+
+        // 3. Transparent pixel in the first band short-circuits after 1 read.
+        calls = 0
+        val earlyExitResult = ImageEditEngine.hasTransparentPixelInBands(w, h) { buf, _, rows ->
+            calls++
+            buf.fill(opaqueAlpha128, 0, w * rows)
+            buf[0] = transparentAlpha127
+        }
+        assertTrue(earlyExitResult)
+        assertEquals(1, calls)
+
+        // 4. Width larger than TRANSPARENCY_BAND_PIXELS clamps cleanly to 1 row per band.
+        val hugeW = ImageEditEngine.TRANSPARENCY_BAND_PIXELS + 5
+        calls = 0
+        val wideResult = ImageEditEngine.hasTransparentPixelInBands(hugeW, 2) { buf, y, rows ->
+            calls++
+            assertEquals(1, rows)
+            buf.fill(opaqueAlpha128, 0, hugeW)
+            if (y == 1) buf[hugeW - 1] = transparentAlpha127
+        }
+        assertTrue(wideResult)
+        assertEquals(2, calls)
+    }
 }

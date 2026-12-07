@@ -72,7 +72,7 @@ object VideoDurationCache {
 class MediaStoreThumbnailFetcher(
     private val data: MediaThumb,
     private val options: Options,
-    private val diskCache: Lazy<coil3.disk.DiskCache?>,
+    private val imageLoader: ImageLoader,
 ) : Fetcher {
 
     override suspend fun fetch(): FetchResult? {
@@ -81,13 +81,14 @@ class MediaStoreThumbnailFetcher(
             options.size.height.pxOrElse { 256 },
         ).coerceIn(96, data.maxPx.coerceAtLeast(96))
         if (data.generation > 0) ThumbnailCache.recordGeneration(data.generation)
+        options.diskCacheKey?.let(ThumbnailCache::recordKey)
         // Thumbnails are kept on disk: the next start reads the finished picture instead of
         // decoding the original again (one Alexet made) or asking MediaStore for it (its own
         // thumbnail, kept byte for byte). Never for private files (their pictures must not be
         // written anywhere).
         val encrypted = data.isEncryptedFile()
         val diskKey = options.diskCacheKey?.takeIf { !encrypted }
-        val cache = if (diskKey != null) diskCache.value else null
+        val cache = if (diskKey != null) imageLoader.diskCache else null
         if (cache != null && diskKey != null && options.diskCachePolicy.readEnabled) {
             val cached = storeDecodeSemaphore.withPermit {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -138,7 +139,7 @@ class MediaStoreThumbnailFetcher(
             data: MediaThumb,
             options: Options,
             imageLoader: ImageLoader,
-        ): Fetcher = MediaStoreThumbnailFetcher(data, options, lazy { imageLoader.diskCache })
+        ): Fetcher = MediaStoreThumbnailFetcher(data, options, imageLoader)
     }
 }
 
@@ -328,7 +329,7 @@ internal object ThumbDiskCache {
             }
         }
         // Unreadable (cut short, or not ours): made again next time.
-        if (bitmap == null) runCatching { cache.remove(key) }
+        if (bitmap == null) runCatching { cache.remove(key) } else ThumbnailCache.recordKey(key)
         return bitmap
     }
 
@@ -356,7 +357,12 @@ internal object ThumbDiskCache {
                     }.getOrDefault(false)
                     synchronized(commitLock) {
                         runCatching {
-                            if (ok && !isInvalidatedLocked(key, epoch)) editor.commit() else editor.abort()
+                            if (ok && !isInvalidatedLocked(key, epoch)) {
+                                editor.commit()
+                                ThumbnailCache.recordKey(key)
+                            } else {
+                                editor.abort()
+                            }
                         }
                     }
                 } finally {
@@ -383,7 +389,12 @@ internal object ThumbDiskCache {
                     }.getOrDefault(false)
                     synchronized(commitLock) {
                         runCatching {
-                            if (ok && !isInvalidatedLocked(key, epoch)) editor.commit() else editor.abort()
+                            if (ok && !isInvalidatedLocked(key, epoch)) {
+                                editor.commit()
+                                ThumbnailCache.recordKey(key)
+                            } else {
+                                editor.abort()
+                            }
                         }
                     }
                 } finally {

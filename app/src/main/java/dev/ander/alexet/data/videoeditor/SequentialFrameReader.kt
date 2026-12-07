@@ -38,6 +38,7 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
     private var lastDecodedPts = UNSET
     private var frameUs = DEFAULT_FRAME_US
     private var argb = IntArray(0)
+    private val yuvScratch = YuvScratch()
 
     init {
         try {
@@ -196,7 +197,7 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
                     left = crop.left, top = crop.top, width = srcW, height = srcH,
                     bt709 = bt709, fullRange = fullRange,
                 ),
-                rotation, outW, outH, argb,
+                rotation, outW, outH, argb, yuvScratch,
             )
             val reuse = lastBitmap?.takeIf { !it.isRecycled && it.isMutable && it.width == outW && it.height == outH }
             val outBmp = reuse ?: Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
@@ -211,6 +212,8 @@ internal class SequentialFrameReader(context: Context, uri: Uri, path: String?) 
         runCatching { extractor.release() }
         lastBitmap?.recycle()
         lastBitmap = null
+        argb = IntArray(0)
+        yuvScratch.clear()
     }
 
     private companion object {
@@ -242,12 +245,52 @@ internal class YuvFrame(
     val fullRange: Boolean,
 )
 
+/** Reusable grow-only scratch buffers for [yuvToArgb] to avoid multi-MB per-frame allocations. */
+internal class YuvScratch {
+    internal var y = ByteArray(0)
+    internal var u = ByteArray(0)
+    internal var v = ByteArray(0)
+    internal var sx = IntArray(0)
+    internal var sy = IntArray(0)
+
+    internal fun readY(buf: ByteBuffer): ByteArray = copyPlaneBuffer(buf, y).also { y = it }
+    internal fun readU(buf: ByteBuffer): ByteArray = copyPlaneBuffer(buf, u).also { u = it }
+    internal fun readV(buf: ByteBuffer): ByteArray = copyPlaneBuffer(buf, v).also { v = it }
+
+    internal fun sxTable(size: Int): IntArray = (if (sx.size >= size) sx else IntArray(size)).also { sx = it }
+    internal fun syTable(size: Int): IntArray = (if (sy.size >= size) sy else IntArray(size)).also { sy = it }
+
+    internal fun clear() {
+        y = ByteArray(0)
+        u = ByteArray(0)
+        v = ByteArray(0)
+        sx = IntArray(0)
+        sy = IntArray(0)
+    }
+}
+
+private fun copyPlaneBuffer(buf: ByteBuffer, reuse: ByteArray?): ByteArray {
+    val dup = buf.duplicate()
+    val len = dup.limit()
+    dup.position(0)
+    val arr = if (reuse != null && reuse.size >= len) reuse else ByteArray(len)
+    dup.get(arr, 0, len)
+    return arr
+}
+
 /**
  * [frame] as [outW] x [outH] ARGB pixels into [out], turned clockwise by [rotation] (0/90/180/270,
  * so [outW] x [outH] is the turned size) and scaled by taking the nearest pixel.
  * Uses Q14 fixed-point integer arithmetic and bulk byte-array plane snapshots.
  */
-internal fun yuvToArgb(frame: YuvFrame, rotation: Int, outW: Int, outH: Int, out: IntArray) {
+internal fun yuvToArgb(
+    frame: YuvFrame,
+    rotation: Int,
+    outW: Int,
+    outH: Int,
+    out: IntArray,
+    scratch: YuvScratch? = null,
+) {
     val swapped = rotation == 90 || rotation == 270
     // The scaled frame before turning.
     val scaledW = if (swapped) outH else outW
@@ -267,18 +310,10 @@ internal fun yuvToArgb(frame: YuvFrame, rotation: Int, outW: Int, outH: Int, out
     val gvQ = (gvF * 16384f).roundToInt()
     val buQ = (buF * 16384f).roundToInt()
 
-    // Bulk copy plane ByteBuffers once to avoid millions of per-pixel JNI ByteBuffer.get() calls.
-    fun toByteArray(buf: ByteBuffer): ByteArray {
-        val dup = buf.duplicate()
-        val len = dup.limit()
-        dup.position(0)
-        val arr = ByteArray(len)
-        dup.get(arr)
-        return arr
-    }
-    val yArr = toByteArray(frame.y)
-    val uArr = toByteArray(frame.u)
-    val vArr = toByteArray(frame.v)
+    // Bulk copy plane ByteBuffers once (reusing scratch arrays when provided) to avoid per-pixel JNI calls.
+    val yArr = scratch?.readY(frame.y) ?: copyPlaneBuffer(frame.y, null)
+    val uArr = scratch?.readU(frame.u) ?: copyPlaneBuffer(frame.u, null)
+    val vArr = scratch?.readV(frame.v) ?: copyPlaneBuffer(frame.v, null)
     val yRowStride = frame.yRowStride
     val yPixelStride = frame.yPixelStride
     val uvRowStride = frame.uvRowStride
@@ -291,8 +326,10 @@ internal fun yuvToArgb(frame: YuvFrame, rotation: Int, outW: Int, outH: Int, out
     val maxY = fh - 1
 
     // Precompute source X/Y coordinate tables for scaledW and scaledH.
-    val sxTable = IntArray(scaledW) { x -> left + (x * fw / scaledW).coerceIn(0, maxX) }
-    val syTable = IntArray(scaledH) { y -> top + (y * fh / scaledH).coerceIn(0, maxY) }
+    val sxTable = scratch?.sxTable(scaledW) ?: IntArray(scaledW)
+    for (x in 0 until scaledW) sxTable[x] = left + (x * fw / scaledW).coerceIn(0, maxX)
+    val syTable = scratch?.syTable(scaledH) ?: IntArray(scaledH)
+    for (y in 0 until scaledH) syTable[y] = top + (y * fh / scaledH).coerceIn(0, maxY)
 
     for (oy in 0 until outH) {
         val outRow = oy * outW

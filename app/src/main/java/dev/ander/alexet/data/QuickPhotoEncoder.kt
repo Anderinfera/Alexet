@@ -104,19 +104,36 @@ class QuickPhotoEncoder internal constructor(
         return if (entry.key == key) entry.bytes else null
     }
 
-    suspend fun bytes(context: Context, source: QuickEditSource, file: File?, settings: QuickEditSettings): Long? =
-        bytesInternal(context, source, file, settings)
+    suspend fun bytes(
+        context: Context,
+        source: QuickEditSource,
+        file: File?,
+        settings: QuickEditSettings,
+        retainBytes: Boolean = false,
+    ): Long? = bytesInternal(context, source, file, settings, retainBytes)
 
-    internal suspend fun bytesInternal(context: Context?, source: QuickEditSource, file: File?, settings: QuickEditSettings): Long? =
+    internal suspend fun bytesInternal(
+        context: Context?,
+        source: QuickEditSource,
+        file: File?,
+        settings: QuickEditSettings,
+        retainBytes: Boolean = false,
+    ): Long? =
         withContext(Dispatchers.IO) {
             try {
                 ensureActive()
                 val ext = QuickEdit.photoExtension(source.media, settings.quality)
                 val rKey = renderedKeyOf(source, settings)
                 val sizeKey = Triple(settings.scale, settings.quality, ext)
+                val fullKey = if (retainBytes) listOf(rKey, settings.scale, settings.quality, ext) else null
                 val acquired = mutex.withLock {
                     synchronized(stateLock) {
-                        if (renderedKey == rKey) sizes[sizeKey]?.let { return@withContext it }
+                        if (renderedKey == rKey) {
+                            val cachedSize = sizes[sizeKey]
+                            if (cachedSize != null && (!retainBytes || lastEncoded?.key == fullKey)) {
+                                return@withContext cachedSize
+                            }
+                        }
                     }
                     val holder = pictureLocked(context, source, file, settings) ?: return@withContext null
                     synchronized(stateLock) {
@@ -129,15 +146,25 @@ class QuickPhotoEncoder internal constructor(
                     ensureActive()
                     // Compress outside the mutex so parallel trisection probes in QuickEdit.fitToSize run concurrently!
                     val format = formatFor(ext)
-                    val out = java.io.ByteArrayOutputStream(64 * 1024)
-                    if (!picture.compress(format, settings.quality, out)) return@withContext null
-                    val count = out.size().toLong()
-                    val encodedBytes = if (count <= 16L * 1024L * 1024L) out.toByteArray() else null
+                    val count: Long
+                    val encodedBytes: ByteArray?
+                    if (retainBytes) {
+                        val out = java.io.ByteArrayOutputStream(64 * 1024)
+                        if (!picture.compress(format, settings.quality, out)) return@withContext null
+                        count = out.size().toLong()
+                        encodedBytes = if (count <= 16L * 1024L * 1024L) out.toByteArray() else null
+                    } else {
+                        // Zero-allocation size probe: counts compressed bytes without buffering up to 32 MB.
+                        val counter = CountingStream()
+                        if (!picture.compress(format, settings.quality, counter)) return@withContext null
+                        count = counter.count
+                        encodedBytes = null
+                    }
                     synchronized(stateLock) {
                         if (generation == gen && renderedKey == rKey) {
                             sizes[sizeKey] = count
-                            if (encodedBytes != null) {
-                                lastEncoded = EncodedEntry(listOf(rKey, settings.scale, settings.quality, ext), encodedBytes)
+                            if (encodedBytes != null && fullKey != null) {
+                                lastEncoded = EncodedEntry(fullKey, encodedBytes)
                             }
                         }
                     }
@@ -217,6 +244,10 @@ class QuickPhotoEncoder internal constructor(
         var count = 0L
         override fun write(b: Int) {
             count++
+        }
+
+        override fun write(b: ByteArray) {
+            count += b.size
         }
 
         override fun write(b: ByteArray, off: Int, len: Int) {

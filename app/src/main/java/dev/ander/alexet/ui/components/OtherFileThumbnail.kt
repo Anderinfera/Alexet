@@ -246,7 +246,7 @@ private val previewPermits = Semaphore(2)
 class OtherFilePreviewFetcher(
     private val data: OtherFilePreview,
     private val options: Options,
-    private val diskCache: Lazy<coil3.disk.DiskCache?>,
+    private val imageLoader: ImageLoader,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
         val file = File(data.path)
@@ -254,7 +254,7 @@ class OtherFilePreviewFetcher(
         val size = maxOf(options.size.width.pxOrElse { PREVIEW_PX }, options.size.height.pxOrElse { PREVIEW_PX })
             .coerceIn(96, 768)
         val diskKey = options.diskCacheKey
-        val cache = if (diskKey != null) diskCache.value else null
+        val cache = if (diskKey != null) imageLoader.diskCache else null
         if (cache != null && diskKey != null && options.diskCachePolicy.readEnabled) {
             val cached = ThumbDiskCache.read(cache, diskKey, isVideo = true, sizePx = size)
             if (cached != null) {
@@ -351,7 +351,7 @@ class OtherFilePreviewFetcher(
 
     class Factory : Fetcher.Factory<OtherFilePreview> {
         override fun create(data: OtherFilePreview, options: Options, imageLoader: ImageLoader): Fetcher =
-            OtherFilePreviewFetcher(data, options, lazy { imageLoader.diskCache })
+            OtherFilePreviewFetcher(data, options, imageLoader)
     }
 }
 

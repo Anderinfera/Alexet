@@ -1384,17 +1384,36 @@ object ImageEditEngine {
         }
     }
 
+    /** Pixels per strip in [hasTransparentPixel] (512 KB buffer; cuts JNI calls >100x while keeping early exit fast). */
+    internal const val TRANSPARENCY_BAND_PIXELS = 1 shl 17
+
     internal fun hasTransparentPixel(bitmap: Bitmap): Boolean {
         if (bitmap.isRecycled) return false
         val w = bitmap.width
         val h = bitmap.height
         if (w <= 0 || h <= 0) return false
-        val row = IntArray(w)
-        for (y in 0 until h) {
-            bitmap.getPixels(row, 0, w, 0, y, w, 1)
-            for (x in 0 until w) {
-                if ((row[x] ushr 24) < 128) return true
+        return hasTransparentPixelInBands(w, h) { buf, y, rows ->
+            bitmap.getPixels(buf, 0, w, 0, y, w, rows)
+        }
+    }
+
+    internal inline fun hasTransparentPixelInBands(
+        w: Int,
+        h: Int,
+        readBand: (pixels: IntArray, y: Int, rows: Int) -> Unit,
+    ): Boolean {
+        if (w <= 0 || h <= 0) return false
+        val bandRows = (TRANSPARENCY_BAND_PIXELS / w).coerceIn(1, h)
+        val pixels = IntArray(w * bandRows)
+        var y = 0
+        while (y < h) {
+            val rows = minOf(bandRows, h - y)
+            readBand(pixels, y, rows)
+            val count = w * rows
+            for (i in 0 until count) {
+                if ((pixels[i] ushr 24) < 128) return true
             }
+            y += rows
         }
         return false
     }

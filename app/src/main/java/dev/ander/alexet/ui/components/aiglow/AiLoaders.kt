@@ -8,19 +8,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import dev.ander.alexet.R
 import dev.ander.alexet.data.AiEffect
@@ -43,16 +47,28 @@ fun AiLoader(config: AiEffectsConfig, modifier: Modifier = Modifier, style: AiLo
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         val size = (64 * effect.width.coerceIn(0.6f, 1.8f)).dp
         when (style) {
-            AiLoaderStyle.ORB -> Canvas(Modifier.size(size)) { drawOrb(colors, phase, tint, strength) }
+            AiLoaderStyle.ORB -> {
+                val orbPath = remember { Path() }
+                Canvas(Modifier.size(size)) { drawOrb(colors, phase, tint, strength, orbPath) }
+            }
             AiLoaderStyle.RING -> Canvas(Modifier.size(size)) { drawRing(colors, phase, tint, strength) }
             AiLoaderStyle.DOTS -> Canvas(Modifier.size(size * 1.4f, size * 0.6f)) { drawDots(colors, phase, tint, strength) }
         }
         if (style == AiLoaderStyle.ORB) {
+            // Defer tint.value read to the draw phase so animating the label causes 0 recompositions/frame.
             Text(
                 text = stringResource(R.string.ai_searching),
-                style = MaterialTheme.typography.titleSmall.merge(
-                    TextStyle(brush = Brush.horizontalGradient(paletteStops(colors, tint.value, turns = 0.5f))),
-                ),
+                color = Color.White,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.horizontalGradient(paletteStops(colors, tint.value, turns = 0.5f)),
+                            blendMode = BlendMode.SrcIn,
+                        )
+                    },
             )
         }
     }
@@ -65,7 +81,13 @@ private val BLOB_TURNS = intArrayOf(1, -2, 2, -1)
  * A glowing orb: soft blobs in the palette's colors drift around inside it, its core breathes,
  * and a faint halo shines around it. [phase] moves it, [tint] turns the colors.
  */
-private fun DrawScope.drawOrb(colors: List<Color>, phase: State<Float>, tint: State<Float>, strength: Float) {
+private fun DrawScope.drawOrb(
+    colors: List<Color>,
+    phase: State<Float>,
+    tint: State<Float>,
+    strength: Float,
+    orb: Path,
+) {
     val p = phase.value
     val q = tint.value
     val c = center
@@ -77,7 +99,8 @@ private fun DrawScope.drawOrb(colors: List<Color>, phase: State<Float>, tint: St
         center = c,
         alpha = strength,
     )
-    val orb = Path().apply { addOval(androidx.compose.ui.geometry.Rect(c, r * breathe)) }
+    orb.rewind()
+    orb.addOval(androidx.compose.ui.geometry.Rect(c, r * breathe))
     clipPath(orb) {
         drawCircle(paletteAt(colors, q + 0.5f).copy(alpha = 0.55f), radius = r, center = c, alpha = strength)
         for (i in BLOB_TURNS.indices) {

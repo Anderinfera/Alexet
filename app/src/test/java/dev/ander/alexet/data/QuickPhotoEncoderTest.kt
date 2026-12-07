@@ -82,7 +82,7 @@ class QuickPhotoEncoderTest {
         )
 
         val settings = QuickEditSettings(quality = 80, scale = 1f)
-        val probe = async(Dispatchers.Default) { encoder.bytesInternal(null, source, null, settings) }
+        val probe = async(Dispatchers.Default) { encoder.bytesInternal(null, source, null, settings, retainBytes = true) }
         assertTrue(compressEntered.await(5, TimeUnit.SECONDS))
 
         // Closing Quick Edit while probe is compressing must NOT recycle the bitmap yet.
@@ -154,10 +154,47 @@ class QuickPhotoEncoderTest {
         )
         val s80 = QuickEditSettings(quality = 80, scale = 1f)
         val s60 = QuickEditSettings(quality = 60, scale = 1f)
-        assertEquals(4L, encoder.bytesInternal(null, source, null, s80))
+        assertEquals(4L, encoder.bytesInternal(null, source, null, s80, retainBytes = true))
         val cached = encoder.cachedBytes(source, s80)
         assertNotNull(cached)
         assertArrayEquals(byteArrayOf(80, 1, 2, 3), cached)
         assertNull(encoder.cachedBytes(source, s60))
+    }
+
+    @Test
+    fun sizeProbeUsesCountingStreamWithoutBufferingAndAllowsLaterRetain() = runBlocking {
+        val source = testSource()
+        val compressCalls = AtomicInteger(0)
+        var sawByteArrayOutputStream = false
+        val chunk = ByteArray(1024) { 7 }
+        val bmp = FakeBitmap { _, quality, out ->
+            compressCalls.incrementAndGet()
+            if (out is java.io.ByteArrayOutputStream) sawByteArrayOutputStream = true
+            repeat(quality) { out.write(chunk) }
+            out.write(42)
+            true
+        }
+        val encoder = QuickPhotoEncoder(
+            renderPicture = { _, _, _, _ -> bmp },
+            scalePicture = { base, _, _ -> base },
+        )
+        val s80 = QuickEditSettings(quality = 80, scale = 1f)
+        // Default probe uses CountingStream (zero ByteArrayOutputStream allocation).
+        assertEquals(80L * 1024L + 1L, encoder.bytesInternal(null, source, null, s80))
+        assertFalse("Default size probe should not allocate ByteArrayOutputStream", sawByteArrayOutputStream)
+        assertNull(encoder.cachedBytes(source, s80))
+        assertEquals(1, compressCalls.get())
+
+        // Repeat probe hits cached size without re-compressing.
+        assertEquals(80L * 1024L + 1L, encoder.bytesInternal(null, source, null, s80))
+        assertEquals(1, compressCalls.get())
+
+        // Explicit retainBytes = true still encodes and atomically publishes cachedBytes.
+        assertEquals(80L * 1024L + 1L, encoder.bytesInternal(null, source, null, s80, retainBytes = true))
+        assertTrue(sawByteArrayOutputStream)
+        val retained = encoder.cachedBytes(source, s80)
+        assertNotNull(retained)
+        assertEquals(80 * 1024 + 1, retained!!.size)
+        assertEquals(42.toByte(), retained.last())
     }
 }
