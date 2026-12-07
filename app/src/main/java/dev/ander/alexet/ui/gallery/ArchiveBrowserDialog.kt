@@ -73,7 +73,7 @@ import dev.ander.alexet.ui.theme.AlexetDesignTokens
 import dev.ander.alexet.ui.theme.tabular
 
 /** One row of the archive window: a folder (derived from the paths) or a file. */
-private class ArchiveRow(
+internal class ArchiveRow(
     val name: String,
     /** Full path inside the archive (the folder to enter, or the file). */
     val path: String,
@@ -82,29 +82,48 @@ private class ArchiveRow(
     val fileCount: Int,
 )
 
+/** Collapses consecutive slashes and trims leading/trailing slashes without allocating on clean paths. */
+private fun collapseSlashes(path: String): String {
+    if (path.isEmpty()) return ""
+    if (!path.startsWith('/') && !path.endsWith('/') && !path.contains("//")) return path
+    return path.split('/').filter { it.isNotEmpty() }.joinToString("/")
+}
+
 /** Folders first, then files, of [dir] ("" = the top). Folders without an entry of their own are made up from the paths. */
-private fun rowsIn(entries: List<ArchiveReader.Entry>, dir: String): List<ArchiveRow> {
-    val prefix = if (dir.isEmpty()) "" else "$dir/"
+internal fun rowsIn(entries: List<ArchiveReader.Entry>, dir: String): List<ArchiveRow> {
+    val normDir = collapseSlashes(dir)
+    val prefix = if (normDir.isEmpty()) "" else "$normDir/"
     val folders = LinkedHashMap<String, Int>()
-    val files = ArrayList<ArchiveRow>()
+    val files = LinkedHashMap<String, ArchiveRow>()
+    val seenFilePaths = HashSet<String>()
     for (entry in entries) {
-        if (!entry.path.startsWith(prefix)) continue
-        val rest = entry.path.substring(prefix.length)
+        val normPath = collapseSlashes(entry.path)
+        if (!normPath.startsWith(prefix)) continue
+        val rest = normPath.substring(prefix.length).trimStart('/')
         if (rest.isEmpty()) continue
         val slash = rest.indexOf('/')
         when {
             slash >= 0 -> {
                 val name = rest.substring(0, slash)
-                folders[name] = (folders[name] ?: 0) + if (entry.isDirectory) 0 else 1
+                if (name.isEmpty()) continue
+                if (entry.isDirectory) {
+                    folders.putIfAbsent(name, 0)
+                } else {
+                    val increment = if (seenFilePaths.add(normPath)) 1 else 0
+                    folders[name] = (folders[name] ?: 0) + increment
+                }
             }
             entry.isDirectory -> folders.putIfAbsent(rest, 0)
-            else -> files += ArchiveRow(rest, entry.path, entry, 0)
+            else -> {
+                seenFilePaths.add(normPath)
+                files.putIfAbsent(rest, ArchiveRow(rest, entry.path, entry, 0))
+            }
         }
     }
     val folderRows = folders.entries
         .sortedWith(compareBy(AlphanumericComparator) { it.key })
         .map { (name, count) -> ArchiveRow(name, prefix + name, null, count) }
-    return folderRows + files.sortedWith(compareBy(AlphanumericComparator) { it.name })
+    return folderRows + files.values.sortedWith(compareBy(AlphanumericComparator) { it.name })
 }
 
 /**
@@ -221,7 +240,7 @@ fun ArchiveBrowserDialog(
                                     ) {
                                         itemsIndexed(
                                             rows,
-                                            key = { _, it -> it.path + (if (it.entry == null) "/" else "") },
+                                            key = { _, it -> (if (it.entry == null) "d:" else "f:") + it.path },
                                         ) { index, row ->
                                             val position = groupedItemPosition(index, rows.size)
                                             ExpressiveGroupCard(
@@ -319,20 +338,24 @@ fun ArchiveBrowserDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        FilledTonalButton(
-                            onClick = onOpenOutside,
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.archive_open_in_app),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            FilledTonalButton(
+                                onClick = onOpenOutside,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.archive_open_in_app),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        Spacer(Modifier.weight(1f))
                         if (listing is ArchiveReader.Listing.Ok && listing.canExtract && summary.first > 0) {
                             Button(
                                 onClick = onUnpack,
@@ -345,6 +368,7 @@ fun ArchiveBrowserDialog(
                                 Text(
                                     text = stringResource(R.string.archive_unpack),
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -359,7 +383,7 @@ fun ArchiveBrowserDialog(
 /** "name.zip › Folder › Sub": each part goes back to that level. */
 @Composable
 private fun PathBar(archiveName: String, dir: String, onNavigate: (String) -> Unit) {
-    val parts = if (dir.isEmpty()) emptyList() else dir.split('/')
+    val parts = if (dir.isEmpty()) emptyList() else dir.split('/').filter { it.isNotEmpty() }
     val scroll = rememberScrollState()
     LaunchedEffect(dir) { scroll.animateScrollTo(scroll.maxValue) }
     Row(

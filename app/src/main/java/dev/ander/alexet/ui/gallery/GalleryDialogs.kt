@@ -208,6 +208,42 @@ fun DeleteConfirmDialog(
     )
 }
 
+internal fun stripFileExtensionForRename(name: String): String {
+    val dot = name.lastIndexOf('.')
+    return if (dot > 0) name.substring(0, dot) else name
+}
+
+internal fun coerceRenameSimpleMode(simpleMode: Int, canSwap: Boolean, canReverseOrder: Boolean): Int = when {
+    simpleMode == 3 && !canSwap -> 2
+    simpleMode == 4 && !canReverseOrder -> 2
+    else -> simpleMode
+}
+
+internal fun canConfirmRename(
+    selectedTab: Int,
+    simpleMode: Int,
+    selectionCount: Int,
+    simpleText: String,
+    replaceFindText: String,
+    replaceNewText: String,
+    canSwap: Boolean,
+    canReverseOrder: Boolean,
+): Boolean = if (selectedTab == 0) {
+    when (coerceRenameSimpleMode(simpleMode, canSwap, canReverseOrder)) {
+        0, 1 -> simpleText.isNotEmpty()
+        2 -> if (selectionCount == 1) {
+            replaceNewText.isNotBlank()
+        } else {
+            replaceFindText.isNotEmpty() || replaceNewText.isNotBlank()
+        }
+        3 -> canSwap
+        4 -> canReverseOrder
+        else -> false
+    }
+} else {
+    true
+}
+
 @Composable
 fun RenameDialog(
     onConfirm: (RenameRequest) -> Unit,
@@ -222,11 +258,25 @@ fun RenameDialog(
     var simpleText by rememberSaveable { mutableStateOf("") }
     var replaceFindText by rememberSaveable { mutableStateOf("") }
     var replaceNewText by rememberSaveable {
-        mutableStateOf(initialName?.let { if (it.contains('.')) it.substringBeforeLast('.') else it }.orEmpty())
+        mutableStateOf(initialName?.let(::stripFileExtensionForRename).orEmpty())
     }
     var patternText by rememberSaveable { mutableStateOf("") }
     val canSwap = selectionCount == 2
     val canReverseOrder = selectionCount >= 2
+    val effectiveSimpleMode = coerceRenameSimpleMode(simpleMode, canSwap, canReverseOrder)
+    LaunchedEffect(effectiveSimpleMode) {
+        if (simpleMode != effectiveSimpleMode) simpleMode = effectiveSimpleMode
+    }
+    val canConfirm = canConfirmRename(
+        selectedTab = selectedTab,
+        simpleMode = effectiveSimpleMode,
+        selectionCount = selectionCount,
+        simpleText = simpleText,
+        replaceFindText = replaceFindText,
+        replaceNewText = replaceNewText,
+        canSwap = canSwap,
+        canReverseOrder = canReverseOrder,
+    )
 
     val fieldShape = RoundedCornerShape(14.dp)
 
@@ -268,6 +318,7 @@ fun RenameDialog(
                     ),
                     selected = selectedTab,
                     onSelect = { selectedTab = it },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 )
 
                 Spacer(Modifier.height(16.dp))
@@ -280,7 +331,7 @@ fun RenameDialog(
                 ) {
                     if (selectedTab == 0) {
                         // Simple rename text fields depending on mode
-                        if (simpleMode == 0 || simpleMode == 1) {
+                        if (effectiveSimpleMode == 0 || effectiveSimpleMode == 1) {
                             OutlinedTextField(
                                 value = simpleText,
                                 onValueChange = { simpleText = it },
@@ -295,7 +346,7 @@ fun RenameDialog(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Spacer(Modifier.height(14.dp))
-                        } else if (simpleMode == 2) {
+                        } else if (effectiveSimpleMode == 2) {
                             if (selectionCount > 1) {
                                 OutlinedTextField(
                                     value = replaceFindText,
@@ -330,21 +381,21 @@ fun RenameDialog(
 
                         DialogCard {
                             DialogRadioRow(
-                                selected = simpleMode == 2,
+                                selected = effectiveSimpleMode == 2,
                                 title = stringResource(R.string.rename_replace),
                                 subtitle = stringResource(R.string.rename_replace_hint),
                                 onClick = { simpleMode = 2 },
                             )
                             DialogCardDivider()
                             DialogRadioRow(
-                                selected = simpleMode == 0,
+                                selected = effectiveSimpleMode == 0,
                                 title = stringResource(R.string.rename_append),
                                 subtitle = stringResource(R.string.rename_append_hint),
                                 onClick = { simpleMode = 0 },
                             )
                             DialogCardDivider()
                             DialogRadioRow(
-                                selected = simpleMode == 1,
+                                selected = effectiveSimpleMode == 1,
                                 title = stringResource(R.string.rename_prepend),
                                 subtitle = stringResource(R.string.rename_prepend_hint),
                                 onClick = { simpleMode = 1 },
@@ -352,7 +403,7 @@ fun RenameDialog(
                             if (canSwap) {
                                 DialogCardDivider()
                                 DialogRadioRow(
-                                    selected = simpleMode == 3,
+                                    selected = effectiveSimpleMode == 3,
                                     title = stringResource(R.string.rename_swap),
                                     onClick = { simpleMode = 3 },
                                 )
@@ -360,7 +411,7 @@ fun RenameDialog(
                             if (canReverseOrder) {
                                 DialogCardDivider()
                                 DialogRadioRow(
-                                    selected = simpleMode == 4,
+                                    selected = effectiveSimpleMode == 4,
                                     title = stringResource(R.string.rename_reverse_order),
                                     subtitle = stringResource(R.string.rename_reverse_order_hint),
                                     onClick = { simpleMode = 4 },
@@ -416,10 +467,11 @@ fun RenameDialog(
                         Text(text = stringResource(R.string.cancel))
                     }
                     Button(
+                        enabled = canConfirm,
                         shape = CircleShape,
                         onClick = {
                             if (selectedTab == 0) {
-                                when (simpleMode) {
+                                when (effectiveSimpleMode) {
                                     0 -> {
                                         if (simpleText.isNotEmpty()) onConfirm(RenameRequest.Simple(text = simpleText, isAppend = true))
                                     }
@@ -590,6 +642,12 @@ fun AlbumPickerDialog(
     val displayed = remember(showHidden, allAlbums, albums) {
         (if (showHidden) allAlbums else albums).distinctBy { it.id }
     }
+    LaunchedEffect(displayed) {
+        if (selectedId != null && displayed.none { it.id == selectedId }) {
+            selectedId = null
+        }
+    }
+    val validSelection = selectedId?.takeIf { id -> displayed.any { it.id == id } }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -636,8 +694,12 @@ fun AlbumPickerDialog(
                     if (showHiddenToggle) {
                         FilledTonalIconButton(
                             onClick = {
-                                showHidden = !showHidden
-                                onRevealHidden(showHidden)
+                                val next = !showHidden
+                                showHidden = next
+                                if (!next && selectedId != null && albums.none { it.id == selectedId }) {
+                                    selectedId = null
+                                }
+                                onRevealHidden(next)
                             },
                             colors = if (showHidden) {
                                 IconButtonDefaults.filledTonalIconButtonColors(
@@ -757,8 +819,8 @@ fun AlbumPickerDialog(
                         Text(stringResource(R.string.cancel))
                     }
                     Button(
-                        onClick = { selectedId?.let(onPick) },
-                        enabled = selectedId != null,
+                        onClick = { validSelection?.let(onPick) },
+                        enabled = validSelection != null,
                         shape = CircleShape,
                     ) {
                         Text(stringResource(R.string.action_ok))
@@ -844,6 +906,7 @@ fun SortDialog(
                             ),
                             selected = draft.order,
                             onSelect = { draft = draft.copy(order = it) },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         )
                     }
 
@@ -888,29 +951,54 @@ fun SortDialog(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (!showingExtras) {
-                    TextButton(onClick = { showingExtras = true }, shape = CircleShape) {
-                        Text(stringResource(R.string.sort_extras))
-                    }
-                } else {
-                    TextButton(onClick = { showingExtras = false }, shape = CircleShape) {
-                        Text(stringResource(R.string.back))
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss, shape = CircleShape) {
-                    Text(stringResource(R.string.cancel))
-                }
-                Button(
-                    onClick = {
-                        onApply(draft, draftOnly, forceSort)
-                        onActionCompleted()
-                    },
-                    shape = CircleShape,
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(stringResource(R.string.action_ok))
+                    TextButton(
+                        onClick = { showingExtras = !showingExtras },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(if (!showingExtras) R.string.sort_extras else R.string.back),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cancel),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            onApply(draft, draftOnly, forceSort)
+                            onActionCompleted()
+                        },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_ok),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         },
@@ -1080,6 +1168,11 @@ fun SetPrivateFolderDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                    onClick = onDismiss,
+                )
                 .systemBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp, vertical = 16.dp),
@@ -1088,7 +1181,14 @@ fun SetPrivateFolderDialog(
             Surface(
                 shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        onClick = {},
+                    ),
             ) {
                 Column(modifier = Modifier.padding(24.dp)) {
                     Row(
@@ -1176,6 +1276,7 @@ fun SetPrivateFolderDialog(
                                     keyboardOptions = KeyboardOptions(imeAction = if (hasBackupPassword) ImeAction.Next else ImeAction.Done),
                                     keyboardActions = KeyboardActions(
                                         onNext = { if (hasBackupPassword) backupFocus.requestFocus() },
+                                        onDone = { if (!hasBackupPassword) confirm() },
                                     ),
                                     modifier = Modifier.fillMaxWidth().focusRequester(hintFocus),
                                 )

@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -94,6 +95,7 @@ import dev.ander.alexet.data.AiLoaderStyle
 import dev.ander.alexet.data.AiPalette
 import dev.ander.alexet.ui.components.AnimatedContent
 import dev.ander.alexet.ui.components.AnimatedVisibility
+import dev.ander.alexet.ui.components.LocalLightMode
 import dev.ander.alexet.ui.components.aiglow.AiCurtainGlow
 import dev.ander.alexet.ui.components.aiglow.AiEdgeGlow
 import dev.ander.alexet.ui.components.aiglow.AiGlint
@@ -471,8 +473,11 @@ private fun percent(v: Float) = "${(v * 100).toInt()}%"
 
 /** Previews: lasting effects stay on, timed ones repeat (on, then 2 s off). */
 @Composable
-private fun previewStrength(config: AiEffectsConfig, effect: AiEffect): State<Float> =
-    if (config.isTimed(effect)) rememberLoopingGlow(config.style(effect).durationMs) else remember { mutableFloatStateOf(1f) }
+private fun previewStrength(config: AiEffectsConfig, effect: AiEffect): State<Float> {
+    val style = config.style(effect)
+    if (!style.enabled) return remember { mutableFloatStateOf(0f) }
+    return if (config.isTimed(effect)) rememberLoopingGlow(style.durationMs) else remember { mutableFloatStateOf(1f) }
+}
 
 private const val MOCK_COLUMNS = 5
 private const val MOCK_ROWS = 3
@@ -527,92 +532,105 @@ private fun EffectPreview(effect: AiEffect, config: AiEffectsConfig) {
             .background(Color(0xFF0E1016)),
         contentAlignment = Alignment.Center,
     ) {
-        when (effect) {
-            AiEffect.SETTINGS_RING -> {
-                val strength by rememberLoopingGlow(style.durationMs)
-                val glow = if (style.enabled && strength > 0f) {
-                    Modifier.aiGlowHalo(aiColors(config, effect), style, 12.dp, rememberAiPhase(style.speed, 2_000), { strength }, glow = 10.dp)
-                } else {
-                    Modifier
+        // Live example even in light mode: the user opened this page to tune the effect's look.
+        CompositionLocalProvider(LocalLightMode provides false) {
+            when (effect) {
+                AiEffect.SETTINGS_RING -> {
+                    val glow = if (style.enabled) {
+                        val strength by rememberLoopingGlow(style.durationMs)
+                        if (strength > 0f) {
+                            Modifier.aiGlowHalo(aiColors(config, effect), style, 12.dp, rememberAiPhase(style.speed, 2_000), { strength }, glow = 10.dp)
+                        } else {
+                            Modifier
+                        }
+                    } else {
+                        Modifier
+                    }
+                    Row(
+                        Modifier
+                            .padding(horizontal = 28.dp)
+                            .fillMaxWidth()
+                            .then(glow)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF1C1F27))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White)
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(R.string.smart_search_title), color = Color.White, modifier = Modifier.weight(1f))
+                        Switch(checked = true, onCheckedChange = null)
+                    }
                 }
-                Row(
-                    Modifier
-                        .padding(horizontal = 28.dp)
-                        .fillMaxWidth()
-                        .then(glow)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF1C1F27))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White)
-                    Spacer(Modifier.width(12.dp))
-                    Text(stringResource(R.string.smart_search_title), color = Color.White, modifier = Modifier.weight(1f))
-                    Switch(checked = true, onCheckedChange = null)
+                AiEffect.SEARCH_FIELD -> {
+                    val glow = if (style.enabled) {
+                        val strength by previewStrength(config, effect)
+                        if (strength > 0f) {
+                            Modifier.aiGlowHalo(aiColors(config, effect), style, 28.dp, rememberAiPhase(style.speed), { strength }, glow = 10.dp)
+                        } else {
+                            Modifier
+                        }
+                    } else {
+                        Modifier
+                    }
+                    Box(
+                        Modifier
+                            .padding(horizontal = 28.dp)
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .then(glow)
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(Color(0xFF1C1F27))
+                            .padding(horizontal = 20.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(stringResource(R.string.ai_preview_search), color = Color(0xFFB8BCC8))
+                    }
                 }
-            }
-            AiEffect.SEARCH_FIELD -> {
-                val strength by previewStrength(config, effect)
-                val glow = if (style.enabled && strength > 0f) {
-                    Modifier.aiGlowHalo(aiColors(config, effect), style, 28.dp, rememberAiPhase(style.speed), { strength }, glow = 10.dp)
-                } else {
-                    Modifier
+                AiEffect.SEARCH_BACKGROUND -> {
+                    if (style.enabled && style.behind) AiCurtainGlow(config, active = true, modifier = Modifier.matchParentSize(), loop = true)
+                    MockTiles()
+                    if (style.enabled && !style.behind) AiCurtainGlow(config, active = true, modifier = Modifier.matchParentSize(), loop = true)
                 }
-                Box(
-                    Modifier
-                        .padding(horizontal = 28.dp)
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .then(glow)
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(Color(0xFF1C1F27))
-                        .padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Text(stringResource(R.string.ai_preview_search), color = Color(0xFFB8BCC8))
+                AiEffect.RESULTS_EDGE -> {
+                    // Its corners follow the preview's own rounding (on the phone: the screen's).
+                    if (style.enabled && style.behind) AiEdgeGlow(config, trigger = 1, modifier = Modifier.matchParentSize(), loop = true, cornerRadius = PREVIEW_RADIUS)
+                    MockTiles()
+                    if (style.enabled && !style.behind) AiEdgeGlow(config, trigger = 1, modifier = Modifier.matchParentSize(), loop = true, cornerRadius = PREVIEW_RADIUS)
                 }
-            }
-            AiEffect.SEARCH_BACKGROUND -> {
-                if (style.behind) AiCurtainGlow(config, active = true, modifier = Modifier.matchParentSize(), loop = true)
-                MockTiles()
-                if (!style.behind) AiCurtainGlow(config, active = true, modifier = Modifier.matchParentSize(), loop = true)
-            }
-            AiEffect.RESULTS_EDGE -> {
-                // Its corners follow the preview's own rounding (on the phone: the screen's).
-                if (style.behind) AiEdgeGlow(config, trigger = 1, modifier = Modifier.matchParentSize(), loop = true, cornerRadius = PREVIEW_RADIUS)
-                MockTiles()
-                if (!style.behind) AiEdgeGlow(config, trigger = 1, modifier = Modifier.matchParentSize(), loop = true, cornerRadius = PREVIEW_RADIUS)
-            }
-            AiEffect.LOADER -> AiLoader(config)
-            AiEffect.FOLDER_GLINT -> {
-                val strength = previewStrength(config, effect)
-                val renderer = remember { AiGlowRenderer() }
-                val glint = if (style.enabled) {
-                    AiGlint(aiColors(config, effect), style, rememberAiPhase(style.speed, periodMs = GLINT_PERIOD_MS), strength, renderer)
-                } else {
-                    null
+                AiEffect.LOADER -> if (style.enabled) AiLoader(config)
+                AiEffect.FOLDER_GLINT -> {
+                    val glint = if (style.enabled) {
+                        val strength = previewStrength(config, effect)
+                        val renderer = remember { AiGlowRenderer() }
+                        AiGlint(aiColors(config, effect), style, rememberAiPhase(style.speed, periodMs = GLINT_PERIOD_MS), strength, renderer)
+                    } else {
+                        null
+                    }
+                    // Square like the folder grid's tiles.
+                    Box(
+                        Modifier
+                            .size(118.dp)
+                            .background(Color(0xFF2A2E39))
+                            .aiGlint(glint),
+                        contentAlignment = Alignment.BottomStart,
+                    ) {
+                        Text("DCIM", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(10.dp))
+                    }
                 }
-                // Square like the folder grid's tiles.
-                Box(
-                    Modifier
-                        .size(118.dp)
-                        .background(Color(0xFF2A2E39))
-                        .aiGlint(glint),
-                    contentAlignment = Alignment.BottomStart,
-                ) {
-                    Text("DCIM", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(10.dp))
+                AiEffect.RESULTS_NEXUS -> {
+                    val tiles = MockTiles()
+                    if (style.enabled) {
+                        val gap = with(LocalDensity.current) { MOCK_GAP.toPx() }
+                        AiNexus(
+                            config = config,
+                            active = true,
+                            grid = { tiles.value?.let { NexusGrid.of(it, gap, scrollY = 0f, endsHere = true) } },
+                            modifier = Modifier.matchParentSize(),
+                            loop = true,
+                        )
+                    }
                 }
-            }
-            AiEffect.RESULTS_NEXUS -> {
-                val tiles = MockTiles()
-                val gap = with(LocalDensity.current) { MOCK_GAP.toPx() }
-                AiNexus(
-                    config = config,
-                    active = true,
-                    grid = { tiles.value?.let { NexusGrid.of(it, gap, scrollY = 0f, endsHere = true) } },
-                    modifier = Modifier.matchParentSize(),
-                    loop = true,
-                )
             }
         }
     }
@@ -671,7 +689,13 @@ private fun ColorsEditor(
                         )
                         if (own.size > 1) {
                             IconButton(
-                                onClick = { update { s -> s.copy(customColors = own.filterIndexed { j, _ -> j != i }) } },
+                                onClick = {
+                                    update { s ->
+                                        val colors = s.customColors ?: return@update s
+                                        if (colors.size <= 1 || i !in colors.indices) s
+                                        else s.copy(customColors = colors.filterIndexed { j, _ -> j != i })
+                                    }
+                                },
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(

@@ -52,6 +52,24 @@ val LocalSettingsCover = staticCompositionLocalOf<SettingsCoverState?> { null }
 /** The detail pane of the wide settings: a page opened from a card is shown over it. */
 class SettingsSubPageSlot {
     var page by mutableStateOf<(@Composable () -> Unit)?>(null)
+    private var closeAction: (() -> Unit)? = null
+
+    internal fun attach(page: @Composable () -> Unit, onClose: () -> Unit) {
+        this.page = page
+        this.closeAction = onClose
+    }
+
+    internal fun detach(page: @Composable () -> Unit) {
+        if (this.page === page) {
+            this.page = null
+            this.closeAction = null
+        }
+    }
+
+    /** Closes whichever sub-page is currently shown in this slot, if any. */
+    fun close() {
+        closeAction?.invoke()
+    }
 }
 
 val LocalSettingsSubPageSlot = staticCompositionLocalOf<SettingsSubPageSlot?> { null }
@@ -83,8 +101,8 @@ fun SettingsSubPage(
                     latestContent.value { latestClose.value() }
                 }
             }
-            slot.page = page
-            onDispose { if (slot.page === page) slot.page = null }
+            slot.attach(page) { latestClose.value() }
+            onDispose { slot.detach(page) }
         }
     } else {
         Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {

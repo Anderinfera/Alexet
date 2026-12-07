@@ -679,9 +679,13 @@ private fun MasterDetailSettingsLayout(
         ) {
             // LEWY PANEL: MASTER (borderless tonal navigation rail/pane with full-pill selection)
             val jumpController = LocalSettingsJump.current
+            val subPageSlot = remember { SettingsSubPageSlot() }
             SettingsCategoryList(
                 selectedCategory = selectedCategory,
-                onSelectCategory = onSelectCategory,
+                onSelectCategory = { cat ->
+                    subPageSlot.close()
+                    onSelectCategory(cat)
+                },
                 searchQuery = searchQuery,
                 onSearchQueryChange = onSearchQueryChange,
                 onBack = onBack,
@@ -692,6 +696,7 @@ private fun MasterDetailSettingsLayout(
                 backgroundAvailable = backgroundAvailable,
                 isWidePane = true,
                 onOpenOption = { entry ->
+                    subPageSlot.close()
                     onSelectCategory(entry.category)
                     jumpController?.jumpTo(entry.key)
                 },
@@ -702,7 +707,6 @@ private fun MasterDetailSettingsLayout(
             )
 
             // PRAWY PANEL: DETAIL inside a clean 28.dp rounded surface container (no 1.dp divider!)
-            val subPageSlot = remember { SettingsSubPageSlot() }
             Surface(
                 shape = RoundedCornerShape(AlexetDesignTokens.DialogCorner),
                 color = MaterialTheme.colorScheme.surface,
@@ -2267,6 +2271,7 @@ private fun ViewSettingsSectionContent(
                         modifier = Modifier.settingsSearchTarget(R.string.dynamic_split_title),
                         body = stringResource(R.string.dynamic_split_body),
                         checked = settings.dynamicSplit && !settings.lightMode,
+                        enabled = !settings.lightMode,
                         onCheckedChange = onDynamicSplit,
                         icon = Icons.Rounded.VerticalSplit,
                         preview = { OptionPreview(OptionPreviewKind.DYNAMIC_SPLIT, active = settings.dynamicSplit && !settings.lightMode) },
@@ -2966,14 +2971,12 @@ private fun FoldersSettingsSectionContent(
     // 3. Downloads
     SettingsGroupSection(R.string.settings_section_downloads) {
         val newpipePath = settings.newpipeFolderRelativePath.trim().trim('/')
-        val newpipeAlbum = (albums + allAlbums).firstOrNull { album ->
-            album.relativePath.trim().trim('/').equals(newpipePath, ignoreCase = true)
-        }
+        val newpipeAlbum = resolveNewpipeAlbum(newpipePath, albums, allAlbums)
         SettingsActionRow(
             title = stringResource(R.string.newpipe_folder_title),
             modifier = Modifier.settingsSearchTarget(R.string.newpipe_folder_title),
             body = when {
-                newpipeAlbum != null -> newpipeAlbum.name
+                newpipeAlbum != null -> newpipeAlbum.name.ifBlank { newpipePath }
                 newpipePath.isNotEmpty() -> newpipePath
                 else -> stringResource(R.string.newpipe_folder_empty)
             },
@@ -2981,6 +2984,18 @@ private fun FoldersSettingsSectionContent(
             preview = { OptionPreview(OptionPreviewKind.NEWPIPE, active = newpipePath.isNotEmpty()) },
             onClick = onShowNewpipeFolderDialog,
         )
+    }
+}
+
+internal fun resolveNewpipeAlbum(
+    rawPath: String,
+    albums: List<Album>,
+    allAlbums: List<Album>,
+): Album? {
+    val normalized = rawPath.trim().trim('/')
+    if (normalized.isEmpty()) return null
+    return (albums + allAlbums).firstOrNull { album ->
+        !album.isSecure && album.relativePath.trim().trim('/').equals(normalized, ignoreCase = true)
     }
 }
 
@@ -4141,10 +4156,11 @@ internal fun <T> SettingsSegmentedRow(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
 ) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = containerColor,
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp),
@@ -4959,7 +4975,7 @@ private fun NewpipeFolderDialog(
     val watchable: (List<Album>) -> List<Album> = { list ->
         list.filter { !it.isSecure && pathOf(it).isNotEmpty() }.distinctBy { pathOf(it).lowercase() }
     }
-    val selectedAlbum = (allAlbums + albums).firstOrNull { pathOf(it).equals(selected, ignoreCase = true) }
+    val selectedAlbum = resolveNewpipeAlbum(selected, allAlbums, albums)
     FolderChoiceDialog(
         title = stringResource(R.string.newpipe_folder_title),
         description = stringResource(R.string.newpipe_folder_desc),
@@ -5358,6 +5374,16 @@ private fun firstMenuCardActions(
     return inMenu + missing
 }
 
+/** True when moving actions onto [newBar] leaves any non-skipped extra menu card without a visible action. */
+internal fun anyExtraCardEmptied(
+    extras: List<List<SelectionAction>>,
+    oldBar: Set<SelectionAction>,
+    newBar: Set<SelectionAction>,
+    skipIndex: Int = -1,
+): Boolean = extras.indices.any { i ->
+    i != skipIndex && extras[i].any { it !in oldBar } && extras[i].none { it !in newBar }
+}
+
 @Composable
 private fun ActionCardsConfigSection(
     barSlots: List<SelectionAction?>,
@@ -5420,11 +5446,14 @@ private fun ActionCardsConfigSection(
      */
     fun onSaveConfig(slots: List<SelectionAction?>, menu: List<SelectionAction>, hidden: Set<SelectionAction>) {
         val newBar = slots.filterNotNull().toSet()
+        val oldBar = latestBarSlots.value.filterNotNull().toSet()
         val editing = latestCard.value
         val oldFirst = latestFirstCard.value
         val extras = latestExtraCards.value
         if (editing == 0) {
-            if (firstMenuCardActions(menu, hidden, newBar).isEmpty() && oldFirst.isNotEmpty()) {
+            if ((firstMenuCardActions(menu, hidden, newBar).isEmpty() && oldFirst.isNotEmpty()) ||
+                anyExtraCardEmptied(extras, oldBar, newBar)
+            ) {
                 Toast.makeText(context, R.string.menu_card_needs_option, Toast.LENGTH_SHORT).show()
                 return
             }
@@ -5432,11 +5461,13 @@ private fun ActionCardsConfigSection(
             return
         }
         val oldCard = extras.getOrNull(editing - 1) ?: return
-        val oldBar = latestBarSlots.value.filterNotNull().toSet()
         val newCard = menu.filter { it !in newBar }.distinct()
         val newFirst = oldFirst.filter { it !in newBar }
         val oldCardShown = oldCard.any { it !in oldBar }
-        if ((newCard.isEmpty() && oldCardShown) || (newFirst.isEmpty() && oldFirst.isNotEmpty())) {
+        if ((newCard.isEmpty() && oldCardShown) ||
+            (newFirst.isEmpty() && oldFirst.isNotEmpty()) ||
+            anyExtraCardEmptied(extras, oldBar, newBar, skipIndex = editing - 1)
+        ) {
             Toast.makeText(context, R.string.menu_card_needs_option, Toast.LENGTH_SHORT).show()
             return
         }
@@ -6280,6 +6311,7 @@ private fun ActionCardsConfigSection(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
+                                        val handleCoords = remember { mutableStateOf<LayoutCoordinates?>(null) }
                                         Box(
                                             modifier = Modifier
                                                 .size(44.dp)
@@ -6288,6 +6320,7 @@ private fun ActionCardsConfigSection(
                                                     if (isReorderingMode) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                                     else Color.Transparent,
                                                 )
+                                                .onGloballyPositioned { handleCoords.value = it }
                                                 // menuIdx: hiding a card above shifts this one; the
                                                 // gesture must start from its current place.
                                                 .pointerInput(action, menuIdx, isReorderingMode) {
@@ -6298,8 +6331,10 @@ private fun ActionCardsConfigSection(
                                                                 draggingAction = action
                                                                 isDraggingEmptySlot = false
                                                                 dragSource = DragSource.FromMenu(menuIdx)
-                                                                val bounds = targetBounds[targetCode]
-                                                                dragGlobalPos = if (bounds != null) bounds.topLeft + localOffset else Offset.Zero
+                                                                val coords = handleCoords.value?.takeIf { it.isAttached }
+                                                                dragGlobalPos = coords?.localToRoot(localOffset)
+                                                                    ?: targetBounds[targetCode]?.let { it.topLeft + localOffset }
+                                                                    ?: Offset.Zero
                                                                 hoveredTargetSlot = 100 + menuIdx
                                                                 hoveredMenuInsertionIndex = null
                                                             },
@@ -6473,10 +6508,12 @@ private fun ActionCardsConfigSection(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
+                                        val handleCoords = remember { mutableStateOf<LayoutCoordinates?>(null) }
                                         Box(
                                             modifier = Modifier
                                                 .size(44.dp)
                                                 .clip(CircleShape)
+                                                .onGloballyPositioned { handleCoords.value = it }
                                                 .pointerInput(action, hiddenIdx, paddedSlots, visibleMenuActions, hiddenActions, isReorderingMode) {
                                                     if (isReorderingMode) {
                                                         detectDragGestures(
@@ -6485,8 +6522,10 @@ private fun ActionCardsConfigSection(
                                                                 draggingAction = action
                                                                 isDraggingEmptySlot = false
                                                                 dragSource = DragSource.FromHidden
-                                                                val bounds = targetBounds[hiddenItemKey] ?: targetBounds[HIDDEN_DROP_ZONE]
-                                                                dragGlobalPos = if (bounds != null) bounds.topLeft + localOffset else Offset.Zero
+                                                                val coords = handleCoords.value?.takeIf { it.isAttached }
+                                                                dragGlobalPos = coords?.localToRoot(localOffset)
+                                                                    ?: (targetBounds[hiddenItemKey] ?: targetBounds[HIDDEN_DROP_ZONE])?.let { it.topLeft + localOffset }
+                                                                    ?: Offset.Zero
                                                             },
                                                             onDrag = { change, dragAmount ->
                                                                 change.consume()

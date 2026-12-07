@@ -50,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +92,8 @@ import dev.ander.alexet.data.videoeditor.VideoProjectAspectRatio
 import dev.ander.alexet.ui.components.MediaThumbnail
 import dev.ander.alexet.ui.theme.AlexetDesignTokens
 import dev.ander.alexet.ui.theme.tabular
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -100,6 +103,16 @@ private val PreviewShape = RoundedCornerShape(16.dp)
 
 /** Megabytes as the file details count them (1 MB = 1024 × 1024 bytes, see [formatFileSize]). */
 private const val BYTES_PER_MB = 1024L * 1024L
+
+internal fun parseQuickEditTargetMb(text: String): Double? =
+    text.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+
+/** Resolves target byte size from [targetMb] and whether it was capped to [originalBytes]. */
+internal fun resolveQuickEditTargetBytes(targetMb: Double, originalBytes: Long): Pair<Long, Boolean> {
+    val requested = (targetMb * BYTES_PER_MB).toLong().coerceAtLeast(1L)
+    val capped = originalBytes in 1 until requested
+    return (if (capped) originalBytes else requested) to capped
+}
 
 /**
  * "Quick edit": the quality, a cut (videos), a quarter turn and proportions of one photo or
@@ -118,69 +131,85 @@ fun QuickEditDialog(
     val context = LocalContext.current
     val isVideo = source.media.isVideo
     var settings by remember(source.media.id) { mutableStateOf(QuickEditSettings()) }
-    var askSaveAs by remember { mutableStateOf(false) }
+    var askSaveAs by remember(source.media.id) { mutableStateOf(false) }
     var targetText by remember(source.media.id) { mutableStateOf("") }
-    var fitting by remember { mutableStateOf(false) }
-    var fitMessage by remember { mutableStateOf<String?>(null) }
+    var fitting by remember(source.media.id) { mutableStateOf(false) }
+    var fitMessage by remember(source.media.id) { mutableStateOf<String?>(null) }
+    var fitJob by remember(source.media.id) { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
+    DisposableEffect(source.media.id) {
+        onDispose { fitJob?.cancel() }
+    }
 
     // The size after saving: a video's as the export reckons it, a photo's encoded (exact).
     var photoSize by remember(source.media.id) { mutableStateOf<Long?>(null) }
-    var counting by remember { mutableStateOf(false) }
+    var counting by remember(source.media.id) { mutableStateOf(false) }
     if (!isVideo) {
-        LaunchedEffect(settings) {
+        LaunchedEffect(source.media.id, settings) {
             counting = true
-            delay(250)
-            photoSize = photoBytes(settings)
-            counting = false
+            try {
+                delay(250)
+                photoSize = photoBytes(settings)
+            } finally {
+                counting = false
+            }
         }
     }
     val videoSize = if (isVideo) {
-        remember(settings) {
+        remember(source, settings) {
             VideoExportEngine.estimatedSizeBytes(QuickEdit.videoProject(source, settings), QuickEdit.videoConfig(source, settings))
         }
     } else null
     val estimate = if (isVideo) videoSize else photoSize.takeIf { !counting }
+    val parsedTargetMb = parseQuickEditTargetMb(targetText)
 
     fun fit() {
-        val mb = targetText.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 } ?: return
-        var target = (mb * BYTES_PER_MB).toLong()
+        if (fitting) return
+        val mb = parseQuickEditTargetMb(targetText) ?: return
         // Bigger than the original makes no sense: the original's size is the most.
         val original = source.media.sizeBytes
-        val capped = original in 1..target
-        if (capped) target = original
+        val (target, capped) = resolveQuickEditTargetBytes(mb, original)
         fitting = true
         fitMessage = null
-        scope.launch {
-            val reached = if (isVideo) {
-                // The resolution: lowered only when even the lowest quality is too big. The
-                // bitrate is then set exactly for the size.
-                val base = settings.copy(targetBytes = null)
-                QuickEdit.fitToSize(target, QuickEdit.videoResolutions(source, base)) { resolution, quality ->
-                    val trial = base.copy(resolution = resolution, quality = quality)
-                    VideoExportEngine.estimatedSizeBytes(QuickEdit.videoProject(source, trial), QuickEdit.videoConfig(source, trial))
-                        ?: Long.MAX_VALUE
-                }?.let { fit ->
-                    settings = base.copy(
-                        quality = fit.quality,
-                        resolution = fit.option,
-                        scale = 1f,
-                        targetBytes = target.takeIf { fit.reached },
-                    )
-                    fit.reached
+        val snapshot = settings
+        fitJob?.cancel()
+        fitJob = scope.launch {
+            try {
+                val reached = if (isVideo) {
+                    // The resolution: lowered only when even the lowest quality is too big. The
+                    // bitrate is then set exactly for the size.
+                    val base = snapshot.copy(targetBytes = null)
+                    QuickEdit.fitToSize(target, QuickEdit.videoResolutions(source, base)) { resolution, quality ->
+                        val trial = base.copy(resolution = resolution, quality = quality)
+                        VideoExportEngine.estimatedSizeBytes(QuickEdit.videoProject(source, trial), QuickEdit.videoConfig(source, trial))
+                            ?: Long.MAX_VALUE
+                    }?.let { fit ->
+                        settings = settings.copy(
+                            quality = fit.quality,
+                            resolution = fit.option,
+                            scale = 1f,
+                            targetBytes = target.takeIf { fit.reached },
+                        )
+                        fit.reached
+                    }
+                } else {
+                    fitPhoto(snapshot, target)?.let { fit ->
+                        settings = settings.copy(quality = fit.quality, scale = fit.option)
+                        fit.reached
+                    }
                 }
-            } else {
-                fitPhoto(settings, target)?.let { fit ->
-                    settings = settings.copy(quality = fit.quality, scale = fit.option)
-                    fit.reached
+                fitMessage = when {
+                    reached == false -> context.getString(R.string.quick_edit_fit_unreachable, formatFileSize(target))
+                    capped -> context.getString(R.string.quick_edit_fit_original, formatFileSize(original))
+                    else -> null
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                fitMessage = context.getString(R.string.quick_edit_fit_unreachable, formatFileSize(target))
+            } finally {
+                fitting = false
             }
-            fitMessage = when {
-                capped -> context.getString(R.string.quick_edit_fit_original, formatFileSize(original))
-                reached == false -> context.getString(R.string.quick_edit_fit_unreachable, formatFileSize(target))
-                else -> null
-            }
-            fitting = false
         }
     }
 
@@ -213,11 +242,13 @@ fun QuickEditDialog(
                 // Always in sight; the options below scroll under its lower edge.
                 val previewHeight = (LocalConfiguration.current.screenHeightDp * 0.28f).coerceIn(120f, 220f).dp
                 Box(Modifier.padding(horizontal = 24.dp)) {
-                    QuickEditPreview(source, settings, height = previewHeight) { dx, dy ->
-                        settings = settings.copy(
-                            panX = (settings.panX + dx).coerceIn(-1f, 1f),
-                            panY = (settings.panY + dy).coerceIn(-1f, 1f),
-                        )
+                    QuickEditPreview(source, settings, height = previewHeight, enabled = !fitting) { dx, dy ->
+                        if (!fitting) {
+                            settings = settings.copy(
+                                panX = (settings.panX + dx).coerceIn(-1f, 1f),
+                                panY = (settings.panY + dy).coerceIn(-1f, 1f),
+                            )
+                        }
                     }
                 }
                 val scroll = rememberScrollState()
@@ -285,7 +316,7 @@ fun QuickEditDialog(
                             )
                             Button(
                                 onClick = { fit() },
-                                enabled = !fitting && targetText.isNotBlank(),
+                                enabled = !fitting && parsedTargetMb != null,
                                 shape = CircleShape,
                             ) {
                                 if (fitting) {
@@ -309,6 +340,7 @@ fun QuickEditDialog(
                                 onClick = {
                                     settings = settings.copy(rotation = Math.floorMod(settings.rotation - 90, 360), panX = 0f, panY = 0f)
                                 },
+                                enabled = !fitting,
                                 shape = CircleShape,
                                 modifier = Modifier.weight(1f),
                             ) {
@@ -320,6 +352,7 @@ fun QuickEditDialog(
                                 onClick = {
                                     settings = settings.copy(rotation = Math.floorMod(settings.rotation + 90, 360), panX = 0f, panY = 0f)
                                 },
+                                enabled = !fitting,
                                 shape = CircleShape,
                                 modifier = Modifier.weight(1f),
                             ) {
@@ -342,6 +375,7 @@ fun QuickEditDialog(
                                 FilterChip(
                                     selected = settings.ratio == ratio,
                                     onClick = { settings = settings.copy(ratio = ratio, panX = 0f, panY = 0f) },
+                                    enabled = !fitting,
                                     shape = CircleShape,
                                     label = { Text(stringResource(ratio.labelRes)) },
                                 )
@@ -487,6 +521,7 @@ private fun QuickEditPreview(
     source: QuickEditSource,
     settings: QuickEditSettings,
     height: androidx.compose.ui.unit.Dp,
+    enabled: Boolean = true,
     onPanBy: (Float, Float) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -510,8 +545,8 @@ private fun QuickEditPreview(
                 .size(with(density) { frameW.toDp() }, with(density) { frameH.toDp() })
                 .clip(PreviewShape)
                 .background(Color.Black)
-                .pointerInput(roomX, roomY) {
-                    if (roomX < 1f && roomY < 1f) return@pointerInput
+                .pointerInput(roomX, roomY, enabled) {
+                    if (!enabled || (roomX < 1f && roomY < 1f)) return@pointerInput
                     detectDragGestures { change, drag ->
                         change.consume()
                         panBy(

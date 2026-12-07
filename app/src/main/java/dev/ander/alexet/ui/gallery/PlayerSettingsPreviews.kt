@@ -137,6 +137,8 @@ private fun playerPreviewInfo(kind: PlayerPreviewKind): Pair<Int, Int> = when (k
     PlayerPreviewKind.BACKGROUND_PLAY -> R.string.background_play_title to R.string.preview_info_background_play
 }
 
+internal fun safeAutoHideSeconds(hideSeconds: Int): Int = hideSeconds.coerceIn(1, 60)
+
 @Composable
 private fun PlayerPreviewCanvas(
     kind: PlayerPreviewKind,
@@ -146,12 +148,13 @@ private fun PlayerPreviewCanvas(
     seekSeconds: Int = 10,
     hideSeconds: Int = 4,
 ) {
+    val safeHideSeconds = safeAutoHideSeconds(hideSeconds)
     val cycleMs = when (kind) {
         PlayerPreviewKind.VOLUME, PlayerPreviewKind.BRIGHTNESS -> 2200
         PlayerPreviewKind.LONG_PRESS -> 2600
         PlayerPreviewKind.DOUBLE_TAP -> 1800
         // Real time: the controls stay up as long as they will in the player.
-        PlayerPreviewKind.AUTO_HIDE -> hideSeconds * 1000 + 1600
+        PlayerPreviewKind.AUTO_HIDE -> safeHideSeconds * 1000 + 1600
         PlayerPreviewKind.DOUBLE_CLICK_PLAYER -> 2800
         PlayerPreviewKind.NAV_ARROWS -> 3200
         PlayerPreviewKind.GIF -> 1600
@@ -159,7 +162,7 @@ private fun PlayerPreviewCanvas(
         PlayerPreviewKind.BACKGROUND_PLAY -> 3200
     }
     val stillFrame = when (kind) {
-        PlayerPreviewKind.AUTO_HIDE -> (300f + hideSeconds * 300f) / cycleMs
+        PlayerPreviewKind.AUTO_HIDE -> (300f + safeHideSeconds * 300f) / cycleMs
         PlayerPreviewKind.DOUBLE_CLICK_PLAYER -> 0.75f
         PlayerPreviewKind.NAV_ARROWS -> 0.2f
         PlayerPreviewKind.GIF -> 0.3f
@@ -189,7 +192,7 @@ private fun PlayerPreviewCanvas(
         PlayerPreviewKind.LONG_PRESS -> String.format(Locale.US, "%.1fx", speed)
         PlayerPreviewKind.DOUBLE_TAP -> "+${seekSeconds}s"
         PlayerPreviewKind.GIF -> "GIF"
-        PlayerPreviewKind.AUTO_HIDE -> "${hideSeconds}s"
+        PlayerPreviewKind.AUTO_HIDE -> "${safeHideSeconds}s"
         else -> null
     }
     val label = if (labelText != null) {
@@ -215,7 +218,7 @@ private fun PlayerPreviewCanvas(
             PlayerPreviewKind.BRIGHTNESS -> drawSideSwipe(t, rightSide = false, accent = accent)
             PlayerPreviewKind.LONG_PRESS -> drawLongPress(t, speed, accent, label)
             PlayerPreviewKind.DOUBLE_TAP -> drawDoubleTap(t, accent, label)
-            PlayerPreviewKind.AUTO_HIDE -> drawAutoHide(t * cycleMs, hideSeconds, accent, label)
+            PlayerPreviewKind.AUTO_HIDE -> drawAutoHide(t * cycleMs, safeHideSeconds, accent, label)
             PlayerPreviewKind.DOUBLE_CLICK_PLAYER -> drawDoubleClickToPlayer(t, accent)
             PlayerPreviewKind.NAV_ARROWS -> drawNavArrows(t, accent)
             PlayerPreviewKind.GIF -> drawGif(t, active, accent, label)
@@ -403,7 +406,7 @@ private fun DrawScope.drawDoubleTap(t: Float, accent: Color, label: TextLayoutRe
 private fun DrawScope.drawAutoHide(ms: Float, hideSeconds: Int, accent: Color, label: TextLayoutResult?) {
     val w = size.width
     val h = size.height
-    val hideMs = hideSeconds * 1000f
+    val hideMs = safeAutoHideSeconds(hideSeconds) * 1000f
     val visible = seg(ms, 100f, 300f) * (1f - seg(ms, 300f + hideMs, 600f + hideMs))
     val c = Offset(w * 0.5f, h * 0.48f)
     drawFinger(c, seg(ms, 0f, 80f) * (1f - seg(ms, 250f, 400f)))
