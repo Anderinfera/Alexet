@@ -46,6 +46,14 @@ import dev.ander.alexet.ui.components.groupedItemPosition
 import dev.ander.alexet.ui.theme.AlexetDesignTokens
 import dev.ander.alexet.ui.theme.tabular
 
+internal const val SPEED_SLIDER_MIN = 0.25f
+internal const val SPEED_SLIDER_MAX = 3.0f
+/** 55 intervals of exact 0.05× between 0.25× and 3.00× (so 1.00× and 1.50× are always reachable). */
+internal const val SPEED_SLIDER_STEPS = 54
+
+internal fun snapPlaybackSpeed(raw: Float): Float =
+    (Math.round(raw.coerceIn(SPEED_SLIDER_MIN, SPEED_SLIDER_MAX) * 20f) / 20f)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlaybackSpeedSheet(
@@ -165,10 +173,10 @@ fun PlaybackSpeedSheet(
 
                     Slider(
                         value = speed,
-                        valueRange = 0.25f..3.0f,
-                        steps = 27,
+                        valueRange = SPEED_SLIDER_MIN..SPEED_SLIDER_MAX,
+                        steps = SPEED_SLIDER_STEPS,
                         onValueChange = {
-                            speed = (Math.round(it * 20f) / 20f)
+                            speed = snapPlaybackSpeed(it)
                             slid[0] = speed
                             onSlideSpeed(speed)
                         },

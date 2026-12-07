@@ -103,6 +103,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -303,7 +304,22 @@ internal fun SingleFileInfo(item: GalleryMedia) {
     val initialRes = if (item.width > 0 && item.height > 0) item.width to item.height else null
     val initialDur = if (item.durationMs > 0L) item.durationMs else 0L
     // Single MediaMetadataRetriever pass when a video lacks both resolution and duration.
-    val resolved by produceState(initialValue = initialRes to initialDur, key1 = item.id) {
+    val resolved by produceState(
+        initialValue = initialRes to initialDur,
+        item.id,
+        item.absolutePath,
+        item.dateModifiedMs,
+        item.sizeBytes,
+        item.width,
+        item.height,
+        item.durationMs,
+        item.isEncrypted,
+        item.isOtherFile,
+    ) {
+        if (item.isEncrypted || item.isOtherFile) {
+            value = initialRes to initialDur
+            return@produceState
+        }
         val needRes = item.width <= 0 || item.height <= 0
         val needDur = item.isVideo && item.durationMs <= 0L
         if (!needRes && !needDur) {
@@ -417,8 +433,19 @@ private fun rememberResolution(item: GalleryMedia): Pair<Int, Int>? {
     val context = LocalContext.current
     val resolution by produceState(
         initialValue = if (item.width > 0 && item.height > 0) item.width to item.height else null,
-        key1 = item.id,
+        item.id,
+        item.absolutePath,
+        item.dateModifiedMs,
+        item.sizeBytes,
+        item.width,
+        item.height,
+        item.isEncrypted,
+        item.isOtherFile,
     ) {
+        if (item.isEncrypted || item.isOtherFile) {
+            value = if (item.width > 0 && item.height > 0) item.width to item.height else null
+            return@produceState
+        }
         if (item.width > 0 && item.height > 0) {
             value = item.width to item.height
             return@produceState
@@ -436,8 +463,18 @@ private fun rememberDurationMs(item: GalleryMedia): Long {
     val context = LocalContext.current
     val durationMs by produceState(
         initialValue = if (item.durationMs > 0) item.durationMs else 0L,
-        key1 = item.id,
+        item.id,
+        item.absolutePath,
+        item.dateModifiedMs,
+        item.sizeBytes,
+        item.durationMs,
+        item.isEncrypted,
+        item.isOtherFile,
     ) {
+        if (item.isEncrypted || item.isOtherFile) {
+            value = if (item.durationMs > 0) item.durationMs else 0L
+            return@produceState
+        }
         if (item.durationMs > 0) {
             value = item.durationMs
             return@produceState
@@ -470,7 +507,15 @@ private data class MoreInfoRow(
 @Composable
 internal fun MoreFileInfo(item: GalleryMedia, minHeight: Dp = 220.dp) {
     val context = LocalContext.current
-    val rows by produceState<List<MoreInfoRow>?>(initialValue = null, item.id, item.absolutePath) {
+    val rows by produceState<List<MoreInfoRow>?>(
+        initialValue = null,
+        item.id,
+        item.absolutePath,
+        item.dateModifiedMs,
+        item.sizeBytes,
+        item.isEncrypted,
+        item.isOtherFile,
+    ) {
         value = withContext(Dispatchers.IO) { runCatching { readMoreInfo(context, item) }.getOrDefault(emptyList()) }
     }
     // Some room from the start: the sheet can then open half way and be pulled up to here.
@@ -661,10 +706,12 @@ private fun readVideoInfo(
     var frameRate = 0f
     var audio: String? = null
     var hasAudio = false
+    var extractorOk = false
     val extractor = android.media.MediaExtractor()
     try {
         val path = item.absolutePath
         if (path != null && File(path).exists()) extractor.setDataSource(path) else extractor.setDataSource(context, item.uri, null)
+        extractorOk = true
         for (i in 0 until extractor.trackCount) {
             val format = extractor.getTrackFormat(i)
             val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: continue
@@ -733,10 +780,29 @@ private fun readVideoInfo(
                     add(MoreInfoSection.VIDEO_AUDIO, R.string.info_hdr, "HLG", Icons.Rounded.HdrOn, false)
             }
         }
+        val retrieverHasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != null
+        val audioValue = when {
+            hasAudio -> audio
+            extractorOk -> context.getString(R.string.info_audio_none)
+            retrieverHasAudio -> {
+                // MediaExtractor failed (e.g. Mp4MetaRepair-recovered video), but retriever reports audio.
+                val parts = ArrayList<String>()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()?.takeIf { it > 0 }?.let { hz ->
+                        parts += String.format(Locale.getDefault(), "%.1f kHz", hz / 1000.0).replace(",0 ", " ").replace(".0 ", " ")
+                    }
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITS_PER_SAMPLE)?.toIntOrNull()?.takeIf { it > 0 }?.let { bits ->
+                        parts += "$bits bit"
+                    }
+                }
+                parts.joinToString(", ").ifEmpty { null }
+            }
+            else -> context.getString(R.string.info_audio_none)
+        }
         add(
             MoreInfoSection.VIDEO_AUDIO,
             R.string.info_audio,
-            if (hasAudio) audio else context.getString(R.string.info_audio_none),
+            audioValue,
             Icons.Rounded.Audiotrack,
             false,
         )
@@ -926,6 +992,7 @@ private fun ComparisonPair(left: String, right: String, isName: Boolean = false,
 }
 
 private fun resolveMediaDimensions(context: Context, item: GalleryMedia): Pair<Int, Int>? {
+    if (item.isEncrypted || item.isOtherFile) return null
     return if (item.isVideo) {
         val retriever = MediaMetadataRetriever()
         try {
@@ -985,6 +1052,7 @@ private fun resolveMediaDimensions(context: Context, item: GalleryMedia): Pair<I
 }
 
 private fun resolveVideoDuration(context: Context, item: GalleryMedia): Long {
+    if (item.isEncrypted || item.isOtherFile) return 0L
     val retriever = MediaMetadataRetriever()
     return try {
         dev.ander.alexet.data.Mp4MetaRepair.setDataSource(retriever, context, item.absolutePath, item.uri)
@@ -1002,6 +1070,7 @@ private fun resolveVideoDimensionsAndDuration(
     knownRes: Pair<Int, Int>?,
     knownDur: Long,
 ): Pair<Pair<Int, Int>?, Long> {
+    if (item.isEncrypted || item.isOtherFile) return knownRes to knownDur
     val retriever = MediaMetadataRetriever()
     return try {
         dev.ander.alexet.data.Mp4MetaRepair.setDataSource(retriever, context, item.absolutePath, item.uri)
@@ -1073,14 +1142,25 @@ private fun SingleAlbumInfo(album: Album, details: FolderDetails?, sizeBytes: Lo
     }
 }
 
+internal fun buildSelectionSummaryTitle(
+    albumNames: List<String>,
+    mediaNames: List<String>,
+    formatSelectedCount: (Int) -> String,
+): String = buildString {
+    if (albumNames.isNotEmpty()) append(albumNames.joinToString())
+    if (albumNames.isNotEmpty() && mediaNames.isNotEmpty()) append(" · ")
+    if (mediaNames.size == 1) append(mediaNames.first())
+    else if (mediaNames.size > 1) append(formatSelectedCount(mediaNames.size))
+}
+
 @Composable
 private fun SelectionSummary(media: List<GalleryMedia>, albums: List<Album>, foldersSizeBytes: Long?) {
-    val title = buildString {
-        if (albums.isNotEmpty()) append(albums.joinToString { it.name })
-        if (albums.isNotEmpty() && media.isNotEmpty()) append(" · ")
-        if (media.size == 1) append(media.first().displayName)
-        else if (media.size > 1 && albums.isEmpty()) append(stringResource(R.string.selected_count, media.size))
-    }
+    val selectedMediaLabel = if (media.size > 1) stringResource(R.string.selected_count, media.size) else ""
+    val title = buildSelectionSummaryTitle(
+        albumNames = albums.map { it.name },
+        mediaNames = media.map { it.displayName },
+        formatSelectedCount = { selectedMediaLabel },
+    )
     InfoSheetHeader(
         title = title.ifBlank { stringResource(R.string.selected_count, media.size + albums.size) },
         copyableTitle = false,
@@ -1245,22 +1325,28 @@ private fun InfoRow(
 /** "Rozmiar: 177,6 KB" (a label written with its own colon keeps one). */
 internal fun infoLine(label: String, value: String): String = "${label.trimEnd(':', ' ')}: $value"
 
-private val cachedDateFormat = object : ThreadLocal<Pair<Locale, DateFormat>>() {
-    override fun initialValue(): Pair<Locale, DateFormat> {
-        val loc = Locale.getDefault()
-        return loc to DateFormat.getDateTimeInstance(DateFormat.DEFAULT, DateFormat.DEFAULT, loc)
-    }
-}
+private data class DateFormatEntry(
+    val locale: Locale,
+    val timeZoneId: String,
+    val format: DateFormat,
+)
 
-private fun formatDate(ms: Long): String {
+private val cachedDateFormat = ThreadLocal<DateFormatEntry>()
+
+internal fun formatDate(ms: Long): String {
     if (ms <= 0L) return NONE
     val loc = Locale.getDefault()
-    var pair = cachedDateFormat.get()
-    if (pair == null || pair.first != loc) {
-        pair = loc to DateFormat.getDateTimeInstance(DateFormat.DEFAULT, DateFormat.DEFAULT, loc)
-        cachedDateFormat.set(pair)
+    val tz = TimeZone.getDefault()
+    val tzId = tz.id
+    var entry = cachedDateFormat.get()
+    if (entry == null || entry.locale != loc || entry.timeZoneId != tzId) {
+        val fmt = DateFormat.getDateTimeInstance(DateFormat.DEFAULT, DateFormat.DEFAULT, loc).apply {
+            timeZone = tz
+        }
+        entry = DateFormatEntry(loc, tzId, fmt)
+        cachedDateFormat.set(entry)
     }
-    return pair.second.format(Date(ms))
+    return entry.format.format(Date(ms))
 }
 
 private fun formatModifiedWithTaken(item: GalleryMedia): String {

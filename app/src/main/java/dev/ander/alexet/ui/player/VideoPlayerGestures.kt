@@ -88,10 +88,13 @@ fun VideoPlayerGestureDetector(
                     val downTime = System.currentTimeMillis()
                     val isLongPress = AtomicBoolean(false)
                     var verticalKind: VerticalGestureType? = null
-                    var gestureVolume = -1
+                    // Per-gesture volume cache: [0] = current volume, [1] = stream max volume.
+                    // Queried fresh each gesture so BT/speaker/Sound Assistant switches stay accurate.
+                    val gestureVolume = intArrayOf(-1, -1)
                     var consumedAsSwipe = false
                     var consumedAsSeek = false
                     var moved = false
+                    var completedNormally = false
                     // Sideways seek: where it started (video and finger) and its current target.
                     var seekStartMs = -1L
                     var seekXAtSlop = 0f
@@ -150,7 +153,7 @@ fun VideoPlayerGestureDetector(
                                 moved = true
                                 longPressJob?.cancel()
                             }
-                            if (!consumedAsSwipe && !isLongPress.get()) {
+                            if (!consumedAsSwipe && !isLongPress.get() && !change.isConsumed) {
                                 if (abs(delta.y) > touchSlop && abs(delta.y) > abs(delta.x) * 1.2f) {
                                     val leftHalf = downPos.x < size.width * 0.5f
                                     verticalKind = when {
@@ -185,10 +188,11 @@ fun VideoPlayerGestureDetector(
                                 val dy = change.positionChange().y
                                 val fraction = (-dy / size.height.toFloat()).coerceIn(-0.15f, 0.15f)
                                 verticalHideJob[0]?.cancel()
-                                gestureVolume = applyVerticalGesture(context, playerState, verticalKind, fraction, volumeAccum, gestureVolume)
+                                applyVerticalGesture(context, playerState, verticalKind, fraction, volumeAccum, gestureVolume)
                                 change.consume()
                             }
                         }
+                        completedNormally = true
                     } finally {
                         longPressJob?.cancel()
                         if (consumedAsSeek) {
@@ -201,20 +205,26 @@ fun VideoPlayerGestureDetector(
                             playerState.isLongPressSpeedActive = false
                             setSpeedTempState.value(null)
                         }
+                        if (consumedAsSwipe) {
+                            volumeAccum[0] = 0f
+                            playerState.gestureBrightness = -1f
+                            verticalHideJob[0]?.cancel()
+                            if (completedNormally) {
+                                verticalHideJob[0] = scope.launch {
+                                    delay(400L)
+                                    playerState.activeVerticalGesture = null
+                                }
+                            } else {
+                                // Cancelled mid-swipe: clear HUD immediately so it never sticks visible.
+                                playerState.activeVerticalGesture = null
+                            }
+                        }
                     }
 
                     val upTime = System.currentTimeMillis()
                     val duration = upTime - downTime
-                    if (isLongPress.get() || consumedAsSeek) {
-                        // Speed restored / seek finished above.
-                    } else if (consumedAsSwipe) {
-                        volumeAccum[0] = 0f
-                        playerState.gestureBrightness = -1f
-                        verticalHideJob[0]?.cancel()
-                        verticalHideJob[0] = scope.launch {
-                            delay(400L)
-                            playerState.activeVerticalGesture = null
-                        }
+                    if (isLongPress.get() || consumedAsSeek || consumedAsSwipe) {
+                        // Speed restored / seek finished / vertical swipe cleaned up above.
                     } else if (duration < longPressTimeout && !moved) {
                         // Three equal thirds: back, play / pause, forward. (Two halves made a
                         // double tap in the middle seek instead of pausing.)
@@ -291,20 +301,24 @@ private fun applyVerticalGesture(
     type: VerticalGestureType,
     deltaFraction: Float,
     volumeAccum: FloatArray,
-    cachedVolume: Int,
-): Int {
+    gestureVolume: IntArray,
+) {
     when (type) {
         VerticalGestureType.VOLUME -> {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return cachedVolume
-            // Fixed for the stream: asked once (every finger move made these system calls).
-            val max = streamMaxVolume.takeIf { it > 0 }
-                ?: am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1).also { streamMaxVolume = it }
-            val current = if (cachedVolume >= 0) cachedVolume else am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            // Queried once per gesture so stream max changes across Bluetooth/speaker switches apply immediately.
+            val max = if (gestureVolume[1] > 0) {
+                gestureVolume[1]
+            } else {
+                am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1).also { gestureVolume[1] = it }
+            }
+            val current = if (gestureVolume[0] >= 0) gestureVolume[0] else am.getStreamVolume(AudioManager.STREAM_MUSIC)
             val (remaining, next) = accumulateVolumeDelta(volumeAccum[0], deltaFraction, current, max)
             volumeAccum[0] = remaining
             if (next != current) {
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
             }
+            gestureVolume[0] = next
             val pct = ((next / max.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
             if (playerState.activeVerticalGesture?.type != VerticalGestureType.VOLUME ||
                 playerState.activeVerticalGesture?.percentage != pct
@@ -314,10 +328,9 @@ private fun applyVerticalGesture(
                     percentage = pct,
                 )
             }
-            return next
         }
         VerticalGestureType.BRIGHTNESS -> {
-            val activity = context.findActivity() ?: return cachedVolume
+            val activity = context.findActivity() ?: return
             val window = activity.window
             val lp = window.attributes
             playerState.windowBrightnessOverridden = true
@@ -341,10 +354,7 @@ private fun applyVerticalGesture(
             }
         }
     }
-    return cachedVolume
 }
-
-@Volatile private var streamMaxVolume = 0
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

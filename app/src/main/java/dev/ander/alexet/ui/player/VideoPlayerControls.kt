@@ -71,10 +71,12 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -174,9 +176,24 @@ fun VideoPlayerTopControls(
     onOpenButtonsPosition: (() -> Unit)? = null,
     /** Whether a subtitle track is currently selected. */
     subtitlesActive: Boolean = false,
+    /** Hoisted 3-dot overflow menu state so auto-hide stays paused while the menu is open. */
+    menuExpanded: Boolean? = null,
+    onMenuExpandedChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
+    var internalMenuExpanded by remember { mutableStateOf(false) }
+    val resolvedMenuExpanded = menuExpanded ?: internalMenuExpanded
+    val latestOnMenuExpandedChange by rememberUpdatedState(onMenuExpandedChange)
+    fun setMenuExpanded(expanded: Boolean) {
+        if (latestOnMenuExpandedChange != null) {
+            latestOnMenuExpandedChange?.invoke(expanded)
+        } else {
+            internalMenuExpanded = expanded
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnMenuExpandedChange?.invoke(false) }
+    }
 
     Column(
         modifier = modifier
@@ -217,7 +234,7 @@ fun VideoPlayerTopControls(
             // 3-dots Menu
             Box {
                 FilledTonalIconButton(
-                    onClick = { menuExpanded = true },
+                    onClick = { setMenuExpanded(true) },
                     shape = CircleShape,
                     colors = playerControlButtonColors(active = false),
                     modifier = Modifier.size(42.dp),
@@ -229,8 +246,8 @@ fun VideoPlayerTopControls(
                 }
 
                 DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
+                    expanded = resolvedMenuExpanded,
+                    onDismissRequest = { setMenuExpanded(false) },
                     shape = RoundedCornerShape(20.dp),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.widthIn(min = 196.dp),
@@ -239,7 +256,7 @@ fun VideoPlayerTopControls(
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.edit_video)) },
                             onClick = {
-                                menuExpanded = false
+                                setMenuExpanded(false)
                                 onEdit()
                             },
                             leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
@@ -248,7 +265,7 @@ fun VideoPlayerTopControls(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.share)) },
                         onClick = {
-                            menuExpanded = false
+                            setMenuExpanded(false)
                             onShare()
                         },
                         leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
@@ -256,7 +273,7 @@ fun VideoPlayerTopControls(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.details)) },
                         onClick = {
-                            menuExpanded = false
+                            setMenuExpanded(false)
                             onDetails()
                         },
                         leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
@@ -265,7 +282,7 @@ fun VideoPlayerTopControls(
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.play_in_other_player)) },
                             onClick = {
-                                menuExpanded = false
+                                setMenuExpanded(false)
                                 onPlayElsewhere()
                             },
                             leadingIcon = {
@@ -277,7 +294,7 @@ fun VideoPlayerTopControls(
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.player_shortcuts)) },
                             onClick = {
-                                menuExpanded = false
+                                setMenuExpanded(false)
                                 onOpenShortcuts()
                             },
                             leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
@@ -287,7 +304,7 @@ fun VideoPlayerTopControls(
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.player_buttons_position)) },
                             onClick = {
-                                menuExpanded = false
+                                setMenuExpanded(false)
                                 onOpenButtonsPosition()
                             },
                             leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
@@ -557,6 +574,8 @@ fun VideoPlayerBottomControls(
     actionCenter: (@Composable () -> Unit)? = null,
     /** Shrinks the video into the small window over other apps; null when that is off. */
     onEnterPip: (() -> Unit)? = null,
+    /** Reports whether the user is actively dragging the seekbar. */
+    onDraggingChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -582,6 +601,7 @@ fun VideoPlayerBottomControls(
             playerState = playerState,
             onSeek = onSeek,
             sponsorSegments = sponsorSegments,
+            onDraggingChange = onDraggingChange,
             modifier = Modifier.fillMaxWidth(),
         )
 
@@ -671,6 +691,7 @@ private fun PlayerStateSeekbar(
     playerState: VideoPlayerState,
     onSeek: (Long) -> Unit,
     sponsorSegments: List<SponsorSegment>,
+    onDraggingChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     MaterialYouPlayerSeekbar(
@@ -678,6 +699,7 @@ private fun PlayerStateSeekbar(
         durationMs = playerState.durationMs,
         onSeek = onSeek,
         sponsorSegments = sponsorSegments,
+        onDraggingChange = onDraggingChange,
         modifier = modifier,
     )
 }
@@ -689,10 +711,17 @@ fun MaterialYouPlayerSeekbar(
     durationMs: Long,
     onSeek: (Long) -> Unit,
     sponsorSegments: List<SponsorSegment> = emptyList(),
+    onDraggingChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableFloatStateOf(0f) }
+    val latestOnDraggingChange by rememberUpdatedState(onDraggingChange)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (isDragging) latestOnDraggingChange(false)
+        }
+    }
 
     val currentFraction = if (durationMs > 0L) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -712,11 +741,15 @@ fun MaterialYouPlayerSeekbar(
         value = sliderValue,
         valueRange = 0f..1f,
         onValueChange = {
-            isDragging = true
+            if (!isDragging) {
+                isDragging = true
+                latestOnDraggingChange(true)
+            }
             dragProgress = it
         },
         onValueChangeFinished = {
             isDragging = false
+            latestOnDraggingChange(false)
             onSeek((dragProgress * durationMs).toLong())
         },
         modifier = modifier.height(28.dp),

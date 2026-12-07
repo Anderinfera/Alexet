@@ -117,4 +117,20 @@ class VideoPlayerLogicTest {
         assertEquals(2, volume) // -0.2 * 15 = -3
         assertEquals(0f, accum, 0.001f)
     }
+
+    @Test
+    fun playbackSpeedSliderReachesEvery005StepIncluding100And150() {
+        val intervals = SPEED_SLIDER_STEPS + 1
+        val reachable = (0..intervals).map { step ->
+            val raw = SPEED_SLIDER_MIN + (SPEED_SLIDER_MAX - SPEED_SLIDER_MIN) * step / intervals.toFloat()
+            snapPlaybackSpeed(raw)
+        }.toSet()
+
+        assertEquals(55, intervals)
+        assertEquals(56, reachable.size)
+        val presets = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
+        for (preset in presets) {
+            assertTrue("Expected preset $preset to be reachable on slider", preset in reachable)
+        }
+    }
 }

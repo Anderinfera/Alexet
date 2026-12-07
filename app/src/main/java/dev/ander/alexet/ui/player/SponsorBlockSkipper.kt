@@ -39,13 +39,31 @@ class SponsorBlockSkipper(
         onSegmentsChanged(newSegments)
     }
 
-    fun skipSegmentReached() {
+    fun skipSegmentReached(minPositionMs: Long = Long.MIN_VALUE) {
+        if (segments.isEmpty()) return
         val autoSkip = autoSkip()
-        val positionMs = player.currentPosition
+        val rawPositionMs = player.currentPosition
+        val positionMs = if (
+            minPositionMs >= 0L &&
+            rawPositionMs < minPositionMs &&
+            minPositionMs - rawPositionMs <= MESSAGE_POSITION_LAG_MS
+        ) {
+            minPositionMs
+        } else {
+            rawPositionMs
+        }
         val segment = segments.autoSkipSegment(lastPositionMs, positionMs, autoSkip)
         lastPositionMs = positionMs
         if (segment == null) return
-        player.seekTo(segment.endMs.coerceAtMost(player.duration))
+        val dur = player.duration
+        val targetMs = (if (dur > 0L) segment.endMs.coerceAtMost(dur) else segment.endMs).coerceAtLeast(0L)
+        lastPositionMs = targetMs
+        player.seekTo(targetMs)
         onSkipped(segment.categories.first { it in autoSkip })
+    }
+
+    companion object {
+        /** Max lag tolerated between ExoPlayer internal PlayerMessage delivery and Main PlaybackInfo. */
+        internal const val MESSAGE_POSITION_LAG_MS = 1_000L
     }
 }

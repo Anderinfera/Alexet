@@ -7,7 +7,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
 import dev.ander.alexet.data.EncryptedFormat
+import dev.ander.alexet.data.SecureFolderManager
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.SecretKey
 
 /**
@@ -18,17 +21,22 @@ import javax.crypto.SecretKey
 class EncryptedVideoDataSource(
     private val file: File,
     private val key: SecretKey,
+    private val isStillUnlocked: () -> Boolean = defaultUnlockCheck(file, key),
 ) : BaseDataSource(/* isNetwork = */ false) {
     private var reader: EncryptedFormat.RandomAccessReader? = null
     private var uri: Uri? = null
     private var position = 0L
     private var remaining = 0L
+    private var opened = false
 
     override fun open(dataSpec: DataSpec): Long {
+        if (!isStillUnlocked()) {
+            throw IOException("Private folder is locked")
+        }
         uri = dataSpec.uri
         transferInitializing(dataSpec)
         val r = EncryptedFormat.openRandomAccess(file, key, cachedChunks = 3)
-            ?: throw java.io.IOException("Not a chunked encrypted file")
+            ?: throw IOException("Not a chunked encrypted file")
         // Checked before the reader is kept: a failed open closes it here, and close() then has no
         // "transfer ended" without a "transfer started".
         if (dataSpec.position > r.size) {
@@ -39,12 +47,25 @@ class EncryptedVideoDataSource(
         }
         reader = r
         position = dataSpec.position
-        remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else r.size - position
+        val available = r.size - position
+        remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            minOf(dataSpec.length, available).coerceAtLeast(0L)
+        } else {
+            available
+        }
+        opened = true
         transferStarted(dataSpec)
         return remaining
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (!isStillUnlocked()) {
+            val r = reader
+            reader = null
+            remaining = 0L
+            runCatching { r?.close() }
+            throw IOException("Private folder is locked")
+        }
         if (length == 0) return 0
         if (remaining == 0L) return C.RESULT_END_OF_INPUT
         val r = reader ?: return C.RESULT_END_OF_INPUT
@@ -62,9 +83,15 @@ class EncryptedVideoDataSource(
         val r = reader
         reader = null
         uri = null
-        if (r != null) {
-            r.close()
-            transferEnded()
+        remaining = 0L
+        val wasOpened = opened
+        opened = false
+        try {
+            r?.close()
+        } finally {
+            if (wasOpened) {
+                transferEnded()
+            }
         }
     }
 
@@ -73,5 +100,47 @@ class EncryptedVideoDataSource(
         @Suppress("UNUSED_PARAMETER")
         fun canStream(file: File, key: SecretKey): Boolean =
             runCatching { EncryptedFormat.isChunked(file) }.getOrDefault(false)
+
+        private fun isFileInUnlockedSet(file: File, unlockedPaths: Set<String>): Boolean {
+            if (unlockedPaths.isEmpty()) return false
+            val parent = file.parentFile
+            if (parent != null) {
+                val pCan = runCatching { parent.canonicalPath }.getOrDefault(parent.absolutePath).trimEnd('/', '\\')
+                val pAbs = parent.absolutePath.trimEnd('/', '\\')
+                if (unlockedPaths.any {
+                        val d = it.trimEnd('/', '\\')
+                        d.equals(pCan, ignoreCase = true) || d.equals(pAbs, ignoreCase = true)
+                    }
+                ) {
+                    return true
+                }
+            }
+            val fAbs = file.absolutePath.replace('\\', '/')
+            val fCan = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath).replace('\\', '/')
+            return unlockedPaths.any { dir ->
+                val prefix = dir.replace('\\', '/').trimEnd('/') + "/"
+                fAbs.startsWith(prefix, ignoreCase = true) || fCan.startsWith(prefix, ignoreCase = true)
+            }
+        }
+
+        private fun defaultUnlockCheck(file: File, key: SecretKey): () -> Boolean {
+            val lastUnlockedSet = AtomicReference<Set<String>?>(null)
+            return {
+                val currentSet = SecureFolderManager.unlockedFolderPaths.value
+                when {
+                    currentSet.isEmpty() -> {
+                        lastUnlockedSet.set(null)
+                        false
+                    }
+                    currentSet === lastUnlockedSet.get() -> true
+                    else -> {
+                        val active = isFileInUnlockedSet(file, currentSet) &&
+                            SecureFolderManager.getActiveKeyForFile(file) == key
+                        lastUnlockedSet.set(if (active) currentSet else null)
+                        active
+                    }
+                }
+            }
+        }
     }
 }

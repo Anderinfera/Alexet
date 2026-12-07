@@ -1,5 +1,6 @@
 package dev.ander.alexet.ui.player
 
+import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.os.Build
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -65,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import dev.ander.alexet.data.GalleryMedia
 import dev.ander.alexet.data.OtherFiles
 import dev.ander.alexet.ui.components.LocalLightMode
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -86,12 +89,19 @@ private class AudioInfo(
 private val LOSSLESS = setOf("flac", "wav", "alac", "aiff", "aif")
 private val audioInfoCache = android.util.LruCache<String, AudioInfo>(8)
 
-private fun readAudioInfo(path: String, extension: String): AudioInfo {
-    val cacheKey = "$path|$extension"
+private fun readAudioInfo(context: Context, media: GalleryMedia, extension: String): AudioInfo {
+    if (media.isEncrypted) return AudioInfo(null, null, null, null)
+    val sourceKey = media.absolutePath ?: media.uri.toString()
+    val cacheKey = "$sourceKey|${media.dateModifiedMs}|${media.sizeBytes}|$extension"
     audioInfoCache.get(cacheKey)?.let { return it }
     val retriever = MediaMetadataRetriever()
     return try {
-        retriever.setDataSource(path)
+        val path = media.absolutePath
+        if (path != null && File(path).exists()) {
+            retriever.setDataSource(path)
+        } else {
+            retriever.setDataSource(context, media.uri)
+        }
         fun key(k: Int) = runCatching { retriever.extractMetadata(k) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
         val title = key(MediaMetadataRetriever.METADATA_KEY_TITLE)
         val artist = key(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: key(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
@@ -145,13 +155,25 @@ fun AudioVisual(
     onReplay: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val light = LocalLightMode.current
     val scheme = MaterialTheme.colorScheme
     val extension = remember(media.displayName) { OtherFiles.extensionOf(media.displayName) }
     val label = extension.uppercase().ifEmpty { "AUDIO" }
-    val info by produceState<AudioInfo?>(null, media.absolutePath) {
-        val path = media.absolutePath ?: return@produceState
-        value = withContext(Dispatchers.IO) { readAudioInfo(path, extension) }
+    val info by produceState<AudioInfo?>(
+        null,
+        media.absolutePath,
+        media.uri,
+        media.dateModifiedMs,
+        media.sizeBytes,
+        media.isEncrypted,
+        extension,
+    ) {
+        if (media.isEncrypted) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) { readAudioInfo(context, media, extension) }
     }
     // Dark in every theme: the player's controls are white.
     val backdrop = Color.Black
@@ -226,136 +248,149 @@ fun AudioVisual(
         1f
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(backdrop),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .padding(top = 96.dp),
-            contentAlignment = Alignment.Center,
+        // Keep full 96dp/140dp portrait breathing room at >=600dp height; scale down smoothly in
+        // landscape or split-screen so the vinyl disc remains visible instead of collapsing to 0dp.
+        val compactExcess = (maxHeight - 300.dp).coerceAtLeast(0.dp)
+        val topPad = (compactExcess * 0.32f).coerceIn(16.dp, 96.dp)
+        val bottomPad = (compactExcess * 0.48f).coerceIn(24.dp, 140.dp)
+        val titleGap = if (maxHeight < 420.dp) 8.dp else 14.dp
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-            val side = min(maxWidth.value, maxHeight.value).coerceAtMost(520f).dp
-            Box(modifier = Modifier.size(side), contentAlignment = Alignment.Center) {
-                val cover = info?.cover
-                // The glow's gradient, made once per size and colour (a new one every frame before);
-                // its strength is the alpha it is drawn with.
-                val glowCache = remember(glowColor) { GlowBrushCache() }
-                // The record's and the lights' gradients and paths, made again only when they move or resize.
-                val recordCache = remember { RecordDrawCache() }
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val c = Offset(size.width / 2f, size.height / 2f)
-                    val discR = size.minDimension * 0.29f * pulse
-                    val inner = size.minDimension * 0.335f
-                    val maxLen = size.minDimension * 0.14f
-                    val barWidth = (2f * PI.toFloat() * inner / bars) * 0.5f
-                    // Glow spreading from under the record (drawn past the box: nothing clips it)
-                    if (glow > 0f) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .padding(top = topPad),
+                contentAlignment = Alignment.Center,
+            ) {
+                val side = min(maxWidth.value, maxHeight.value).coerceIn(0f, 520f).dp
+                Box(modifier = Modifier.size(side), contentAlignment = Alignment.Center) {
+                    val cover = info?.cover
+                    // The glow's gradient, made once per size and colour (a new one every frame before);
+                    // its strength is the alpha it is drawn with.
+                    val glowCache = remember(glowColor) { GlowBrushCache() }
+                    // The record's and the lights' gradients and paths, made again only when they move or resize.
+                    val recordCache = remember { RecordDrawCache() }
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        if (size.minDimension <= 1f) return@Canvas
+                        val c = Offset(size.width / 2f, size.height / 2f)
+                        val discR = size.minDimension * 0.29f * pulse
+                        if (discR <= 0f) return@Canvas
+                        val inner = size.minDimension * 0.335f
+                        val maxLen = size.minDimension * 0.14f
+                        val barWidth = (2f * PI.toFloat() * inner / bars) * 0.5f
+                        // Glow spreading from under the record (drawn past the box: nothing clips it)
                         val glowR = size.minDimension * 0.95f
-                        val glowBrush = glowCache.brush.takeIf { glowCache.size == size } ?: Brush.radialGradient(
-                            0f to glowColor.copy(alpha = 0.42f),
-                            0.45f to glowColor.copy(alpha = 0.16f),
-                            1f to glowColor.copy(alpha = 0f),
-                            center = c,
-                            radius = glowR,
-                        ).also {
-                            glowCache.size = size
-                            glowCache.brush = it
-                        }
-                        drawCircle(
-                            brush = glowBrush,
-                            radius = glowR,
-                            center = c,
-                            alpha = glow.coerceIn(0f, 1f),
-                        )
-                    }
-                    // Rounded bars in the Material You colours
-                    for (i in 0 until bars) {
-                        val s = seeds[i]
-                        val wave = 0.5f + 0.5f * sin(time * s[0] * 3.1f + s[1]) * (0.65f + 0.35f * sin(time * s[2] * 1.7f + s[3]))
-                        val len = maxLen * (0.06f + 0.94f * energy * wave.coerceIn(0f, 1f))
-                        val a = (i.toFloat() / bars) * 2f * PI.toFloat() - PI.toFloat() / 2f
-                        val dir = Offset(cos(a), sin(a))
-                        val t = (sin((i.toFloat() / bars) * 2f * PI.toFloat()) + 1f) / 2f
-                        drawLine(
-                            color = lerp(barStart, barEnd, t).copy(alpha = 0.35f + 0.65f * (0.25f + 0.75f * energy)),
-                            start = c + dir * inner,
-                            end = c + dir * (inner + len),
-                            strokeWidth = barWidth,
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                    // The record, turning
-                    rotate(angle, pivot = c) {
-                        drawRecord(c, discR, cover, labelColor, labelEdge, labelMark, recordCache)
-                    }
-                    // Reflections: they stay with the light while the record turns, and sway.
-                    val swayDeg = sway * LIGHT_SWAY_DEG * sin(swayPhase)
-                    drawLights(c, discR, labelR = discR * LABEL_RATIO, rotationDeg = LIGHT_BASE_DEG + swayDeg, cache = recordCache)
-                    // Spindle hole
-                    drawCircle(backdrop, radius = discR * 0.035f, center = c)
-                }
-                if (isEnded) {
-                    Surface(
-                        onClick = onReplay,
-                        shape = CircleShape,
-                        color = scheme.primaryContainer,
-                        contentColor = scheme.onPrimaryContainer,
-                        tonalElevation = 4.dp,
-                        shadowElevation = 8.dp,
-                        modifier = Modifier.size((side * 0.2f).coerceAtLeast(56.dp)),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Replay,
-                                contentDescription = null,
-                                tint = scheme.onPrimaryContainer,
-                                modifier = Modifier.size((side * 0.1f).coerceAtLeast(28.dp)),
+                        if (glow > 0f && glowR > 0f) {
+                            val glowBrush = glowCache.brush.takeIf { glowCache.size == size } ?: Brush.radialGradient(
+                                0f to glowColor.copy(alpha = 0.42f),
+                                0.45f to glowColor.copy(alpha = 0.16f),
+                                1f to glowColor.copy(alpha = 0f),
+                                center = c,
+                                radius = glowR,
+                            ).also {
+                                glowCache.size = size
+                                glowCache.brush = it
+                            }
+                            drawCircle(
+                                brush = glowBrush,
+                                radius = glowR,
+                                center = c,
+                                alpha = glow.coerceIn(0f, 1f),
                             )
+                        }
+                        // Rounded bars in the Material You colours
+                        for (i in 0 until bars) {
+                            val s = seeds[i]
+                            val wave = 0.5f + 0.5f * sin(time * s[0] * 3.1f + s[1]) * (0.65f + 0.35f * sin(time * s[2] * 1.7f + s[3]))
+                            val len = maxLen * (0.06f + 0.94f * energy * wave.coerceIn(0f, 1f))
+                            val a = (i.toFloat() / bars) * 2f * PI.toFloat() - PI.toFloat() / 2f
+                            val dir = Offset(cos(a), sin(a))
+                            val t = (sin((i.toFloat() / bars) * 2f * PI.toFloat()) + 1f) / 2f
+                            drawLine(
+                                color = lerp(barStart, barEnd, t).copy(alpha = 0.35f + 0.65f * (0.25f + 0.75f * energy)),
+                                start = c + dir * inner,
+                                end = c + dir * (inner + len),
+                                strokeWidth = barWidth,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                        // The record, turning
+                        rotate(angle, pivot = c) {
+                            drawRecord(c, discR, cover, labelColor, labelEdge, labelMark, recordCache)
+                        }
+                        // Reflections: they stay with the light while the record turns, and sway.
+                        val swayDeg = sway * LIGHT_SWAY_DEG * sin(swayPhase)
+                        drawLights(c, discR, labelR = discR * LABEL_RATIO, rotationDeg = LIGHT_BASE_DEG + swayDeg, cache = recordCache)
+                        // Spindle hole
+                        drawCircle(backdrop, radius = discR * 0.035f, center = c)
+                    }
+                    if (isEnded) {
+                        Surface(
+                            onClick = onReplay,
+                            shape = CircleShape,
+                            color = scheme.primaryContainer,
+                            contentColor = scheme.onPrimaryContainer,
+                            tonalElevation = 4.dp,
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.size((side * 0.2f).coerceAtLeast(56.dp)),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Replay,
+                                    contentDescription = null,
+                                    tint = scheme.onPrimaryContainer,
+                                    modifier = Modifier.size((side * 0.1f).coerceAtLeast(28.dp)),
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-        Spacer(Modifier.height(14.dp))
-        Text(
-            text = info?.title ?: media.displayName,
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = Color.White,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 32.dp),
-        )
-        info?.artist?.let { artist ->
+            Spacer(Modifier.height(titleGap))
             Text(
-                text = artist,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                color = scheme.primary.copy(alpha = 0.92f).compositeOver(Color.White.copy(alpha = 0.35f)),
+                text = info?.title ?: media.displayName,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 32.dp),
             )
-        }
-        Surface(
-            shape = CircleShape,
-            color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
-            contentColor = Color.White.copy(alpha = 0.84f),
-            modifier = Modifier.padding(top = 8.dp, bottom = 140.dp),
-        ) {
-            Text(
-                text = listOfNotNull(label, info?.quality).joinToString(" · "),
-                style = MaterialTheme.typography.labelMedium.tabular(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-            )
+            info?.artist?.let { artist ->
+                Text(
+                    text = artist,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = scheme.primary.copy(alpha = 0.92f).compositeOver(Color.White.copy(alpha = 0.35f)),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                contentColor = Color.White.copy(alpha = 0.84f),
+                modifier = Modifier.padding(top = 8.dp, bottom = bottomPad),
+            ) {
+                Text(
+                    text = listOfNotNull(label, info?.quality).joinToString(" · "),
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
         }
     }
 }
@@ -486,17 +521,18 @@ private class RecordDrawCache {
     private var lights: Brush? = null
 
     fun vinylBrush(c: Offset, r: Float): Brush {
-        vinyl?.let { if (c == vinylCenter && r == vinylR) return it }
+        val safeR = r.coerceAtLeast(1f)
+        vinyl?.let { if (c == vinylCenter && safeR == vinylR) return it }
         return Brush.radialGradient(
             0f to Color(0xFF0B0B0C),
             0.75f to Color(0xFF141416),
             1f to Color(0xFF1C1C1F),
             center = c,
-            radius = r,
+            radius = safeR,
         ).also {
             vinyl = it
             vinylCenter = c
-            vinylR = r
+            vinylR = safeR
         }
     }
 

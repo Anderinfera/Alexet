@@ -113,4 +113,56 @@ class SponsorBlockSkipperTest {
 
         assertEquals(listOf(segments, emptyList()), shown)
     }
+
+    @Test
+    fun skipsSegmentStartingAtZeroEvenIfTickedBeforeChaptersArrived() {
+        val introSegments = listOf(SponsorSegment(0L, 4_000L, listOf(SPONSOR)))
+        val skipper = SponsorBlockSkipper(player, { setOf(SPONSOR) }, { shown += it }, { skipped += it })
+
+        // Playback already advanced slightly before chapters finished loading.
+        `when`(player.currentPosition).thenReturn(200L)
+        skipper.skipSegmentReached()
+
+        // Chapters now arrive with a segment starting at 0ms.
+        skipper.updateSegments(introSegments)
+        `when`(player.currentPosition).thenReturn(250L)
+        skipper.skipSegmentReached()
+
+        verify(player).seekTo(4_000L)
+        assertEquals(listOf(SPONSOR), skipped)
+    }
+
+    @Test
+    fun playerMessageMinPositionCompensatesForMainPlaybackInfoLag() {
+        skipper().apply {
+            // ExoPlayer PlayerMessage fired at 1_500ms while Main currentPosition still reads 1_460ms.
+            `when`(player.currentPosition).thenReturn(1_460L)
+            skipSegmentReached(minPositionMs = 1_500L)
+        }
+
+        verify(player).seekTo(3_000L)
+        assertEquals(listOf(SPONSOR), skipped)
+    }
+
+    @Test
+    fun stalePlayerMessageFarAheadOfCurrentPositionDoesNotFalselySkip() {
+        skipper().apply {
+            seekedTo(100L)
+            `when`(player.currentPosition).thenReturn(100L)
+            skipSegmentReached(minPositionMs = 5_000L)
+        }
+
+        verify(player, never()).seekTo(3_000L)
+        verify(player, never()).seekTo(6_000L)
+        assertEquals(emptyList<SponsorBlockCategory>(), skipped)
+    }
+
+    @Test
+    fun unsetOrZeroDurationDoesNotClampSeekTargetToZero() {
+        `when`(player.duration).thenReturn(C.TIME_UNSET)
+        skipper().tickAt(1_600L)
+
+        verify(player).seekTo(3_000L)
+        assertEquals(listOf(SPONSOR), skipped)
+    }
 }

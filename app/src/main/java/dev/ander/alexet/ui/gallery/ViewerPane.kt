@@ -191,7 +191,7 @@ fun ViewerPane(
     onUpdatePlayerConfig: ((dev.ander.alexet.integration.AnderLineConfig) -> dev.ander.alexet.integration.AnderLineConfig) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val effectiveMedia = remember(media) {
+    val effectiveMedia = remember(media, if (media.isEmpty()) selected else null) {
         (if (media.isEmpty()) listOf(selected) else media).distinctBy { it.id }
     }
 
@@ -210,6 +210,7 @@ fun ViewerPane(
     var showChrome by remember { mutableStateOf(!selected.isVideo) }
     val scope = rememberCoroutineScope()
     val mediaState = rememberUpdatedState(effectiveMedia)
+    val onSelectState = rememberUpdatedState(onSelect)
     val view = LocalView.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -237,7 +238,7 @@ fun ViewerPane(
         keyboardController?.hide()
     }
 
-    LaunchedEffect(selected.id) {
+    LaunchedEffect(selected.id, effectiveMedia) {
         val i = effectiveMedia.indexOfFirst { it.id == selected.id }
         if (i >= 0 && pagerState.currentPage != i && !pagerState.isScrollInProgress) {
             pagerState.scrollToPage(i)
@@ -250,7 +251,7 @@ fun ViewerPane(
             .filterNotNull()
             .distinctUntilChanged()
             .collect { settledPage ->
-                mediaState.value.getOrNull(settledPage)?.let(onSelect)
+                mediaState.value.getOrNull(settledPage)?.let { onSelectState.value(it) }
             }
     }
 
@@ -296,20 +297,24 @@ fun ViewerPane(
     var topArrowBounds by remember { mutableStateOf<Rect?>(null) }
     var bottomArrowBounds by remember { mutableStateOf<Rect?>(null) }
     val edgeZone = rememberUpdatedState { local: Offset ->
-        val inWindow = Offset(viewerLeftInWindow + local.x, viewerTopInWindow + local.y)
-        when {
-            topArrowBounds?.contains(inWindow) == true -> EdgeSwipe.FROM_TOP
-            bottomArrowBounds?.contains(inWindow) == true -> EdgeSwipe.FROM_BOTTOM
-            else -> edgeSwipeZone(
-                yInWindow = inWindow.y,
-                areaTop = viewerTopInWindow,
-                areaBottom = viewerTopInWindow + viewerHeight,
-                windowHeight = view.rootView.height.toFloat(),
-                topSystem = topSystemPx,
-                bottomSystem = bottomSystemPx,
-                band = edgeBandPx,
-            )
-        }?.takeIf { (it == EdgeSwipe.FROM_TOP && !showDetails) || (it == EdgeSwipe.FROM_BOTTOM && !showFilmstrip) }
+        if (isCompareMode) {
+            null
+        } else {
+            val inWindow = Offset(viewerLeftInWindow + local.x, viewerTopInWindow + local.y)
+            when {
+                topArrowBounds?.contains(inWindow) == true -> EdgeSwipe.FROM_TOP
+                bottomArrowBounds?.contains(inWindow) == true -> EdgeSwipe.FROM_BOTTOM
+                else -> edgeSwipeZone(
+                    yInWindow = inWindow.y,
+                    areaTop = viewerTopInWindow,
+                    areaBottom = viewerTopInWindow + viewerHeight,
+                    windowHeight = view.rootView.height.toFloat(),
+                    topSystem = topSystemPx,
+                    bottomSystem = bottomSystemPx,
+                    band = edgeBandPx,
+                )
+            }?.takeIf { (it == EdgeSwipe.FROM_TOP && !showDetails) || (it == EdgeSwipe.FROM_BOTTOM && !showFilmstrip) }
+        }
     }
     val topArrow: @Composable () -> Unit = {
         EdgeSwipeArrow(
@@ -545,6 +550,8 @@ fun ViewerPane(
                                         text = { Text(stringResource(R.string.compare)) },
                                         onClick = {
                                             menu = false
+                                            showDetails = false
+                                            showFilmstrip = false
                                             isCompareMode = true
                                             comparedMedia = null
                                             isCompareSwapped = false
@@ -783,6 +790,7 @@ fun ViewerPane(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .clipToBounds()
                             .background(Color.Black),
                     ) {
                         val rightZoom = remember(current.id) { PhotoZoomState() }
@@ -822,6 +830,7 @@ fun ViewerPane(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .clipToBounds()
                             .background(Color.Black),
                     ) {
                         ZoomablePhoto(
@@ -841,6 +850,7 @@ fun ViewerPane(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .clipToBounds()
                             .background(Color.Black),
                     ) {
                         ZoomablePhoto(
@@ -1068,7 +1078,7 @@ private fun MediaPager(
                     onPlayElsewhere = { onPlayVideo(item) },
                     onShare = { onShare(item) },
                     onDetails = onShowDetails,
-                    onEdit = if (item.isAudio || item.isOtherFile) null else ({ onEdit(item) }),
+                    onEdit = if (item.isAudio || item.isOtherFile || item.bucketId == AlbumIds.TRASH) null else ({ onEdit(item) }),
                     hasPrevious = page > 0,
                     hasNext = page < media.size - 1,
                     onPrevious = {
@@ -1164,6 +1174,7 @@ private fun ZoomablePhoto(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(Color.Black)
             .onSizeChanged { layoutSize = it }
             .pointerInput(media.id) {
@@ -1178,6 +1189,9 @@ private fun ZoomablePhoto(
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val downTime = down.uptimeMillis
                     val downPos = down.position
+                    // Stop any in-flight double-tap zoom animation before capturing scale/offset so
+                    // it cannot settle to 1.0x underneath this gesture and trap a non-zero offset.
+                    zoomJob.value?.cancel()
                     var currentScale = zoomState.scale
                     var currentOffset = zoomState.offset
                     var maxPointerDistance = 0f
@@ -1212,6 +1226,7 @@ private fun ZoomablePhoto(
                             }
 
                             isMultiTouch = true
+                            chromeJob.value?.cancel()
                             zoomState.isInteracting = true
                             zoomJob.value?.cancel()
                             val zoom = event.calculateZoom()
@@ -1237,10 +1252,12 @@ private fun ZoomablePhoto(
                             val pointer = pressed[0]
                             val dist = (pointer.position - downPos).getDistance()
                             if (dist > maxPointerDistance) maxPointerDistance = dist
+                            if (dist > tapSlop) chromeJob.value?.cancel()
 
                             if (currentScale > 1.005f) {
                                 val pan = pointer.positionChange()
                                 if (pan != Offset.Zero) {
+                                    chromeJob.value?.cancel()
                                     zoomJob.value?.cancel()
                                     currentOffset = clampOffset(
                                         currentOffset + pan,
@@ -1567,6 +1584,7 @@ private fun TopDetailsPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
+                .navigationBarsPadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1617,6 +1635,7 @@ private fun TopDetailsPanel(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = 540.dp)
                             .verticalScroll(rememberScrollState(), overscrollEffect = null)
                             .padding(horizontal = 20.dp, vertical = 6.dp),
@@ -1703,10 +1722,11 @@ private fun FilmstripBar(
                     }
                 }
             }
-                .filterNotNull()
                 .distinctUntilChanged()
                 .collectLatest { centerIndex ->
-                    if (centerIndex in mediaState.value.indices && centerIndex != selectedIndexState.value) {
+                    // Null emission on scroll end cancels any pending 120ms debounce so a stale
+                    // intermediate index can never snap the filmstrip backwards after settle.
+                    if (centerIndex != null && centerIndex in mediaState.value.indices && centerIndex != selectedIndexState.value) {
                         // Debounce pager jumps during fast filmstrip scrub so intermediate full-res decodes are skipped.
                         delay(120L)
                         onScrubState.value(centerIndex)
@@ -1714,20 +1734,27 @@ private fun FilmstripBar(
                 }
         }
 
-        // When user finishes scrubbing, snap/center cleanly
+        // When user finishes scrubbing, commit the settled item immediately and snap/center cleanly
         LaunchedEffect(listState) {
-            snapshotFlow { listState.isScrollInProgress }
+            var wasUserScrolling = false
+            snapshotFlow { listState.isScrollInProgress to programmaticScroll }
                 .distinctUntilChanged()
-                .collect { inProgress ->
-                    if (!inProgress) {
+                .collect { (inProgress, programmatic) ->
+                    if (inProgress) {
+                        if (!programmatic) wasUserScrolling = true
+                    } else if (wasUserScrolling) {
+                        wasUserScrolling = false
                         val viewportCenter = filmstripCenter(listState)
                         if (listState.layoutInfo.viewportSize.width > 0) {
                             val closest = listState.layoutInfo.visibleItemsInfo
                                 .minByOrNull { abs((it.offset + it.size / 2) - viewportCenter) }
                             if (closest != null) {
+                                if (closest.index in mediaState.value.indices && closest.index != selectedIndexState.value) {
+                                    onScrubState.value(closest.index)
+                                }
                                 val diff = (closest.offset + closest.size / 2) - viewportCenter
                                 if (abs(diff) > 1) {
-                                    // The snap lands on the item already chosen while scrubbing.
+                                    // The snap lands on the item chosen when scrubbing stopped.
                                     programmaticScroll = true
                                     try {
                                         listState.animateScrollBy(diff.toFloat())
@@ -1747,7 +1774,7 @@ private fun FilmstripBar(
                 .distinctUntilChanged()
                 .collect { width ->
                     if (listState.isScrollInProgress) return@collect
-                    if (selectedIndex !in media.indices) return@collect
+                    if (selectedIndex !in mediaState.value.indices) return@collect
                     if (width <= 0) return@collect
                     val viewportCenter = filmstripCenter(listState)
 
@@ -1829,8 +1856,9 @@ private fun FilmstripBar(
                         color = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ) {
+                        val displayIndex = if (media.isEmpty()) 0 else selectedIndex.coerceIn(0, media.lastIndex) + 1
                         Text(
-                            text = "${selectedIndex + 1} / ${media.size}",
+                            text = "$displayIndex / ${media.size}",
                             style = MaterialTheme.typography.labelMedium.tabular(),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
                         )
@@ -2003,9 +2031,9 @@ private fun CompareMediaPicker(
             } else {
                 val photos = remember(selectedAlbumId, allMedia) {
                     (if (selectedAlbumId == -999L) {
-                        allMedia.filter { !it.isVideo }
+                        allMedia.filter { !it.isVideo && !it.isOtherFile }
                     } else {
-                        allMedia.filter { it.bucketId == selectedAlbumId && !it.isVideo }
+                        allMedia.filter { it.bucketId == selectedAlbumId && !it.isVideo && !it.isOtherFile }
                     }).distinctBy { it.id }
                 }
                 val albumName = if (selectedAlbumId == -999L) {

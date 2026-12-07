@@ -62,6 +62,7 @@ import androidx.media3.ui.SubtitleView
 import dev.ander.alexet.data.GalleryMedia
 import dev.ander.alexet.integration.rememberAnderLineConfig
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pause
@@ -128,6 +129,8 @@ fun AlexetVideoPlayer(
     var showScaleSheet by remember { mutableStateOf(false) }
     var isLooping by androidx.compose.runtime.saveable.rememberSaveable(media.id) { mutableStateOf(rememberState && config.rememberedLoop) }
     var showShortcuts by remember { mutableStateOf(false) }
+    var isSeekbarDragging by remember { mutableStateOf(false) }
+    var topMenuExpanded by remember { mutableStateOf(false) }
     // The playback buttons' position being edited (not saved until done), null when not editing.
     var editingButtons by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     val editingWasPlaying = remember { booleanArrayOf(false) }
@@ -148,7 +151,7 @@ fun AlexetVideoPlayer(
     }
     val inPip by PictureInPicture.active.collectAsStateWithLifecycle()
     val pipSupported = remember(context) { PictureInPicture.isSupported(context) }
-    val pipButtonShown = config.pipButton && pipSupported && !isAudio && activity != null
+    val pipButtonShown = config.pipButton && pipSupported && !isAudio && !isEncryptedVideo && activity != null
     // Set while the window opens: the pause that comes with it must not stop the video.
     val pipOpening = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     // Sound after the app is left. Never for private videos: their folder locks with the app.
@@ -159,8 +162,7 @@ fun AlexetVideoPlayer(
     // without the password when the app comes back.
     val unlockedPaths by dev.ander.alexet.data.SecureFolderManager.unlockedFolderPaths.collectAsState()
     val folderUnlocked = remember(unlockedPaths, media.absolutePath) {
-        val path = media.absolutePath.orEmpty()
-        isEncryptedVideo && unlockedPaths.any { dir -> path.startsWith(dir.trimEnd('/') + "/") }
+        isEncryptedVideo && isPathUnlocked(media.absolutePath, unlockedPaths)
     }
 
     val playerHolder = remember(media.id, media.uri) {
@@ -250,6 +252,7 @@ fun AlexetVideoPlayer(
             if (key == null) {
                 // Locked: nothing of the video stays loaded (a stream would go on decrypting).
                 if (holdsPlayer()) {
+                    exoPlayer.playWhenReady = false
                     exoPlayer.stop()
                     exoPlayer.clearMediaItems()
                 }
@@ -265,6 +268,13 @@ fun AlexetVideoPlayer(
                 EncryptedVideoDataSource.canStream(file, key)
             }
             if (streamable) {
+                if (!holdsPlayer()) return@LaunchedEffect
+                if (!isPathUnlocked(file.absolutePath, dev.ander.alexet.data.SecureFolderManager.unlockedFolderPaths.value)) {
+                    exoPlayer.playWhenReady = false
+                    exoPlayer.stop()
+                    exoPlayer.clearMediaItems()
+                    return@LaunchedEffect
+                }
                 // Decrypted chunk by chunk while playing: nothing large is held in memory.
                 val mediaSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory {
                     EncryptedVideoDataSource(file, key)
@@ -272,6 +282,16 @@ fun AlexetVideoPlayer(
                 exoPlayer.setMediaSource(mediaSource)
                 exoPlayer.prepare()
                 if (savedPositionMs > 0L) exoPlayer.seekTo(savedPositionMs)
+                // Watch for vault lock directly so background lockAll() clears the stream and
+                // wipes cached chunks even while WindowRecomposer is paused in ON_STOP.
+                dev.ander.alexet.data.SecureFolderManager.unlockedFolderPaths.first { paths ->
+                    !isPathUnlocked(file.absolutePath, paths)
+                }
+                if (holdsPlayer()) {
+                    exoPlayer.playWhenReady = false
+                    exoPlayer.stop()
+                    exoPlayer.clearMediaItems()
+                }
                 return@LaunchedEffect
             }
             // Older (version 1) files can only be decrypted whole: one at a time, and only if they
@@ -289,6 +309,9 @@ fun AlexetVideoPlayer(
             }
             // Private copy owned by this player; kept out of the RAM cache so it cannot be wiped mid-playback
             val bytes = legacyDecryptLock.withLock {
+                if (!holdsPlayer() || !isPathUnlocked(file.absolutePath, dev.ander.alexet.data.SecureFolderManager.unlockedFolderPaths.value)) {
+                    return@LaunchedEffect
+                }
                 var decrypted: ByteArray? = null
                 try {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -301,22 +324,37 @@ fun AlexetVideoPlayer(
                 }
             }
             if (bytes != null) {
+                val stillUnlocked = isPathUnlocked(file.absolutePath, dev.ander.alexet.data.SecureFolderManager.unlockedFolderPaths.value)
+                if (!holdsPlayer() || !stillUnlocked) {
+                    if (holdsPlayer() && !stillUnlocked) {
+                        exoPlayer.playWhenReady = false
+                        exoPlayer.stop()
+                        exoPlayer.clearMediaItems()
+                    }
+                    dev.ander.alexet.data.SecureRamCache.wipeAsync(bytes)
+                    return@LaunchedEffect
+                }
                 val dataSourceFactory = androidx.media3.datasource.DataSource.Factory {
                     androidx.media3.datasource.ByteArrayDataSource(bytes)
                 }
                 val mediaSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(dataSourceFactory)
                     .createMediaSource(mediaItem)
-                exoPlayer.setMediaSource(mediaSource)
-                exoPlayer.prepare()
-                if (savedPositionMs > 0L) exoPlayer.seekTo(savedPositionMs)
                 try {
-                    kotlinx.coroutines.awaitCancellation()
+                    exoPlayer.setMediaSource(mediaSource)
+                    exoPlayer.prepare()
+                    if (savedPositionMs > 0L) exoPlayer.seekTo(savedPositionMs)
+                    // Wake immediately on lockAll() / lockFolder() even while stopped (when
+                    // WindowRecomposer pauses recomposition) so plaintext bytes are wiped at once.
+                    dev.ander.alexet.data.SecureFolderManager.unlockedFolderPaths.first { paths ->
+                        !isPathUnlocked(file.absolutePath, paths)
+                    }
                 } finally {
-                    // Locked (the effect restarts) or disposed: the player lets go of the bytes
-                    // first, then the decrypted video is wiped from RAM. A shared player already
-                    // taken by the next page was cleared then (no longer holding these bytes).
+                    // Locked or disposed: the player lets go of the bytes first, then the decrypted
+                    // video is wiped from RAM. A shared player already taken by the next page was
+                    // cleared then (no longer holding these bytes).
                     runCatching {
                         if (holdsPlayer()) {
+                            exoPlayer.playWhenReady = false
                             exoPlayer.stop()
                             exoPlayer.clearMediaItems()
                         }
@@ -348,7 +386,7 @@ fun AlexetVideoPlayer(
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
                     savedPositionMs = exoPlayer.currentPosition
-                    val toPip = pipOpening.getAndSet(false) || activity?.isInPictureInPictureMode == true
+                    val toPip = !isEncryptedVideo && (pipOpening.getAndSet(false) || activity?.isInPictureInPictureMode == true)
                     when {
                         toPip -> Unit
                         backgroundAllowed && exoPlayer.isPlaying &&
@@ -363,6 +401,7 @@ fun AlexetVideoPlayer(
                         // Nobody sees the picture: it is not decoded (battery), only the sound, with offload.
                         exoPlayer.setVideoTrackDisabled(true, offload = true)
                     } else {
+                        exoPlayer.playWhenReady = false
                         runCatching { exoPlayer.setForegroundMode(false) }
                         exoPlayer.stop()
                         stoppedInBackground = true
@@ -375,8 +414,16 @@ fun AlexetVideoPlayer(
                     } else if (stoppedInBackground) {
                         stoppedInBackground = false
                         if (sharedPlayer != null) runCatching { exoPlayer.setForegroundMode(true) }
-                        // Nothing to load when the video was dropped meanwhile (its folder locked).
-                        if (exoPlayer.mediaItemCount > 0) {
+                        if (isEncryptedVideo && !isPathUnlocked(media.absolutePath, dev.ander.alexet.data.SecureFolderManager.unlockedFolderPaths.value)) {
+                            // Vault locked while stopped: drop the video immediately before
+                            // Compose recomposes so no locked frame can decrypt or render.
+                            if (holdsPlayer()) {
+                                exoPlayer.playWhenReady = false
+                                exoPlayer.stop()
+                                exoPlayer.clearMediaItems()
+                            }
+                        } else if (holdsPlayer() && exoPlayer.mediaItemCount > 0) {
+                            // Nothing to load when the video was dropped meanwhile (its folder locked).
                             exoPlayer.prepare()
                             exoPlayer.seekTo(savedPositionMs)
                         }
@@ -401,7 +448,7 @@ fun AlexetVideoPlayer(
     }
 
     // The small window's play / pause button.
-    if (inPip) {
+    if (inPip && !isEncryptedVideo) {
         DisposableEffect(playerHolder) {
             val receiver = object : android.content.BroadcastReceiver() {
                 override fun onReceive(c: Context, intent: android.content.Intent) {
@@ -494,6 +541,11 @@ fun AlexetVideoPlayer(
     // during full-screen playback, PiP, or screen-off background audio).
     val pollUi = controlsVisible && !inPip && lifecycleStarted
     LaunchedEffect(playerHolder, playerState.isPlaying, pollUi) {
+        if (pollUi) {
+            playerState.positionMs = exoPlayer.currentPosition
+            val dur = exoPlayer.duration
+            if (dur > 0L) playerState.durationMs = dur
+        }
         if (!playerState.isPlaying) return@LaunchedEffect
         if (pollUi) {
             while (isActive && playerState.isPlaying) {
@@ -507,32 +559,82 @@ fun AlexetVideoPlayer(
     }
 
     // When controls are hidden or playing in background, schedule exact ExoPlayer PlayerMessages
-    // for auto-skip SponsorBlock segments instead of waking up 5 times per second.
+    // at every SponsorBlock segment's start and end so both auto-skip and manual SponsorSkipButton
+    // stay in sync without waking up 5 times per second.
     DisposableEffect(playerHolder, playerState.isPlaying, pollUi, shownSegments, config.sponsorBlockAutoSkip) {
-        if (pollUi || !playerState.isPlaying || shownSegments.isEmpty() || config.sponsorBlockAutoSkip.isEmpty()) {
+        if (pollUi || !playerState.isPlaying || shownSegments.isEmpty()) {
             return@DisposableEffect onDispose {}
         }
+        val initialDur = exoPlayer.duration
+        if (initialDur > 0L) playerState.durationMs = initialDur
+        playerState.positionMs = exoPlayer.currentPosition
+        // Handle segments already entered (e.g. startMs == 0L or chapters arriving after playback starts).
+        sponsorBlockSkipper.skipSegmentReached()
+        playerState.positionMs = exoPlayer.currentPosition
+
         val autoSkipCats = config.sponsorBlockAutoSkip
-        val messages = ArrayList<androidx.media3.exoplayer.PlayerMessage>()
+        val messages = ArrayList<androidx.media3.exoplayer.PlayerMessage>(shownSegments.size * 2)
         for (seg in shownSegments) {
-            if (seg.categories.any { it in autoSkipCats }) {
-                val msg = exoPlayer.createMessage { _, _ -> sponsorBlockSkipper.skipSegmentReached() }
-                    .setLooper(exoPlayer.applicationLooper)
-                    .setPosition(seg.startMs.coerceAtLeast(0L))
-                    .setDeleteAfterDelivery(false)
-                    .send()
-                messages += msg
+            val isAutoSkip = seg.categories.any { it in autoSkipCats }
+            val startPos = seg.startMs.coerceAtLeast(0L)
+            val startMsg = exoPlayer.createMessage { _, _ ->
+                val dur = exoPlayer.duration
+                if (dur > 0L) playerState.durationMs = dur
+                if (isAutoSkip) {
+                    sponsorBlockSkipper.skipSegmentReached(minPositionMs = startPos)
+                }
+                val pos = exoPlayer.currentPosition
+                playerState.positionMs = if (
+                    pos < startPos &&
+                    startPos - pos <= SponsorBlockSkipper.MESSAGE_POSITION_LAG_MS
+                ) {
+                    startPos
+                } else {
+                    pos
+                }
             }
+                .setLooper(exoPlayer.applicationLooper)
+                .setPosition(startPos)
+                .setDeleteAfterDelivery(false)
+                .send()
+            messages += startMsg
+
+            val endPos = seg.endMs.coerceAtLeast(startPos)
+            val endMsg = exoPlayer.createMessage { _, _ ->
+                val dur = exoPlayer.duration
+                if (dur > 0L) playerState.durationMs = dur
+                val pos = exoPlayer.currentPosition
+                playerState.positionMs = if (
+                    pos < endPos &&
+                    endPos - pos <= SponsorBlockSkipper.MESSAGE_POSITION_LAG_MS
+                ) {
+                    endPos
+                } else {
+                    pos
+                }
+            }
+                .setLooper(exoPlayer.applicationLooper)
+                .setPosition(endPos)
+                .setDeleteAfterDelivery(false)
+                .send()
+            messages += endMsg
         }
         onDispose {
             messages.forEach { runCatching { it.cancel() } }
         }
     }
 
-    // Auto-hide controls when playing
+    // Auto-hide controls when playing (paused while dragging seekbar or interacting with menus/sheets).
     val autoHideDelayMs = (config.controllerAutoHideTimeout * 1000L).coerceAtLeast(2000L)
-    LaunchedEffect(controlsVisible, playerState.isPlaying, playerState.controlsLocked, editingButtons != null) {
-        if (controlsVisible && playerState.isPlaying && !playerState.controlsLocked && editingButtons == null) {
+    val autoHidePaused = playerState.controlsLocked ||
+        editingButtons != null ||
+        isSeekbarDragging ||
+        topMenuExpanded ||
+        showSpeedSheet ||
+        showScaleSheet ||
+        showShortcuts
+    LaunchedEffect(controlsVisible, playerState.isPlaying, autoHidePaused) {
+        if (controlsVisible && playerState.isPlaying && !autoHidePaused) {
             delay(autoHideDelayMs)
             onToggleControls()
         }
@@ -572,10 +674,12 @@ fun AlexetVideoPlayer(
     // The video's shape as shown (the player turns rotated videos itself).
     val pipWidth = videoPixels?.let { v -> (v.width * v.pixelWidthHeightRatio).toInt() } ?: 0
     val pipHeight = videoPixels?.height ?: 0
-    if (pipButtonShown || inPip) {
+    if (!isEncryptedVideo && (pipButtonShown || inPip)) {
         LaunchedEffect(inPip, playerState.isPlaying, pipWidth, pipHeight) {
             // Ready before the window opens, and kept up to date while it is shown.
-            activity?.setPictureInPictureParams(PictureInPicture.params(context, pipWidth, pipHeight, playerState.isPlaying))
+            runCatching {
+                activity?.setPictureInPictureParams(PictureInPicture.params(context, pipWidth, pipHeight, playerState.isPlaying))
+            }
         }
     }
     val enterPip: (() -> Unit)? = if (pipButtonShown) {
@@ -795,7 +899,10 @@ fun AlexetVideoPlayer(
                                 onUpdatePlayerConfig { it.copy(rememberedLoop = loop) }
                             }
                         },
-                        onPlayElsewhere = if (isAudio || !externalPlayerAvailable) null else onPlayElsewhere,
+                        onPlayElsewhere = if (isAudio || isEncryptedVideo || !externalPlayerAvailable) null else ({
+                            exoPlayer.pause()
+                            onPlayElsewhere()
+                        }),
                         onShare = onShare,
                         onDetails = onDetails,
                         onInfo = if (infoButton) onDetails else null,
@@ -816,6 +923,8 @@ fun AlexetVideoPlayer(
                             editingButtons = config.controlButtonsX to config.controlButtonsY
                         },
                         belowTitle = topArrow,
+                        menuExpanded = topMenuExpanded,
+                        onMenuExpandedChange = { topMenuExpanded = it },
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
 
@@ -841,6 +950,7 @@ fun AlexetVideoPlayer(
                         sponsorSegments = shownSegments,
                         actionCenter = bottomArrow,
                         onEnterPip = enterPip,
+                        onDraggingChange = { isSeekbarDragging = it },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -851,7 +961,11 @@ fun AlexetVideoPlayer(
                 SponsorSkipButton(
                     segment = segment,
                     controlsVisible = controlsVisible,
-                    onSkip = { exoPlayer.seekTo(segment.endMs.coerceAtMost(exoPlayer.duration)) },
+                    onSkip = {
+                        val dur = exoPlayer.duration
+                        val targetMs = (if (dur > 0L) segment.endMs.coerceAtMost(dur) else segment.endMs).coerceAtLeast(0L)
+                        exoPlayer.seekTo(targetMs)
+                    },
                     modifier = Modifier.align(Alignment.BottomEnd),
                 )
             }
@@ -1083,6 +1197,11 @@ private fun Player.setVideoTrackDisabled(disabled: Boolean, offload: Boolean = f
 
 /** Largest version 1 private video decrypted into memory for playback. */
 private const val LEGACY_DECRYPT_LIMIT_BYTES = 256L * 1024L * 1024L
+
+private fun isPathUnlocked(path: String?, unlockedPaths: Set<String>): Boolean {
+    if (path.isNullOrEmpty() || unlockedPaths.isEmpty()) return false
+    return unlockedPaths.any { dir -> path.startsWith(dir.trimEnd('/') + "/") }
+}
 
 private val legacyDecryptLock = kotlinx.coroutines.sync.Mutex()
 
