@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -286,32 +287,34 @@ fun MosaicEditorPane(
                             ) {
                                 val context = LocalContext.current
                                 pieces.forEachIndexed { i, p ->
-                                    val left = originX + p.x * scale
-                                    val top = originY + p.y * scale
-                                    val w = with(density) { (p.width * scale).toDp() }
-                                    val h = with(density) { (p.height * scale).toDp() }
-                                    val path = p.source.media.absolutePath
-                                    val request = remember(path) {
-                                        ImageRequest.Builder(context)
-                                            .data(path?.let { File(it) } ?: p.source.media.uri)
-                                            .size(1024)
-                                            .build()
-                                    }
-                                    Box(
-                                        Modifier
-                                            .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
-                                            .size(w, h)
-                                            .then(
-                                                if (i == selected) Modifier.border(2.dp, colors.primary)
-                                                else Modifier,
-                                            ),
-                                    ) {
-                                        AsyncImage(
-                                            model = request,
-                                            contentDescription = p.source.media.displayName,
-                                            contentScale = ContentScale.FillBounds,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
+                                    key(p.source.media.id) {
+                                        val left = originX + p.x * scale
+                                        val top = originY + p.y * scale
+                                        val w = with(density) { (p.width * scale).toDp() }
+                                        val h = with(density) { (p.height * scale).toDp() }
+                                        val path = p.source.media.absolutePath
+                                        val request = remember(path, p.source.media.uri) {
+                                            ImageRequest.Builder(context)
+                                                .data(path?.let { File(it) } ?: p.source.media.uri)
+                                                .size(1024)
+                                                .build()
+                                        }
+                                        Box(
+                                            Modifier
+                                                .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
+                                                .size(w, h)
+                                                .then(
+                                                    if (i == selected) Modifier.border(2.dp, colors.primary)
+                                                    else Modifier,
+                                                ),
+                                        ) {
+                                            AsyncImage(
+                                                model = request,
+                                                contentDescription = p.source.media.displayName,
+                                                contentScale = ContentScale.FillBounds,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
                                     }
                                 }
                                 // The picked photo's corner resize handle with crisp OpenInFull icon.

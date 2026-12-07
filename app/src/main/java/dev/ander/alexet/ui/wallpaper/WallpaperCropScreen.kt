@@ -141,59 +141,74 @@ fun WallpaperCropScreen(
     var frameW by remember { mutableFloatStateOf(1f) }
     var frameH by remember { mutableFloatStateOf(1f) }
 
-    BackHandler(enabled = !applying) { onCancel() }
+    BackHandler {
+        if (!applying) onCancel()
+    }
 
     LaunchedEffect(media.id, media.uri, media.absolutePath) {
         loadFailed = false
         bitmap = null
         val decoded = withContext(Dispatchers.IO) {
-            val file = media.absolutePath?.let { File(it) }?.takeIf { it.exists() }
-            if (media.isEncrypted && file != null) {
-                val key = dev.ander.alexet.data.SecureFolderManager.getActiveKeyForFile(file)
-                val bytes = key?.let { dev.ander.alexet.data.SecureRamCache.getOrDecrypt(file, it, cache = true) }
-                if (bytes == null || bytes.isEmpty()) {
-                    null
-                } else {
-                    try {
-                        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                            null
-                        } else {
-                            var sample = 1
-                            val largest = maxOf(bounds.outWidth, bounds.outHeight)
-                            while (largest / sample > 4096) sample *= 2
-                            val opts = android.graphics.BitmapFactory.Options().apply {
-                                inSampleSize = sample
-                                inPreferredConfig = Bitmap.Config.ARGB_8888
-                            }
-                            val raw = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                            if (raw != null) {
-                                val orient = runCatching {
-                                    androidx.exifinterface.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
-                                        .getAttributeInt(
-                                            androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
-                                            androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL,
-                                        )
-                                }.getOrDefault(androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL)
-                                val oriented = ImageEditEngine.applyExifOrientation(raw, orient)
-                                if (oriented !== raw) raw.recycle()
-                                oriented
-                            } else {
+            try {
+                val file = media.absolutePath?.let { File(it) }?.takeIf { it.exists() }
+                if (media.isEncrypted && file != null) {
+                    val key = dev.ander.alexet.data.SecureFolderManager.getActiveKeyForFile(file)
+                    val bytes = key?.let { dev.ander.alexet.data.SecureRamCache.getOrDecrypt(file, it, cache = true) }
+                    if (bytes == null || bytes.isEmpty()) {
+                        null
+                    } else {
+                        try {
+                            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
                                 null
+                            } else {
+                                var sample = 1
+                                val largest = maxOf(bounds.outWidth, bounds.outHeight)
+                                while (largest / sample > 4096) sample *= 2
+                                val opts = android.graphics.BitmapFactory.Options().apply {
+                                    inSampleSize = sample
+                                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                                }
+                                val raw = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                                if (raw != null) {
+                                    val orient = runCatching {
+                                        androidx.exifinterface.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
+                                            .getAttributeInt(
+                                                androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                                                androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL,
+                                            )
+                                    }.getOrDefault(androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL)
+                                    try {
+                                        val oriented = ImageEditEngine.applyExifOrientation(raw, orient)
+                                        if (oriented !== raw) raw.recycle()
+                                        oriented
+                                    } catch (t: Throwable) {
+                                        if (!raw.isRecycled) raw.recycle()
+                                        throw t
+                                    }
+                                } else {
+                                    null
+                                }
                             }
+                        } finally {
+                            java.util.Arrays.fill(bytes, 0.toByte())
                         }
-                    } finally {
-                        java.util.Arrays.fill(bytes, 0.toByte())
                     }
+                } else {
+                    ImageEditEngine.decodeSourceBitmap(
+                        context = context,
+                        sourceFile = file,
+                        sourceUri = media.uri,
+                        maxDim = 4096,
+                    )
                 }
-            } else {
-                ImageEditEngine.decodeSourceBitmap(
-                    context = context,
-                    sourceFile = file,
-                    sourceUri = media.uri,
-                    maxDim = 4096,
-                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) {
+                null
             }
         }
         if (decoded == null) {
@@ -379,6 +394,22 @@ fun WallpaperCropScreen(
                     }
 
                     val bmp = bitmap
+                    LaunchedEffect(fw, fh, bmp) {
+                        val b = bmp ?: return@LaunchedEffect
+                        val clampedScale = userScale.coerceIn(1f, 8f)
+                        val base = coverScale(b.width.toFloat(), b.height.toFloat(), fw, fh)
+                        val (cx, cy) = clampPan(
+                            offsetX,
+                            offsetY,
+                            b.width * base * clampedScale,
+                            b.height * base * clampedScale,
+                            fw,
+                            fh,
+                        )
+                        if (clampedScale != userScale) userScale = clampedScale
+                        if (cx != offsetX) offsetX = cx
+                        if (cy != offsetY) offsetY = cy
+                    }
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
@@ -544,7 +575,16 @@ private fun WallpaperCropViewport(
         frameWidth,
         frameHeight,
     )
-    val total = base * userScale
+    val clampedScale = userScale.coerceIn(1f, 8f)
+    val total = base * clampedScale
+    val (clampedOffsetX, clampedOffsetY) = clampPan(
+        offsetX,
+        offsetY,
+        bitmap.width * total,
+        bitmap.height * total,
+        frameWidth,
+        frameHeight,
+    )
     val onTransformState = rememberUpdatedState(onTransform)
     var isDragging by remember { mutableStateOf(false) }
     val gridAlpha by animateFloatAsState(
@@ -591,8 +631,8 @@ private fun WallpaperCropViewport(
                 .graphicsLayer {
                     scaleX = total
                     scaleY = total
-                    translationX = offsetX
-                    translationY = offsetY
+                    translationX = clampedOffsetX
+                    translationY = clampedOffsetY
                 },
         )
 

@@ -147,13 +147,14 @@ fun VideoEditorPane(
     // so a portrait recording (landscape frames + 90°) looked landscape and got stretched.
     val displayAspects = remember { mutableStateMapOf<Long, Float>() }
     val clipMediaIds = state.project.clips.map { it.media.id }.distinct()
-    LaunchedEffect(clipMediaIds) {
+    LaunchedEffect(state, clipMediaIds) {
         val missing = state.project.clips.map { it.media }.distinctBy { it.id }.filter { it.id !in displayAspects }
-        if (missing.isEmpty()) return@LaunchedEffect
-        val found = withContext(Dispatchers.IO) {
-            missing.mapNotNull { media -> readDisplayAspect(context, media)?.let { media.id to it } }
+        if (missing.isNotEmpty()) {
+            val found = withContext(Dispatchers.IO) {
+                missing.mapNotNull { media -> readDisplayAspect(context, media)?.let { media.id to it } }
+            }
+            found.forEach { (id, aspect) -> displayAspects[id] = aspect }
         }
-        found.forEach { (id, aspect) -> displayAspects[id] = aspect }
         state.previewNaturalAspects = displayAspects.toMap()
     }
 
@@ -164,7 +165,12 @@ fun VideoEditorPane(
     val doubleBack = dev.ander.alexet.ui.components.rememberDoubleBack()
     androidx.activity.compose.BackHandler {
         // Not while exporting: the project would be gone (the export has its own Cancel button).
-        if (!isExporting) doubleBack(onClose)
+        if (isExporting) return@BackHandler
+        if (state.textPanel != null) {
+            state.textPanel = null
+        } else {
+            doubleBack(onClose)
+        }
     }
 
     // Text edit popup (triggered by double-tap on text overlay)
@@ -194,7 +200,11 @@ fun VideoEditorPane(
             val name = uri.lastPathSegment ?: "Audio Track"
             scope.launch {
                 val dur = withContext(Dispatchers.IO) { getUriDuration(context, uri) }
-                state.addAudioTrack(uri, name, dur, isVideoSource = false)
+                if (dur > 0L) {
+                    state.addAudioTrack(uri, name, dur, isVideoSource = false)
+                } else {
+                    android.widget.Toast.makeText(context, R.string.video_preview_error, android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -207,7 +217,11 @@ fun VideoEditorPane(
             val name = "Audio (" + (uri.lastPathSegment ?: "Video") + ")"
             scope.launch {
                 val dur = withContext(Dispatchers.IO) { getUriDuration(context, uri) }
-                state.addAudioTrack(uri, name, dur, isVideoSource = true)
+                if (dur > 0L) {
+                    state.addAudioTrack(uri, name, dur, isVideoSource = true)
+                } else {
+                    android.widget.Toast.makeText(context, R.string.add_clip_failed, android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -247,7 +261,7 @@ fun VideoEditorPane(
     // made opening the editor stutter.
     val extraAudioPlayer = remember { LazyExtraPlayer(context.applicationContext) }
 
-    DisposableEffect(lifecycleOwner, exoPlayer, extraAudioPlayer) {
+    DisposableEffect(lifecycleOwner, exoPlayer, extraAudioPlayer, state) {
         // The preview plays only in the app: once it is left the players give their (hardware)
         // decoders back, and load again where they were on return.
         var stoppedInBackground = false
@@ -266,11 +280,12 @@ fun VideoEditorPane(
                 }
                 Lifecycle.Event.ON_START -> if (stoppedInBackground) {
                     stoppedInBackground = false
+                    exoPlayer.setScrubbingModeEnabled(false)
+                    exoPlayer.setSeekParameters(SeekParameters.EXACT)
                     exoPlayer.prepare()
                     state.mapPlayheadToClip(state.playheadMs)?.let { (clip, localOffsetMs) ->
                         val minSeek = minOf(clip.startTrimMs, clip.endTrimMs)
                         val maxSeek = maxOf(clip.startTrimMs, clip.endTrimMs)
-                        exoPlayer.setSeekParameters(SeekParameters.EXACT)
                         exoPlayer.seekTo((clip.startTrimMs + (localOffsetMs * clip.speed).toLong()).coerceIn(minSeek, maxSeek))
                     }
                     extraAudioPlayer.ifCreated?.prepare()
@@ -287,9 +302,18 @@ fun VideoEditorPane(
 
     // Released once, by their remember holders above (released twice before).
 
+    // Pause preview playback when exporting so audio/video don't keep running or compete for hardware codecs.
+    LaunchedEffect(isExporting, state) {
+        if (isExporting) {
+            state.isPlaying = false
+            exoPlayer.pause()
+            extraAudioPlayer.ifCreated?.pause()
+        }
+    }
+
     // A clip the device can't decode (some HDR / AV1 / damaged files) stops the player with an
     // error: say so and stop, instead of a frozen preview with the Pause icon still on.
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, state) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 dev.ander.alexet.data.AppLog.w("VideoEditor", "Preview playback failed", error)
@@ -304,6 +328,8 @@ fun VideoEditorPane(
     // Synchronize play/pause state change
     LaunchedEffect(state.isPlaying) {
         if (state.isPlaying) {
+            exoPlayer.setScrubbingModeEnabled(false)
+            exoPlayer.setSeekParameters(SeekParameters.EXACT)
             if (state.playheadMs >= state.project.totalTimelineDurationMs) {
                 state.playheadMs = 0L
             }
@@ -318,10 +344,9 @@ fun VideoEditorPane(
                 val minSeek = minOf(clip.startTrimMs, clip.endTrimMs)
                 val maxSeek = maxOf(clip.startTrimMs, clip.endTrimMs)
                 val targetSeek = (clip.startTrimMs + (localOffsetMs * clip.speed).toLong()).coerceIn(minSeek, maxSeek)
-                exoPlayer.setSeekParameters(SeekParameters.EXACT)
                 exoPlayer.seekTo(targetSeek)
                 exoPlayer.playbackParameters = PlaybackParameters(clip.speed)
-                exoPlayer.volume = if (clip.isMuted) 0f else clip.volume
+                exoPlayer.volume = if (clip.isMuted) 0f else clip.volume.coerceIn(0f, 1f)
                 exoPlayer.play()
             } else {
                 exoPlayer.pause()
@@ -336,9 +361,12 @@ fun VideoEditorPane(
     // Button jumps while playing: load and seek the clip at the new playhead.
     LaunchedEffect(state.seekGeneration) {
         if (state.seekGeneration == 0 || !state.isPlaying) return@LaunchedEffect
+        exoPlayer.setScrubbingModeEnabled(false)
+        exoPlayer.setSeekParameters(SeekParameters.EXACT)
         val clipInfo = state.mapPlayheadToClip(state.playheadMs)
         if (clipInfo == null) {
             exoPlayer.pause()
+            syncExtraAudioPreview(extraAudioPlayer, state, playing = true)
             return@LaunchedEffect
         }
         val (clip, localOffsetMs) = clipInfo
@@ -348,7 +376,6 @@ fun VideoEditorPane(
         }
         val minSeek = minOf(clip.startTrimMs, clip.endTrimMs)
         val maxSeek = maxOf(clip.startTrimMs, clip.endTrimMs)
-        exoPlayer.setSeekParameters(SeekParameters.EXACT)
         exoPlayer.seekTo((clip.startTrimMs + (localOffsetMs * clip.speed).toLong()).coerceIn(minSeek, maxSeek))
         exoPlayer.playbackParameters = PlaybackParameters(clip.speed)
         exoPlayer.volume = if (clip.isMuted) 0f else clip.volume.coerceIn(0f, 1f)
@@ -359,9 +386,45 @@ fun VideoEditorPane(
     // Manual Scrubbing / Seeking listener. Read in a flow, not as effect keys: keys are read by the
     // whole screen, which then recomposed on every playback frame.
     LaunchedEffect(state) {
-        snapshotFlow { state.playheadMs to state.isScrubbing }.collect {
-            if (state.isScrubbing || !state.isPlaying) {
-                val clipInfo = state.mapPlayheadToClip(state.playheadMs)
+        data class ScrubSnapshot(
+            val playheadMs: Long,
+            val isScrubbing: Boolean,
+            val activeClipId: String?,
+            val activeClipUri: Uri?,
+            val activeStartTrimMs: Long,
+            val activeEndTrimMs: Long,
+            val activeTimelineStartMs: Long,
+            val activeSpeed: Float,
+        )
+        var wasScrubbing = false
+        snapshotFlow {
+            val ph = state.playheadMs
+            val scrubbing = state.isScrubbing
+            val clip = state.mapPlayheadToClip(ph)?.first
+            ScrubSnapshot(
+                playheadMs = ph,
+                isScrubbing = scrubbing,
+                activeClipId = clip?.id,
+                activeClipUri = clip?.media?.uri,
+                activeStartTrimMs = clip?.startTrimMs ?: 0L,
+                activeEndTrimMs = clip?.endTrimMs ?: 0L,
+                activeTimelineStartMs = clip?.timelineStartMs ?: 0L,
+                activeSpeed = clip?.speed ?: 1f,
+            )
+        }.collect { snap ->
+            val scrubEnded = wasScrubbing && !snap.isScrubbing
+            val scrubChanged = wasScrubbing != snap.isScrubbing
+            wasScrubbing = snap.isScrubbing
+
+            // Always sync scrubbing mode & seek parameters unconditionally so ExoPlayer can never
+            // get stuck in scrubbing mode / CLOSEST_SYNC when releasing while playing or in a gap.
+            if (scrubChanged) {
+                exoPlayer.setScrubbingModeEnabled(snap.isScrubbing)
+                exoPlayer.setSeekParameters(if (snap.isScrubbing) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
+            }
+
+            if (snap.isScrubbing || !state.isPlaying || scrubEnded) {
+                val clipInfo = state.mapPlayheadToClip(snap.playheadMs)
                 if (clipInfo != null) {
                     val (clip, localOffsetMs) = clipInfo
                     val mediaItem = MediaItem.fromUri(clip.media.uri)
@@ -374,11 +437,18 @@ fun VideoEditorPane(
                     val targetSeek = (clip.startTrimMs + (localOffsetMs * clip.speed).toLong()).coerceIn(minSeek, maxSeek)
                     // While the finger drags: the nearest keyframe, shown at once (an exact seek
                     // decodes from the keyframe on every move). Let go: the exact frame.
-                    exoPlayer.setScrubbingModeEnabled(state.isScrubbing)
-                    exoPlayer.setSeekParameters(if (state.isScrubbing) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
+                    exoPlayer.setScrubbingModeEnabled(snap.isScrubbing)
+                    exoPlayer.setSeekParameters(if (snap.isScrubbing) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
                     exoPlayer.seekTo(targetSeek)
+                    if (scrubEnded && state.isPlaying) {
+                        exoPlayer.playbackParameters = PlaybackParameters(clip.speed)
+                        exoPlayer.volume = if (clip.isMuted) 0f else clip.volume.coerceIn(0f, 1f)
+                        if (!exoPlayer.playWhenReady) exoPlayer.play()
+                    }
+                } else if (scrubEnded && state.isPlaying) {
+                    exoPlayer.pause()
                 }
-                syncExtraAudioPreview(extraAudioPlayer, state, playing = state.isPlaying)
+                syncExtraAudioPreview(extraAudioPlayer, state, playing = state.isPlaying && !snap.isScrubbing)
             }
         }
     }
@@ -391,16 +461,49 @@ fun VideoEditorPane(
             val now = android.os.SystemClock.elapsedRealtime()
             val dt = (now - lastTick).coerceIn(0L, 80L)
             lastTick = now
+            // Never fight user scrubbing/trimming while playing.
+            if (state.isScrubbing) continue
             val currentClipInfo = state.mapPlayheadToClip(state.playheadMs)
             if (currentClipInfo != null) {
-                val (clip, _) = currentClipInfo
-                val pos = exoPlayer.currentPosition
+                val (clip, localOffsetMs) = currentClipInfo
                 val clipEndTimeline = clip.timelineStartMs + clip.trimmedDurationMs
+                // Mid-playback clip switch (undo/redo/move/delete/scrub out of gap): load right URI & resume.
+                if (exoPlayer.currentMediaItem?.localConfiguration?.uri != clip.media.uri) {
+                    exoPlayer.setScrubbingModeEnabled(false)
+                    exoPlayer.setSeekParameters(SeekParameters.EXACT)
+                    exoPlayer.setMediaItem(MediaItem.fromUri(clip.media.uri))
+                    exoPlayer.prepare()
+                    val minSeek = minOf(clip.startTrimMs, clip.endTrimMs)
+                    val maxSeek = maxOf(clip.startTrimMs, clip.endTrimMs)
+                    val targetSeek = (clip.startTrimMs + (localOffsetMs * clip.speed).toLong()).coerceIn(minSeek, maxSeek)
+                    exoPlayer.seekTo(targetSeek)
+                    exoPlayer.playbackParameters = PlaybackParameters(clip.speed)
+                    exoPlayer.volume = if (clip.isMuted) 0f else clip.volume.coerceIn(0f, 1f)
+                    exoPlayer.play()
+                    syncExtraAudioPreview(extraAudioPlayer, state, playing = state.isPlaying)
+                    continue
+                }
+                if (!exoPlayer.playWhenReady) {
+                    exoPlayer.setScrubbingModeEnabled(false)
+                    exoPlayer.setSeekParameters(SeekParameters.EXACT)
+                    val minSeek = minOf(clip.startTrimMs, clip.endTrimMs)
+                    val maxSeek = maxOf(clip.startTrimMs, clip.endTrimMs)
+                    val targetSeek = (clip.startTrimMs + (localOffsetMs * clip.speed).toLong()).coerceIn(minSeek, maxSeek)
+                    exoPlayer.seekTo(targetSeek)
+                    exoPlayer.playbackParameters = PlaybackParameters(clip.speed)
+                    exoPlayer.volume = if (clip.isMuted) 0f else clip.volume.coerceIn(0f, 1f)
+                    exoPlayer.play()
+                    syncExtraAudioPreview(extraAudioPlayer, state, playing = state.isPlaying)
+                    continue
+                }
+                val pos = exoPlayer.currentPosition
                 // ENDED at any position: the decoder's last frame can land a few ms before the
                 // trim end (rounded durations) and the loop would otherwise wait there forever.
                 if (pos >= clip.endTrimMs - CLIP_END_SLACK_MS || exoPlayer.playbackState == Player.STATE_ENDED) {
                     val nextClip = VideoExportPlanner.nextClipAfter(state.project.clips, clipEndTimeline, excludeId = clip.id)
                     if (nextClip != null && nextClip.timelineStartMs <= clipEndTimeline) {
+                        exoPlayer.setScrubbingModeEnabled(false)
+                        exoPlayer.setSeekParameters(SeekParameters.EXACT)
                         val nextMediaItem = MediaItem.fromUri(nextClip.media.uri)
                         if (exoPlayer.currentMediaItem?.localConfiguration?.uri != nextClip.media.uri) {
                             exoPlayer.setMediaItem(nextMediaItem)
@@ -408,13 +511,16 @@ fun VideoEditorPane(
                         }
                         exoPlayer.seekTo(nextClip.startTrimMs)
                         exoPlayer.playbackParameters = PlaybackParameters(nextClip.speed)
-                        exoPlayer.volume = if (nextClip.isMuted) 0f else nextClip.volume
+                        exoPlayer.volume = if (nextClip.isMuted) 0f else nextClip.volume.coerceIn(0f, 1f)
+                        if (!exoPlayer.playWhenReady) exoPlayer.play()
                         state.playheadMs = nextClip.timelineStartMs
                     } else {
                         exoPlayer.pause()
                         state.playheadMs = clipEndTimeline
                     }
                 } else if (pos < clip.startTrimMs) {
+                    exoPlayer.setScrubbingModeEnabled(false)
+                    exoPlayer.setSeekParameters(SeekParameters.EXACT)
                     exoPlayer.seekTo(clip.startTrimMs)
                 } else {
                     // Speed and volume can change while playing; apply them to the running clip.
@@ -432,6 +538,8 @@ fun VideoEditorPane(
                 state.playheadMs = (state.playheadMs + dt).coerceAtMost(state.project.totalTimelineDurationMs)
                 val nextClip = VideoExportPlanner.nextClipAfter(state.project.clips, state.playheadMs)
                 if (nextClip != null && state.playheadMs >= nextClip.timelineStartMs) {
+                    exoPlayer.setScrubbingModeEnabled(false)
+                    exoPlayer.setSeekParameters(SeekParameters.EXACT)
                     val nextMediaItem = MediaItem.fromUri(nextClip.media.uri)
                     if (exoPlayer.currentMediaItem?.localConfiguration?.uri != nextClip.media.uri) {
                         exoPlayer.setMediaItem(nextMediaItem)
@@ -439,7 +547,7 @@ fun VideoEditorPane(
                     }
                     exoPlayer.seekTo(nextClip.startTrimMs)
                     exoPlayer.playbackParameters = PlaybackParameters(nextClip.speed)
-                    exoPlayer.volume = if (nextClip.isMuted) 0f else nextClip.volume
+                    exoPlayer.volume = if (nextClip.isMuted) 0f else nextClip.volume.coerceIn(0f, 1f)
                     exoPlayer.play()
                     state.playheadMs = nextClip.timelineStartMs
                 } else if (nextClip == null && state.playheadMs >= state.project.totalTimelineDurationMs) {
@@ -447,6 +555,8 @@ fun VideoEditorPane(
                     state.isPlaying = false
                     state.playheadMs = 0L
                     state.project.clips.firstOrNull()?.let { firstClip ->
+                        exoPlayer.setScrubbingModeEnabled(false)
+                        exoPlayer.setSeekParameters(SeekParameters.EXACT)
                         val firstItem = MediaItem.fromUri(firstClip.media.uri)
                         if (exoPlayer.currentMediaItem?.localConfiguration?.uri != firstClip.media.uri) {
                             exoPlayer.setMediaItem(firstItem)
@@ -537,12 +647,7 @@ fun VideoEditorPane(
                                         // 2. Previous Clip
                                         IconButton(
                                             onClick = {
-                                                val ordered = state.project.clips.sortedBy { it.timelineStartMs }
-                                                val currentIndex = ordered.indexOfFirst {
-                                                    state.playheadMs in it.timelineStartMs until (it.timelineStartMs + it.trimmedDurationMs)
-                                                }
-                                                val prevClip = ordered.getOrNull((currentIndex - 1).coerceAtLeast(0))
-                                                state.seekTo(prevClip?.timelineStartMs ?: 0L)
+                                                state.seekTo(previousClipTargetMs(state.project.clips, state.playheadMs))
                                             },
                                             modifier = Modifier.size(36.dp),
                                         ) {
@@ -586,12 +691,13 @@ fun VideoEditorPane(
                                         // 6. Next Clip
                                         IconButton(
                                             onClick = {
-                                                val ordered = state.project.clips.sortedBy { it.timelineStartMs }
-                                                val currentIndex = ordered.indexOfFirst {
-                                                    state.playheadMs in it.timelineStartMs until (it.timelineStartMs + it.trimmedDurationMs)
-                                                }
-                                                val nextClip = ordered.getOrNull(currentIndex + 1)
-                                                state.seekTo(nextClip?.timelineStartMs ?: state.project.totalTimelineDurationMs)
+                                                state.seekTo(
+                                                    nextClipTargetMs(
+                                                        state.project.clips,
+                                                        state.playheadMs,
+                                                        state.project.totalTimelineDurationMs,
+                                                    ),
+                                                )
                                             },
                                             modifier = Modifier.size(36.dp),
                                         ) {
@@ -617,7 +723,10 @@ fun VideoEditorPane(
 
                             // Export Button (Right) - Filled Primary Pill CTA
                             Button(
-                                onClick = { showExportDialog = true },
+                                onClick = {
+                                    state.isPlaying = false
+                                    showExportDialog = true
+                                },
                                 enabled = !isExporting && state.project.clips.isNotEmpty(),
                                 shape = CircleShape,
                                 contentPadding = PaddingValues(horizontal = 14.dp),
@@ -744,6 +853,8 @@ fun VideoEditorPane(
                             modifier = Modifier
                                 .requiredSize(boxW, boxH)
                                 .graphicsLayer {
+                                    // Timeline gaps render black (matching export), not a frozen video frame.
+                                    alpha = if (playheadClip != null) 1f else 0f
                                     val currentClip = playheadClip ?: activeClip
                                     if (currentClip != null) {
                                         translationX = currentClip.panX
@@ -855,6 +966,7 @@ fun VideoEditorPane(
                     project = remember { state.projectForExport(density.density, density.fontScale) },
                     onConfirm = { cfg ->
                         showExportDialog = false
+                        state.isPlaying = false
                         // With the preview geometry: pan and overlay sizes are kept in preview units.
                         onExport(state.projectForExport(density.density, density.fontScale), cfg)
                     },
@@ -891,25 +1003,13 @@ fun VideoEditorPane(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Row(
+                            Text(
+                                text = stringResource(R.string.rendering_video, exportProgress),
+                                style = MaterialTheme.typography.titleMedium.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onSurface,
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.rendering_video, exportProgress),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = "$exportProgress%",
-                                    style = MaterialTheme.typography.titleMedium.tabular(),
-                                    color = accent,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
+                            )
 
                             ExportProgressBar(
                                 progress = (exportProgress / 100f).coerceIn(0f, 1f),
@@ -1135,3 +1235,30 @@ private fun readDisplayAspect(context: Context, media: GalleryMedia): Float? {
 
 /** A clip whose position is this close to its trim end is treated as finished. */
 private const val CLIP_END_SLACK_MS = 40L
+
+internal fun previousClipTargetMs(clips: List<VideoClipItem>, playheadMs: Long): Long {
+    val ordered = clips.sortedBy { it.timelineStartMs }
+    if (ordered.isEmpty()) return 0L
+    val currentIndex = ordered.indexOfFirst {
+        playheadMs in it.timelineStartMs until (it.timelineStartMs + it.trimmedDurationMs)
+    }
+    return if (currentIndex >= 0) {
+        ordered.getOrNull((currentIndex - 1).coerceAtLeast(0))?.timelineStartMs ?: 0L
+    } else {
+        ordered.lastOrNull { it.timelineStartMs < playheadMs }?.timelineStartMs ?: 0L
+    }
+}
+
+internal fun nextClipTargetMs(clips: List<VideoClipItem>, playheadMs: Long, totalDurationMs: Long): Long {
+    val ordered = clips.sortedBy { it.timelineStartMs }
+    if (ordered.isEmpty()) return totalDurationMs
+    val currentIndex = ordered.indexOfFirst {
+        playheadMs in it.timelineStartMs until (it.timelineStartMs + it.trimmedDurationMs)
+    }
+    val nextClip = if (currentIndex >= 0) {
+        ordered.getOrNull(currentIndex + 1)
+    } else {
+        ordered.firstOrNull { it.timelineStartMs > playheadMs }
+    }
+    return nextClip?.timelineStartMs ?: totalDurationMs
+}

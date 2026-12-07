@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -212,31 +214,37 @@ fun VideoTimeline(
                 // 1. Time Ruler (Top Bar)
                 val rulerTickMajor = colors.onSurfaceVariant.copy(alpha = 0.55f)
                 val rulerTickMinor = colors.onSurfaceVariant.copy(alpha = 0.25f)
+                val currentTotalDurationMs by rememberUpdatedState(totalDurationMs)
+                val currentPxPerMs by rememberUpdatedState(pxPerMs)
+                val currentStartMarginPx by rememberUpdatedState(startMarginPx)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(24.dp)
                         .background(colors.surfaceContainerLow)
-                        .pointerInput(totalDurationMs, pxPerMs, startMarginPx) {
-                            detectTapGestures(
-                                onPress = { offset ->
-                                    state.isScrubbing = true
-                                    val clickedMs = ((offset.x - startMarginPx) / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
-                                    state.playheadMs = clickedMs
-                                    tryAwaitRelease()
+                        .pointerInput(state) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                down.consume()
+                                state.isScrubbing = true
+                                try {
+                                    fun scrubTo(x: Float) {
+                                        val clickedMs = ((x - currentStartMarginPx) / currentPxPerMs)
+                                            .toLong()
+                                            .coerceIn(0L, currentTotalDurationMs)
+                                        state.playheadMs = clickedMs
+                                    }
+                                    scrubTo(down.position.x)
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) break
+                                        change.consume()
+                                        scrubTo(change.position.x)
+                                    }
+                                } finally {
                                     state.isScrubbing = false
-                                },
-                            )
-                        }
-                        .pointerInput(totalDurationMs, pxPerMs, startMarginPx) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { state.isScrubbing = true },
-                                onDragEnd = { state.isScrubbing = false },
-                                onDragCancel = { state.isScrubbing = false },
-                            ) { change, dragAmount ->
-                                change.consume()
-                                val deltaMs = (dragAmount / pxPerMs).toLong()
-                                state.playheadMs = (state.playheadMs + deltaMs).coerceIn(0L, totalDurationMs)
+                                }
                             }
                         },
                 ) {
@@ -386,6 +394,7 @@ fun VideoTimeline(
                             .map { it.timelineStartMs to it.timelineStartMs + it.trimmedDurationMs }
                         val currentClip by rememberUpdatedState(clip)
                         var fixedRightMs by remember(clip.id) { mutableLongStateOf(0L) }
+                        var prevEndMs by remember(clip.id) { mutableLongStateOf(0L) }
                         EdgeHandles(
                             itemId = clip.id,
                             pxPerMs = pxPerMs,
@@ -411,16 +420,23 @@ fun VideoTimeline(
                                         .takeIf { it >= 0 }?.let { state.selectClip(it) }
                                     initialTrimStartMs = c.startTrimMs
                                     fixedRightMs = c.timelineStartMs + c.trimmedDurationMs
+                                    prevEndMs = state.project.clips
+                                        .filter { it.id != c.id && (it.timelineStartMs + it.trimmedDurationMs) <= c.timelineStartMs }
+                                        .maxOfOrNull { it.timelineStartMs + it.trimmedDurationMs }
+                                        ?: 0L
                                 },
                                 onDrag = { dragAmount ->
                                     val c = currentClip
                                     val deltaMs = (dragAmount / pxPerMs * c.speed).toLong()
-                                    val maxStart = (c.endTrimMs - 150L).coerceAtLeast(0L)
-                                    initialTrimStartMs = (initialTrimStartMs + deltaMs).coerceIn(0L, maxStart)
+                                    val maxDurationTimeline = (fixedRightMs - prevEndMs).coerceAtLeast(0L)
+                                    val minStart = (c.endTrimMs - (maxDurationTimeline * c.speed).toLong()).coerceAtLeast(0L)
+                                    val maxStart = (c.endTrimMs - 150L).coerceAtLeast(minStart)
+                                    initialTrimStartMs = (initialTrimStartMs + deltaMs).coerceIn(minStart, maxStart)
                                     val newTrimmedDur = ((c.endTrimMs - initialTrimStartMs) / c.speed).toLong()
-                                    val newTimelineStart = (fixedRightMs - newTrimmedDur).coerceAtLeast(0L)
+                                    val newTimelineStart = (fixedRightMs - newTrimmedDur).coerceAtLeast(prevEndMs)
                                     state.updateClipTrim(c.id, initialTrimStartMs, c.endTrimMs, newTimelineStart)
-                                    state.playheadMs = newTimelineStart
+                                    val actualStart = state.project.clips.find { it.id == c.id }?.timelineStartMs ?: newTimelineStart
+                                    state.playheadMs = actualStart
                                 },
                                 // The gesture is over: the next one is a new undo step and starts from where the item is.
                                 onEnd = {
@@ -443,7 +459,7 @@ fun VideoTimeline(
                                     initialTrimEndMs = (initialTrimEndMs + deltaMs).coerceIn(minEnd, c.sourceDurationMs)
                                     state.updateClipTrim(c.id, c.startTrimMs, initialTrimEndMs)
                                     val currentTrimmed = ((initialTrimEndMs - c.startTrimMs) / c.speed).toLong()
-                                    state.playheadMs = (c.timelineStartMs + currentTrimmed).coerceAtLeast(0L)
+                                    state.playheadMs = (c.timelineStartMs + currentTrimmed - 1L).coerceAtLeast(c.timelineStartMs)
                                 },
                                 onEnd = {
                                     state.isScrubbing = false
@@ -768,21 +784,10 @@ fun VideoTimeline(
                         }
                         .width(40.dp)
                         .fillMaxHeight()
-                        .zIndex(100f)
-                        .pointerInput(totalDurationMs, pxPerMs) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { state.isScrubbing = true },
-                                onDragEnd = { state.isScrubbing = false },
-                                onDragCancel = { state.isScrubbing = false },
-                            ) { change, dragAmount ->
-                                change.consume()
-                                val deltaMs = (dragAmount / pxPerMs).toLong()
-                                state.playheadMs = (state.playheadMs + deltaMs).coerceIn(0L, totalDurationMs)
-                            }
-                        },
+                        .zIndex(100f),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    // Vertical playhead line
+                    // Non-interactive vertical playhead line (leaves tracks below clickable)
                     Box(
                         modifier = Modifier
                             .width(2.dp)
@@ -790,15 +795,49 @@ fun VideoTimeline(
                             .background(playheadColor),
                     )
 
-                    // Inverted Triangle Thumb Marker
-                    Canvas(modifier = Modifier.size(14.dp, 11.dp)) {
-                        val path = Path().apply {
-                            moveTo(0f, 0f)
-                            lineTo(size.width, 0f)
-                            lineTo(size.width / 2f, size.height)
-                            close()
+                    // Interactive thumb hitbox restricted to the ruler area (40dp x 28dp)
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp, 28.dp)
+                            .pointerInput(state) {
+                                var dragActive = false
+                                try {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = {
+                                            dragActive = true
+                                            state.isScrubbing = true
+                                        },
+                                        onDragEnd = {
+                                            dragActive = false
+                                            state.isScrubbing = false
+                                        },
+                                        onDragCancel = {
+                                            dragActive = false
+                                            state.isScrubbing = false
+                                        },
+                                    ) { change, dragAmount ->
+                                        change.consume()
+                                        val deltaMs = (dragAmount / currentPxPerMs).toLong()
+                                        state.playheadMs = (state.playheadMs + deltaMs).coerceIn(0L, currentTotalDurationMs)
+                                    }
+                                } finally {
+                                    if (dragActive) {
+                                        state.isScrubbing = false
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        // Inverted Triangle Thumb Marker
+                        Canvas(modifier = Modifier.size(14.dp, 11.dp)) {
+                            val path = Path().apply {
+                                moveTo(0f, 0f)
+                                lineTo(size.width, 0f)
+                                lineTo(size.width / 2f, size.height)
+                                close()
+                            }
+                            drawPath(path, playheadColor)
                         }
-                        drawPath(path, playheadColor)
                     }
                 }
             }

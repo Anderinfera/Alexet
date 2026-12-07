@@ -16,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -123,11 +124,10 @@ fun WallpaperScreenResolutionsDialog(
 
     // One reading of the fields for the preview and for Save: the preview showed 50 px while 100
     // was saved, and an empty field saved a fixed size instead of the one shown (detected).
-    fun sizeOf(text: String, fallback: Int) = text.toIntOrNull()?.coerceAtLeast(MIN_WALLPAPER_SIDE_PX) ?: fallback
-    val fW = sizeOf(foldedWText, defaultFoldedW)
-    val fH = sizeOf(foldedHText, defaultFoldedH)
-    val uW = sizeOf(unfoldedWText, defaultUnfoldedW)
-    val uH = sizeOf(unfoldedHText, defaultUnfoldedH)
+    val fW = parseWallpaperSidePx(foldedWText, defaultFoldedW)
+    val fH = parseWallpaperSidePx(foldedHText, defaultFoldedH)
+    val uW = parseWallpaperSidePx(unfoldedWText, defaultUnfoldedW)
+    val uH = parseWallpaperSidePx(unfoldedHText, defaultUnfoldedH)
     val squareApproxLabel = stringResource(R.string.wallpaper_ratio_1_1_approx)
 
     Dialog(
@@ -582,7 +582,7 @@ fun WallpaperScreenResolutionsDialog(
                                     onValueChange = {
                                         isCustomMode = true
                                         selectedPresetId = null
-                                        val clean = it.filter { ch -> ch.isDigit() }
+                                        val clean = it.filter { ch -> ch.isDigit() }.take(5)
                                         if (isFolded) foldedWText = clean else unfoldedWText = clean
                                     },
                                     label = { Text(stringResource(R.string.wp_width_px)) },
@@ -598,7 +598,7 @@ fun WallpaperScreenResolutionsDialog(
                                     onValueChange = {
                                         isCustomMode = true
                                         selectedPresetId = null
-                                        val clean = it.filter { ch -> ch.isDigit() }
+                                        val clean = it.filter { ch -> ch.isDigit() }.take(5)
                                         if (isFolded) foldedHText = clean else unfoldedHText = clean
                                     },
                                     label = { Text(stringResource(R.string.wp_height_px)) },
@@ -673,14 +673,19 @@ fun WallpaperScreenResolutionsDialog(
                             onDismiss()
                         },
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = colors.surfaceContainerLow,
                             contentColor = colors.onSurfaceVariant,
                         ),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(end = 8.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.wallpaper_res_reset_auto),
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -689,8 +694,13 @@ fun WallpaperScreenResolutionsDialog(
                         TextButton(
                             onClick = onDismiss,
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         ) {
-                            Text(stringResource(R.string.cancel))
+                            Text(
+                                text = stringResource(R.string.cancel),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                         Button(
                             onClick = {
@@ -702,8 +712,13 @@ fun WallpaperScreenResolutionsDialog(
                                 onDismiss()
                             },
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         ) {
-                            Text(stringResource(R.string.save))
+                            Text(
+                                text = stringResource(R.string.save),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -728,4 +743,11 @@ private fun formatAspect(width: Int, height: Int, squareApproxLabel: String): St
 }
 
 /** Smallest wallpaper side accepted in the custom sizes. */
-private const val MIN_WALLPAPER_SIDE_PX = 100
+internal const val MIN_WALLPAPER_SIDE_PX = 100
+
+/** Largest wallpaper side accepted in the custom sizes (avoids Bitmap OOM). */
+internal const val MAX_WALLPAPER_SIDE_PX = 8192
+
+internal fun parseWallpaperSidePx(text: String, fallback: Int): Int =
+    text.toIntOrNull()?.coerceIn(MIN_WALLPAPER_SIDE_PX, MAX_WALLPAPER_SIDE_PX)
+        ?: fallback.coerceIn(MIN_WALLPAPER_SIDE_PX, MAX_WALLPAPER_SIDE_PX)

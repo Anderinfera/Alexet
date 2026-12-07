@@ -124,6 +124,7 @@ import coil3.request.ImageRequest
 import dev.ander.alexet.R
 import dev.ander.alexet.data.Album
 import dev.ander.alexet.data.AlbumIds
+import dev.ander.alexet.data.BlurConfig
 import dev.ander.alexet.data.BlurType
 import dev.ander.alexet.data.BrushStroke
 import dev.ander.alexet.data.CropRect
@@ -240,7 +241,7 @@ private fun pruneEditorHistory(
     return next
 }
 
-private enum class DragHandle {
+internal enum class DragHandle {
     NONE,
     BODY,
     TOP_LEFT,
@@ -253,8 +254,10 @@ private enum class DragHandle {
     BOTTOM,
 }
 
-private fun computeAspectCrop(imageAspect: Float, targetRatio: Float?): CropRect {
-    if (targetRatio == null || targetRatio <= 0.01f || imageAspect <= 0.01f) {
+internal fun computeAspectCrop(imageAspect: Float, targetRatio: Float?): CropRect {
+    if (targetRatio == null || !targetRatio.isFinite() || targetRatio <= 0.01f ||
+        !imageAspect.isFinite() || imageAspect <= 0.01f
+    ) {
         return CropRect(0f, 0f, 1f, 1f)
     }
     return if (imageAspect > targetRatio) {
@@ -266,6 +269,70 @@ private fun computeAspectCrop(imageAspect: Float, targetRatio: Float?): CropRect
         val top = ((1f - hNorm) / 2f).coerceIn(0f, 1f - hNorm)
         CropRect(left = 0f, top = top, right = 1f, bottom = top + hNorm)
     }
+}
+
+internal fun resizeLockedAspectCrop(
+    c: CropRect,
+    handle: DragHandle,
+    dNormX: Float,
+    dNormY: Float,
+    imageAspect: Float,
+    targetRatio: Float,
+    minNorm: Float = 0.08f,
+): CropRect {
+    if (!targetRatio.isFinite() || targetRatio <= 0.01f || !imageAspect.isFinite() || imageAspect <= 0.01f) {
+        return c
+    }
+    val k = imageAspect / targetRatio
+    if (!k.isFinite() || k <= 0f) return c
+    val curW = (c.right - c.left).coerceAtLeast(0.001f)
+    val curH = (c.bottom - c.top).coerceAtLeast(0.001f)
+    val driveByX = abs(dNormX) * imageAspect >= abs(dNormY)
+
+    fun clampSize(desiredW: Float, availW: Float, availH: Float): Pair<Float, Float> {
+        val maxW = minOf(availW, availH / k).coerceAtLeast(0.001f)
+        val minW = minOf(maxOf(minNorm, minNorm / k), maxW)
+        val newW = desiredW.coerceIn(minW, maxW)
+        val newH = (newW * k).coerceAtMost(availH)
+        return newW to newH
+    }
+
+    return when (handle) {
+        DragHandle.BOTTOM_RIGHT -> {
+            val desiredW = if (driveByX) curW + dNormX else (curH + dNormY) / k
+            val (newW, newH) = clampSize(desiredW, 1f - c.left, 1f - c.top)
+            c.copy(right = c.left + newW, bottom = c.top + newH)
+        }
+        DragHandle.BOTTOM_LEFT -> {
+            val desiredW = if (driveByX) curW - dNormX else (curH + dNormY) / k
+            val (newW, newH) = clampSize(desiredW, c.right, 1f - c.top)
+            c.copy(left = c.right - newW, bottom = c.top + newH)
+        }
+        DragHandle.TOP_RIGHT -> {
+            val desiredW = if (driveByX) curW + dNormX else (curH - dNormY) / k
+            val (newW, newH) = clampSize(desiredW, 1f - c.left, c.bottom)
+            c.copy(right = c.left + newW, top = c.bottom - newH)
+        }
+        DragHandle.TOP_LEFT -> {
+            val desiredW = if (driveByX) curW - dNormX else (curH - dNormY) / k
+            val (newW, newH) = clampSize(desiredW, c.right, c.bottom)
+            c.copy(left = c.right - newW, top = c.bottom - newH)
+        }
+        else -> c
+    }
+}
+
+internal fun remapBlurForCrop(blur: BlurConfig, sub: CropRect, imageAspect: Float): BlurConfig {
+    if (blur.type == BlurType.NONE) return blur
+    val remapped = ImageEditEngine.remapBlurToCrop(blur, sub, imageAspect)
+    return remapped.copy(
+        radius = remapped.radius.coerceIn(0f, 100f),
+        focusCenter = NormPoint(
+            remapped.focusCenter.x.coerceIn(0f, 1f),
+            remapped.focusCenter.y.coerceIn(0f, 1f),
+        ),
+        focusSize = remapped.focusSize.coerceIn(ImageEditEngine.BLUR_FOCUS_MIN, ImageEditEngine.BLUR_FOCUS_MAX),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -373,6 +440,7 @@ fun PhotoEditorPane(
     }
 
     fun undo() {
+        if (resetDecodePending) return
         if (undoStack.isNotEmpty()) {
             val prev = undoStack.last()
             undoStack = undoStack.dropLast(1)
@@ -394,6 +462,7 @@ fun PhotoEditorPane(
     }
 
     fun redo() {
+        if (resetDecodePending) return
         if (redoStack.isNotEmpty()) {
             val nextEntry = redoStack.last()
             redoStack = redoStack.dropLast(1)
@@ -418,6 +487,7 @@ fun PhotoEditorPane(
     var showSaveMenu by remember { mutableStateOf(false) }
     var isEditingTextPanelOpen by remember { mutableStateOf(false) }
     var textBeingEdited by remember { mutableStateOf<TextOverlay?>(null) }
+    var textPanelSession by remember { mutableIntStateOf(0) }
 
     val stickerPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -563,12 +633,6 @@ fun PhotoEditorPane(
         }
     }
 
-    // Only a dragged effect slider: dragging brightness (a GPU colour filter) keeps the full preview.
-    val sliderDragged = stateBeforeContinuousChange?.let { before ->
-        before.shadows != editState.shadows || before.highlights != editState.highlights ||
-            before.sharpness != editState.sharpness || before.blur != editState.blur
-    } == true
-
     // A preview ran out of memory once: the message is not repeated on every slider move.
     var previewOomShown by remember { mutableStateOf(false) }
 
@@ -584,12 +648,18 @@ fun PhotoEditorPane(
             val state: ImageEditState,
         )
         androidx.compose.runtime.snapshotFlow {
+            val currentState = editState
+            // Only a dragged CPU effect slider: dragging brightness (a GPU colour filter) keeps the full preview.
+            val sliderDragged = stateBeforeContinuousChange?.let { before ->
+                before.shadows != currentState.shadows || before.highlights != currentState.highlights ||
+                    before.sharpness != currentState.sharpness || before.blur != currentState.blur
+            } == true
             PreviewRequest(
                 full = decodedBitmap,
                 gifBase = gifPausedBase,
                 dragBase = draggingBase,
                 sliderDragged = sliderDragged,
-                state = editState,
+                state = currentState,
             )
         }
             .distinctUntilChanged { a, b ->
@@ -619,7 +689,13 @@ fun PhotoEditorPane(
                 val processed = try {
                     previewMutex.withLock {
                         withContext(Dispatchers.Default) {
-                            if (base.isRecycled) null else ImageEditEngine.generateLivePreviewBitmap(base, previewState, context) { !isActive }
+                            if (base.isRecycled) {
+                                null
+                            } else {
+                                ImageEditEngine.generateLivePreviewBitmap(base, previewState, context) {
+                                    !isActive || decodedBitmap !== req.full || gifPausedBase !== req.gifBase
+                                }
+                            }
                         }
                     }
                 } catch (oom: OutOfMemoryError) {
@@ -639,7 +715,9 @@ fun PhotoEditorPane(
                         if (recycleAfterPreview.remove(base) && !base.isRecycled) base.recycle()
                     }
                 }
-                liveProcessedBitmap = processed?.takeIf { !it.isRecycled }
+                if (decodedBitmap === req.full && gifPausedBase === req.gifBase) {
+                    liveProcessedBitmap = processed?.takeIf { !it.isRecycled }
+                }
             }
     }
 
@@ -678,12 +756,14 @@ fun PhotoEditorPane(
 
     val doubleBack = dev.ander.alexet.ui.components.rememberDoubleBack()
     BackHandler {
+        if (isSaving) return@BackHandler
         if (isColorPickerOpen) {
             isColorPickerOpen = false
         } else if (isEyedropperActive) {
             isEyedropperActive = false
         } else if (isEditingTextPanelOpen) {
             isEditingTextPanelOpen = false
+            textBeingEdited = null
         } else if (selectedOverlayId != null) {
             selectedOverlayId = null
         } else {
@@ -727,7 +807,7 @@ fun PhotoEditorPane(
                 stickers = remappedStickers,
                 brushStrokes = remappedStrokes,
                 texts = remappedTexts,
-                blur = ImageEditEngine.remapBlurToCrop(editState.blur, sub, effectiveImageAspect),
+                blur = remapBlurForCrop(editState.blur, sub, effectiveImageAspect),
             )
         }
     }
@@ -780,8 +860,8 @@ fun PhotoEditorPane(
                 onContinuousChangeEnd = ::onContinuousChangeEnd,
                 onDiscreteChange = ::recordDiscreteChange,
                 onApplyCrop = ::applyCurrentCrop,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = redoStack.isNotEmpty(),
+                canUndo = undoStack.isNotEmpty() && !resetDecodePending,
+                canRedo = redoStack.isNotEmpty() && !resetDecodePending,
                 onUndo = ::undo,
                 onRedo = ::redo,
                 isSaving = isSaving,
@@ -811,7 +891,7 @@ fun PhotoEditorPane(
                             stickers = finalStickers,
                             brushStrokes = finalStrokes,
                             texts = finalTexts,
-                            blur = if (pendingCropActive) ImageEditEngine.remapBlurToCrop(state.blur, pendingSub, effectiveImageAspect) else state.blur,
+                            blur = if (pendingCropActive) remapBlurForCrop(state.blur, pendingSub, effectiveImageAspect) else state.blur,
                         ),
                         overwrite,
                     )
@@ -854,7 +934,8 @@ fun PhotoEditorPane(
                 isEyedropperActive = isEyedropperActive,
                 onEyedropperActiveChange = { isEyedropperActive = it },
                 onOpenTextPanel = { item ->
-                    textBeingEdited = item
+                    textBeingEdited = item ?: TextOverlay(text = "")
+                    textPanelSession++
                     isEditingTextPanelOpen = true
                 },
                 onAddStickerClick = {
@@ -906,7 +987,12 @@ fun PhotoEditorPane(
                     .align(Alignment.BottomCenter)
                     .zIndex(50f),
             ) {
-                val item = textBeingEdited ?: TextOverlay(text = "")
+                var lastTextItem by remember { mutableStateOf<TextOverlay?>(null) }
+                val activeText = textBeingEdited
+                if (activeText != null) {
+                    lastTextItem = activeText
+                }
+                val item = activeText ?: lastTextItem ?: return@AnimatedVisibility
                 TextEditExpandedPanel(
                     initialText = item.text,
                     initialAlignment = item.alignment,
@@ -916,6 +1002,7 @@ fun PhotoEditorPane(
                     initialStrikethrough = item.isStrikethrough,
                     initialFontSize = item.fontSizeSp,
                     initialColor = item.color,
+                    panelKey = textPanelSession to item.id,
                     onConfirm = { text, align, bold, italic, underline, strike, size, col ->
                         val updated = item.copy(
                             text = text,
@@ -1950,42 +2037,15 @@ private fun InteractiveCropOverlay(
                             }
                             currentOnCropChange(c)
                         } else {
-                            val targetR = aspectRatio
-                            when (activeHandle) {
-                                DragHandle.BOTTOM_RIGHT -> {
-                                    val newR = (c.right + dNormX).coerceIn(c.left + minNorm, 1f)
-                                    val newW = newR - c.left
-                                    val newH = (newW * imageAspect) / targetR
-                                    if (c.top + newH <= 1f) {
-                                        c = c.copy(right = newR, bottom = c.top + newH)
-                                    }
-                                }
-                                DragHandle.BOTTOM_LEFT -> {
-                                    val newL = (c.left + dNormX).coerceIn(0f, c.right - minNorm)
-                                    val newW = c.right - newL
-                                    val newH = (newW * imageAspect) / targetR
-                                    if (c.top + newH <= 1f) {
-                                        c = c.copy(left = newL, bottom = c.top + newH)
-                                    }
-                                }
-                                DragHandle.TOP_RIGHT -> {
-                                    val newR = (c.right + dNormX).coerceIn(c.left + minNorm, 1f)
-                                    val newW = newR - c.left
-                                    val newH = (newW * imageAspect) / targetR
-                                    if (c.bottom - newH >= 0f) {
-                                        c = c.copy(right = newR, top = c.bottom - newH)
-                                    }
-                                }
-                                DragHandle.TOP_LEFT -> {
-                                    val newL = (c.left + dNormX).coerceIn(0f, c.right - minNorm)
-                                    val newW = c.right - newL
-                                    val newH = (newW * imageAspect) / targetR
-                                    if (c.bottom - newH >= 0f) {
-                                        c = c.copy(left = newL, top = c.bottom - newH)
-                                    }
-                                }
-                                else -> Unit
-                            }
+                            c = resizeLockedAspectCrop(
+                                c = c,
+                                handle = activeHandle,
+                                dNormX = dNormX,
+                                dNormY = dNormY,
+                                imageAspect = imageAspect,
+                                targetRatio = aspectRatio,
+                                minNorm = minNorm,
+                            )
                             currentOnCropChange(c)
                         }
                 }
@@ -2103,13 +2163,18 @@ fun StickerPickerDialog(
     var showHidden by remember { mutableStateOf(false) }
     var selectedAlbumId by remember { mutableStateOf<Long?>(null) }
     val displayedAlbums = remember(showHidden, allAlbums, albums) {
-        (if (showHidden) allAlbums else albums).distinctBy { it.id }
+        (if (showHidden) allAlbums else albums)
+            .filter { !it.isSecure }
+            .distinctBy { it.id }
     }
     val currentAlbum = remember(selectedAlbumId, allAlbums) {
-        allAlbums.find { it.id == selectedAlbumId }
+        allAlbums.find { it.id == selectedAlbumId && !it.isSecure }
     }
     val hasHidden = remember(allAlbums, albums, hiddenAlbumIds) {
-        allAlbums.size > albums.size || hiddenAlbumIds.isNotEmpty() || allAlbums.any { it.isHidden }
+        val nonSecureAll = allAlbums.filter { !it.isSecure }
+        val nonSecureVisible = albums.filter { !it.isSecure }
+        nonSecureAll.size > nonSecureVisible.size ||
+            nonSecureAll.any { it.isHidden || it.id in hiddenAlbumIds }
     }
 
     BackHandler(enabled = selectedAlbumId != null) {
@@ -2260,11 +2325,18 @@ fun StickerPickerDialog(
                                 }
                             }
                         } else {
-                            val mediaItems = remember(selectedAlbumId, availableMedia, favoriteMediaIds) {
+                            val mediaItems = remember(selectedAlbumId, currentAlbum, availableMedia, favoriteMediaIds) {
+                                val legacyIds = currentAlbum?.legacyBucketIds.orEmpty()
                                 (if (selectedAlbumId == AlbumIds.FAVORITES) {
-                                    availableMedia.filter { it.id in favoriteMediaIds && !it.isVideo }
+                                    availableMedia.filter {
+                                        it.id in favoriteMediaIds && !it.isVideo && !it.isOtherFile && !it.isEncrypted
+                                    }
                                 } else {
-                                    availableMedia.filter { it.bucketId == selectedAlbumId && !it.isVideo }
+                                    availableMedia.filter {
+                                        val matchesAlbum = it.bucketId == selectedAlbumId ||
+                                            (legacyIds.isNotEmpty() && ((it.rawBucketId != 0L && it.rawBucketId in legacyIds) || it.bucketId in legacyIds))
+                                        matchesAlbum && !it.isVideo && !it.isOtherFile && !it.isEncrypted
+                                    }
                                 }).distinctBy { it.id }
                             }
                             if (mediaItems.isEmpty()) {
@@ -2495,7 +2567,12 @@ internal fun withGeometry(
     currentDisplayAspect: Float,
 ): ImageEditState {
     val sourceCrop = ImageEditEngine.cropDisplayToSource(state.crop, state.rotation, state.flipH, state.flipV)
-    val sourceBlur = ImageEditEngine.blurDisplayToSource(state.blur, state.rotation, state.flipH, state.flipV)
+    val newBlur = if (state.blur.type == BlurType.NONE) {
+        state.blur
+    } else {
+        val sourceBlur = ImageEditEngine.blurDisplayToSource(state.blur, state.rotation, state.flipH, state.flipV)
+        ImageEditEngine.blurSourceToDisplay(sourceBlur, rotation, flipH, flipV)
+    }
     val quarterTurnChange = ((rotation - state.rotation) % 180 + 180) % 180 == 90
     val newAspect = if (quarterTurnChange) 1f / currentDisplayAspect else currentDisplayAspect
     val newCrop = state.aspectRatio?.let { computeAspectCrop(newAspect, it) }
@@ -2505,7 +2582,7 @@ internal fun withGeometry(
         flipH = flipH,
         flipV = flipV,
         crop = newCrop,
-        blur = ImageEditEngine.blurSourceToDisplay(sourceBlur, rotation, flipH, flipV),
+        blur = newBlur,
     )
 }
 

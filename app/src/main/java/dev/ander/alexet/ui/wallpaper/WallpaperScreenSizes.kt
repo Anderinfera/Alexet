@@ -344,7 +344,7 @@ private fun normalizePortrait(size: IntSize2): IntSize2 {
     }
 }
 
-private fun isLikelyFolded(
+internal fun isLikelyFolded(
     foldableState: FoldableState?,
     current: IntSize2?,
     unfoldedTarget: IntSize2?,
@@ -360,7 +360,7 @@ private fun isLikelyFolded(
         val maxArea = unfoldedTarget.width.toLong() * unfoldedTarget.height
         if (maxArea > 0 && curArea * 1.5 < maxArea) return true
     }
-    return current != null && current.width < 700
+    return current != null && current.aspect <= 0.65f
 }
 
 /**

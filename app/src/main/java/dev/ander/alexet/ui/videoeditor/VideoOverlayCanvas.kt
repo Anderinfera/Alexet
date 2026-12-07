@@ -131,6 +131,9 @@ fun VideoOverlayCanvas(
         val coroutineScope = rememberCoroutineScope()
         var pendingSingleTapJob by remember { mutableStateOf<Job?>(null) }
         var lastTapTime by remember { mutableStateOf(0L) }
+        val currentFrameWidth by rememberUpdatedState(frameWidth)
+        val currentFrameHeight by rememberUpdatedState(frameHeight)
+        val currentOnImageDoubleTap by rememberUpdatedState(onImageDoubleTap)
 
         // --- 1. Unified Canvas Gesture Layer (Framing, Scrim, 2-Finger Text Gestures & Canvas Taps) ---
         Box(
@@ -143,90 +146,98 @@ fun VideoOverlayCanvas(
                         val downPos = down.position
                         var isDraggingOrTransforming = false
 
-                        val clipOnDown = state.project.selectedClip
+                        val clipOnDown = state.activePreviewClip()
                         var currentPanX = clipOnDown?.panX ?: 0f
                         var currentPanY = clipOnDown?.panY ?: 0f
                         var currentZoom = clipOnDown?.zoomScale ?: 1.0f
 
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val activePointers = event.changes.filter { it.pressed }
-                            if (activePointers.isEmpty()) {
-                                break
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val activePointers = event.changes.filter { it.pressed }
+                                if (activePointers.isEmpty()) {
+                                    break
+                                }
+
+                                val pointerCount = activePointers.size
+
+                                if (pointerCount >= 2) {
+                                    val currentSelectedText = project.selectedTextId
+                                    val p1 = activePointers[0]
+                                    val p2 = activePointers[1]
+                                    val prevP1 = p1.previousPosition
+                                    val prevP2 = p2.previousPosition
+
+                                    val prevDist = (prevP1 - prevP2).getDistance()
+                                    val currentDist = (p1.position - p2.position).getDistance()
+                                    val panDelta = ((p1.position - prevP1) + (p2.position - prevP2)) / 2f
+
+                                    if (currentSelectedText != null) {
+                                        // Two fingers: move selected text + pinch scale selected text
+                                        isDraggingOrTransforming = true
+                                        val fw = currentFrameWidth
+                                        val fh = currentFrameHeight
+                                        if (fw > 0f && fh > 0f) {
+                                            state.moveTextOverlay(currentSelectedText, panDelta.x / fw, panDelta.y / fh)
+                                        }
+                                        if (prevDist > 20f) {
+                                            val scaleDelta = (currentDist / prevDist) - 1f
+                                            state.scaleTextOverlay(currentSelectedText, scaleDelta)
+                                        }
+                                        p1.consume()
+                                        p2.consume()
+                                    } else if (isFramingActive) {
+                                        // Multi-touch Pinch to Zoom & Pan video framing — CANCELS pan lock
+                                        isDraggingOrTransforming = true
+                                        state.framingLocked = false
+                                        state.fitLocked = false
+                                        val zoomDelta = if (prevDist > 20f) currentDist / prevDist else 1f
+                                        p1.consume()
+                                        p2.consume()
+
+                                        currentZoom = (currentZoom * zoomDelta).coerceIn(MIN_FRAMING_ZOOM, 5.0f)
+                                        currentPanX += panDelta.x
+                                        currentPanY += panDelta.y
+
+                                        // Free pan — no clamping since panLocked is false
+                                        state.updateFraming(currentPanX, currentPanY, currentZoom)
+                                    }
+                                } else if (pointerCount == 1 && isFramingActive && project.selectedTextId == null) {
+                                    val change = activePointers[0]
+                                    val dragDelta = change.positionChange()
+                                    val distFromDown = (change.position - downPos).getDistance()
+
+                                    if (distFromDown > viewConfiguration.touchSlop) {
+                                        isDraggingOrTransforming = true
+                                    }
+
+                                    if (isDraggingOrTransforming) {
+                                        change.consume()
+                                        currentPanX += dragDelta.x
+                                        currentPanY += dragDelta.y
+
+                                        if (state.fitLocked) {
+                                            // "Fit": only along the free side, never out of the frame.
+                                            val (x, y) = state.clampFit(currentPanX, currentPanY, currentZoom)
+                                            currentPanX = x
+                                            currentPanY = y
+                                            state.updateFraming(currentPanX, currentPanY, currentZoom)
+                                        } else if (state.framingLocked) {
+                                            // Clamp pan so black background never shows inside the frame: the
+                                            // limits come from the picture's own size (it covers the frame).
+                                            val (maxPanX, maxPanY) = state.lockedPanLimits(currentZoom)
+                                            currentPanX = currentPanX.coerceIn(-maxPanX, maxPanX)
+                                            currentPanY = currentPanY.coerceIn(-maxPanY, maxPanY)
+                                            state.updateFraming(currentPanX, currentPanY, currentZoom, maxPanX, maxPanY)
+                                        } else {
+                                            state.updateFraming(currentPanX, currentPanY, currentZoom)
+                                        }
+                                    }
+                                }
                             }
-
-                            val pointerCount = activePointers.size
-
-                            if (pointerCount >= 2) {
-                                val currentSelectedText = project.selectedTextId
-                                val p1 = activePointers[0]
-                                val p2 = activePointers[1]
-                                val prevP1 = p1.previousPosition
-                                val prevP2 = p2.previousPosition
-
-                                val prevDist = (prevP1 - prevP2).getDistance()
-                                val currentDist = (p1.position - p2.position).getDistance()
-                                val panDelta = ((p1.position - prevP1) + (p2.position - prevP2)) / 2f
-
-                                if (currentSelectedText != null) {
-                                    // Two fingers: move selected text + pinch scale selected text
-                                    isDraggingOrTransforming = true
-                                    if (frameWidth > 0f && frameHeight > 0f) {
-                                        state.moveTextOverlay(currentSelectedText, panDelta.x / frameWidth, panDelta.y / frameHeight)
-                                    }
-                                    if (prevDist > 20f) {
-                                        val scaleDelta = (currentDist / prevDist) - 1f
-                                        state.scaleTextOverlay(currentSelectedText, scaleDelta)
-                                    }
-                                    p1.consume()
-                                    p2.consume()
-                                } else if (isFramingActive) {
-                                    // Multi-touch Pinch to Zoom & Pan video framing — CANCELS pan lock
-                                    isDraggingOrTransforming = true
-                                    state.framingLocked = false
-                                    state.fitLocked = false
-                                    val zoomDelta = if (prevDist > 20f) currentDist / prevDist else 1f
-                                    p1.consume()
-                                    p2.consume()
-
-                                    currentZoom = (currentZoom * zoomDelta).coerceIn(MIN_FRAMING_ZOOM, 5.0f)
-                                    currentPanX += panDelta.x
-                                    currentPanY += panDelta.y
-
-                                    // Free pan — no clamping since panLocked is false
-                                    state.updateFraming(currentPanX, currentPanY, currentZoom)
-                                }
-                            } else if (pointerCount == 1 && isFramingActive && project.selectedTextId == null) {
-                                val change = activePointers[0]
-                                val dragDelta = change.positionChange()
-                                val distFromDown = (change.position - downPos).getDistance()
-
-                                if (distFromDown > viewConfiguration.touchSlop) {
-                                    isDraggingOrTransforming = true
-                                }
-
-                                if (isDraggingOrTransforming) {
-                                    change.consume()
-                                    currentPanX += dragDelta.x
-                                    currentPanY += dragDelta.y
-
-                                    if (state.fitLocked) {
-                                        // "Fit": only along the free side, never out of the frame.
-                                        val (x, y) = state.clampFit(currentPanX, currentPanY, currentZoom)
-                                        currentPanX = x
-                                        currentPanY = y
-                                        state.updateFraming(currentPanX, currentPanY, currentZoom)
-                                    } else if (state.framingLocked) {
-                                        // Clamp pan so black background never shows inside the frame: the
-                                        // limits come from the picture's own size (it covers the frame).
-                                        val (maxPanX, maxPanY) = state.lockedPanLimits(currentZoom)
-                                        currentPanX = currentPanX.coerceIn(-maxPanX, maxPanX)
-                                        currentPanY = currentPanY.coerceIn(-maxPanY, maxPanY)
-                                        state.updateFraming(currentPanX, currentPanY, currentZoom, maxPanX, maxPanY)
-                                    } else {
-                                        state.updateFraming(currentPanX, currentPanY, currentZoom)
-                                    }
-                                }
+                        } finally {
+                            if (isDraggingOrTransforming) {
+                                state.endGesture()
                             }
                         }
 
@@ -244,7 +255,7 @@ fun VideoOverlayCanvas(
                                 // Fill the frame and lock it, or (already locked) show the whole picture.
                                 // The preview covers the frame at zoom 1: the ratio applied again
                                 // zoomed in far too much.
-                                if (state.project.selectedClip != null) state.toggleFraming()
+                                if (state.activePreviewClip() != null) state.toggleFraming()
                             } else {
                                 // First Tap on canvas: schedule single tap with debounce
                                 lastTapTime = downTime
@@ -474,6 +485,7 @@ fun VideoOverlayCanvas(
                                 val rawRot = ((item.rotationDeg + 90f) / 90f).roundToInt() * 90f
                                 val nextRot = ((rawRot % 360f) + 360f) % 360f
                                 state.setTextRotation(item.id, nextRot)
+                                state.endGesture()
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -535,36 +547,43 @@ fun VideoOverlayCanvas(
                         }
                         var lastTapAt = 0L
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = true)
                             state.selectImage(item.id)
                             var drag = awaitTouchSlopOrCancellation(down.id) { change, over ->
                                 change.consume()
                                 move(over)
                             }
                             if (drag == null) {
-                                // A tap: two in a row open the sticker's menu.
-                                if (down.uptimeMillis - lastTapAt < DOUBLE_TAP_MS) {
-                                    lastTapAt = 0L
-                                    onImageDoubleTap(item.id)
-                                } else {
-                                    lastTapAt = down.uptimeMillis
+                                // Only count an unconsumed pointer release as a sticker-body tap
+                                // so child handle clicks/drags never trigger double-tap.
+                                val upChange = currentEvent.changes.firstOrNull { it.id == down.id }
+                                if (upChange != null && !upChange.isConsumed && upChange.changedToUpIgnoreConsumed()) {
+                                    if (down.uptimeMillis - lastTapAt < DOUBLE_TAP_MS) {
+                                        lastTapAt = 0L
+                                        currentOnImageDoubleTap(item.id)
+                                    } else {
+                                        lastTapAt = down.uptimeMillis
+                                    }
                                 }
                                 return@awaitEachGesture
                             }
                             lastTapAt = 0L
-                            while (drag != null) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (change.changedToUpIgnoreConsumed()) {
-                                    break
+                            try {
+                                while (drag != null) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (change.changedToUpIgnoreConsumed()) {
+                                        break
+                                    }
+                                    val dragAmount = change.positionChange()
+                                    change.consume()
+                                    move(dragAmount)
+                                    drag = if (change.isConsumed) change else null
                                 }
-                                val dragAmount = change.positionChange()
-                                change.consume()
-                                move(dragAmount)
-                                drag = if (change.isConsumed) change else null
+                            } finally {
+                                // The next drag is a new undo step.
+                                state.endGesture()
                             }
-                            // The next drag is a new undo step.
-                            state.endGesture()
                         }
                     },
             ) {
@@ -636,7 +655,10 @@ fun VideoOverlayCanvas(
                             .offset(x = 12.dp, y = 12.dp)
                             .size(28.dp)
                             .pointerInput(item.id) {
-                                detectDragGestures { change, dragAmount ->
+                                detectDragGestures(
+                                    onDragEnd = { state.endGesture() },
+                                    onDragCancel = { state.endGesture() },
+                                ) { change, dragAmount ->
                                     change.consume()
                                     val scaleDelta = (dragAmount.x + dragAmount.y) / 100f
                                     state.scaleImageOverlay(item.id, scaleDelta)
@@ -672,6 +694,7 @@ fun VideoOverlayCanvas(
                                 val rawRot = ((item.rotationDeg + 90f) / 90f).roundToInt() * 90f
                                 val nextRot = ((rawRot % 360f) + 360f) % 360f
                                 state.setImageRotation(item.id, nextRot)
+                                state.endGesture()
                             },
                         contentAlignment = Alignment.Center,
                     ) {

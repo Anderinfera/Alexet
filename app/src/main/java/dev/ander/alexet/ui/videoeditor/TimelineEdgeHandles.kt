@@ -18,7 +18,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -85,6 +88,8 @@ internal fun EdgeHandles(
     val density = LocalDensity.current
     val inner = minOf(innerWidth, widthDp / 3)
     val innerColor = if (selected) color else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    // Keep an actively dragged outer handle mounted even if canGrow/room flips mid-drag at a boundary.
+    var draggingSlot by remember(itemId) { mutableStateOf<String?>(null) }
     EdgeHandle(
         key = EdgeHandleKey(itemId, pxPerMs, "inner-start"),
         modifier = Modifier.offset(x = leftDp).width(inner),
@@ -101,37 +106,48 @@ internal fun EdgeHandles(
         drag = endDrag,
         grip = false,
     )
-    if (!selected) return
+    if (!selected && draggingSlot == null) return
 
     val outerPx = with(density) { OUTER_HANDLE_WIDTH.toPx() }
-    if (startRoom.canGrow) {
+    val showOuterStart = draggingSlot == "outer-start" ||
+        (selected && startRoom.canGrow && (startRoom.roomPx == null || startRoom.roomPx >= outerPx))
+    if (showOuterStart) {
+        EdgeHandle(
+            key = EdgeHandleKey(itemId, pxPerMs, "outer-start"),
+            modifier = Modifier.offset(x = leftDp - OUTER_HANDLE_WIDTH).width(OUTER_HANDLE_WIDTH),
+            color = color,
+            shape = OuterStartShape,
+            drag = startDrag,
+            grip = true,
+            onDragStateChange = { active ->
+                if (active) draggingSlot = "outer-start" else if (draggingSlot == "outer-start") draggingSlot = null
+            },
+        )
+    } else if (selected && startRoom.canGrow) {
         val room = startRoom.roomPx
-        if (room == null || room >= outerPx) {
-            EdgeHandle(
-                key = EdgeHandleKey(itemId, pxPerMs, "outer-start"),
-                modifier = Modifier.offset(x = leftDp - OUTER_HANDLE_WIDTH).width(OUTER_HANDLE_WIDTH),
-                color = color,
-                shape = OuterStartShape,
-                drag = startDrag,
-                grip = true,
-            )
-        } else {
+        if (room != null) {
             val roomDp = with(density) { room.toDp() }
             EdgeWave(centerDp = leftDp - roomDp / 2, gapDp = roomDp, color = color)
         }
     }
-    if (endRoom.canGrow) {
+
+    val showOuterEnd = draggingSlot == "outer-end" ||
+        (selected && endRoom.canGrow && (endRoom.roomPx == null || endRoom.roomPx >= outerPx))
+    if (showOuterEnd) {
+        EdgeHandle(
+            key = EdgeHandleKey(itemId, pxPerMs, "outer-end"),
+            modifier = Modifier.offset(x = leftDp + widthDp).width(OUTER_HANDLE_WIDTH),
+            color = color,
+            shape = OuterEndShape,
+            drag = endDrag,
+            grip = true,
+            onDragStateChange = { active ->
+                if (active) draggingSlot = "outer-end" else if (draggingSlot == "outer-end") draggingSlot = null
+            },
+        )
+    } else if (selected && endRoom.canGrow) {
         val room = endRoom.roomPx
-        if (room == null || room >= outerPx) {
-            EdgeHandle(
-                key = EdgeHandleKey(itemId, pxPerMs, "outer-end"),
-                modifier = Modifier.offset(x = leftDp + widthDp).width(OUTER_HANDLE_WIDTH),
-                color = color,
-                shape = OuterEndShape,
-                drag = endDrag,
-                grip = true,
-            )
-        } else {
+        if (room != null) {
             val roomDp = with(density) { room.toDp() }
             EdgeWave(centerDp = leftDp + widthDp + roomDp / 2, gapDp = roomDp, color = color)
         }
@@ -146,22 +162,49 @@ private fun EdgeHandle(
     shape: Shape,
     drag: EdgeDrag,
     grip: Boolean,
+    onDragStateChange: (Boolean) -> Unit = {},
 ) {
     // The gesture outlives this composition: it calls the newest lambdas (the item moved meanwhile).
     val current by rememberUpdatedState(drag)
+    val currentOnDragStateChange by rememberUpdatedState(onDragStateChange)
     Box(
         modifier = modifier
             .fillMaxHeight()
             .zIndex(10f)
             .background(color, shape)
             .pointerInput(key) {
-                detectHorizontalDragGestures(
-                    onDragStart = { current.onStart() },
-                    onDragEnd = { current.onEnd() },
-                    onDragCancel = { current.onEnd() },
-                ) { change, dragAmount ->
-                    change.consume()
-                    current.onDrag(dragAmount)
+                var dragActive = false
+                try {
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            dragActive = true
+                            currentOnDragStateChange(true)
+                            current.onStart()
+                        },
+                        onDragEnd = {
+                            if (dragActive) {
+                                dragActive = false
+                                current.onEnd()
+                                currentOnDragStateChange(false)
+                            }
+                        },
+                        onDragCancel = {
+                            if (dragActive) {
+                                dragActive = false
+                                current.onEnd()
+                                currentOnDragStateChange(false)
+                            }
+                        },
+                    ) { change, dragAmount ->
+                        change.consume()
+                        current.onDrag(dragAmount)
+                    }
+                } finally {
+                    if (dragActive) {
+                        dragActive = false
+                        current.onEnd()
+                        currentOnDragStateChange(false)
+                    }
                 }
             },
         contentAlignment = Alignment.Center,

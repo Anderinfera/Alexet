@@ -89,6 +89,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -874,16 +875,17 @@ fun TextEditExpandedPanel(
     onConfirm: (text: String, align: Int, bold: Boolean, italic: Boolean, underline: Boolean, strike: Boolean, size: Float, color: Int) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    panelKey: Any? = null,
 ) {
-    var text by remember { mutableStateOf(initialText) }
-    var alignment by remember { mutableIntStateOf(initialAlignment) }
-    var isBold by remember { mutableStateOf(initialBold) }
-    var isItalic by remember { mutableStateOf(initialItalic) }
-    var isUnderline by remember { mutableStateOf(initialUnderline) }
-    var isStrikethrough by remember { mutableStateOf(initialStrikethrough) }
-    var fontSize by remember { mutableFloatStateOf(initialFontSize) }
-    var color by remember { mutableIntStateOf(initialColor) }
-    var showFullColorPicker by remember { mutableStateOf(false) }
+    var text by remember(panelKey) { mutableStateOf(initialText) }
+    var alignment by remember(panelKey) { mutableIntStateOf(initialAlignment) }
+    var isBold by remember(panelKey) { mutableStateOf(initialBold) }
+    var isItalic by remember(panelKey) { mutableStateOf(initialItalic) }
+    var isUnderline by remember(panelKey) { mutableStateOf(initialUnderline) }
+    var isStrikethrough by remember(panelKey) { mutableStateOf(initialStrikethrough) }
+    var fontSize by remember(panelKey) { mutableFloatStateOf(initialFontSize) }
+    var color by remember(panelKey) { mutableIntStateOf(initialColor) }
+    var showFullColorPicker by remember(panelKey) { mutableStateOf(false) }
 
     val colors = MaterialTheme.colorScheme
 
@@ -1131,17 +1133,13 @@ fun TextEditExpandedPanel(
 
     if (showFullColorPicker) {
         Dialog(onDismissRequest = { showFullColorPicker = false }) {
-            Surface(
+            AdvancedColorPickerView(
+                initialColor = color,
+                onColorSelected = { color = it },
+                onOpenEyedropper = null,
+                onClose = { showFullColorPicker = false },
                 shape = RoundedCornerShape(28.dp),
-                color = colors.surfaceContainerHigh,
-            ) {
-                AdvancedColorPickerView(
-                    initialColor = color,
-                    onColorSelected = { color = it },
-                    onOpenEyedropper = {},
-                    onClose = { showFullColorPicker = false },
-                )
-            }
+            )
         }
     }
 }
@@ -1358,9 +1356,10 @@ fun BrushControlsBar(
 fun AdvancedColorPickerView(
     initialColor: Int,
     onColorSelected: (Int) -> Unit,
-    onOpenEyedropper: () -> Unit,
+    onOpenEyedropper: (() -> Unit)? = null,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
 ) {
     val initialHsv = remember(initialColor) {
         val hsv = FloatArray(3)
@@ -1388,7 +1387,7 @@ fun AdvancedColorPickerView(
             .fillMaxWidth()
             .imePadding(),
         color = colors.surfaceContainerHigh,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = shape,
     ) {
         Column(
             modifier = Modifier
@@ -1479,17 +1478,19 @@ fun AdvancedColorPickerView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilledTonalIconButton(
-                    onClick = onOpenEyedropper,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .border(1.5.dp, colors.primary, CircleShape),
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = colors.surfaceContainer,
-                        contentColor = colors.primary,
-                    ),
-                ) {
-                    Icon(Icons.Rounded.Colorize, contentDescription = stringResource(R.string.eyedropper), modifier = Modifier.size(20.dp))
+                if (onOpenEyedropper != null) {
+                    FilledTonalIconButton(
+                        onClick = onOpenEyedropper,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .border(1.5.dp, colors.primary, CircleShape),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = colors.surfaceContainer,
+                            contentColor = colors.primary,
+                        ),
+                    ) {
+                        Icon(Icons.Rounded.Colorize, contentDescription = stringResource(R.string.eyedropper), modifier = Modifier.size(20.dp))
+                    }
                 }
 
                 val swatches = remember {
@@ -1525,6 +1526,7 @@ fun AdvancedColorPickerView(
                                 hue = hsv[0]
                                 sat = hsv[1]
                                 valB = hsv[2]
+                                alpha = android.graphics.Color.alpha(c) / 255f
                             },
                     )
                 }
@@ -1718,7 +1720,7 @@ private fun ExactAspectDialog(
                     ) {
                         OutlinedTextField(
                             value = valX,
-                            onValueChange = { valX = it.filter { ch -> ch.isDigit() } },
+                            onValueChange = { valX = it.filter { ch -> ch.isDigit() }.take(6) },
                             label = { Text("X") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -1728,7 +1730,7 @@ private fun ExactAspectDialog(
                         Text(if (isPixelMode) "×" else ":", fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         OutlinedTextField(
                             value = valY,
-                            onValueChange = { valY = it.filter { ch -> ch.isDigit() } },
+                            onValueChange = { valY = it.filter { ch -> ch.isDigit() }.take(6) },
                             label = { Text("Y") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -1740,14 +1742,13 @@ private fun ExactAspectDialog(
             }
         },
         confirmButton = {
-            val x = valX.toFloatOrNull()
-            val y = valY.toFloatOrNull()
+            val ratio = parseExactAspectRatio(valX, valY)
             Button(
-                // Empty or zero field used to become 1 silently ("16 : empty" -> 16:1).
-                enabled = x != null && y != null && x > 0f && y > 0f,
+                // Empty, zero, non-finite, or extreme ratios are rejected (extreme ratios freeze crop handles).
+                enabled = ratio != null,
                 shape = CircleShape,
                 onClick = {
-                    if (x != null && y != null && x > 0f && y > 0f) onApply(x / y)
+                    if (ratio != null) onApply(ratio)
                 },
             ) {
                 Text(stringResource(R.string.save))
@@ -1759,6 +1760,15 @@ private fun ExactAspectDialog(
             }
         },
     )
+}
+
+internal fun parseExactAspectRatio(valX: String, valY: String): Float? {
+    val x = valX.toFloatOrNull() ?: return null
+    val y = valY.toFloatOrNull() ?: return null
+    if (!x.isFinite() || !y.isFinite() || x <= 0f || y <= 0f) return null
+    val ratio = x / y
+    if (!ratio.isFinite() || ratio < 0.05f || ratio > 20f) return null
+    return ratio
 }
 
 /** Tap/drag anywhere in the element reports the pointer as fractions (0..1) of width and height. */

@@ -95,16 +95,31 @@ class VideoEditorStateHolder(
      */
     var fitLocked by mutableStateOf(false)
 
+    /** Index of the clip currently visible in preview (under the playhead, falling back to selected). */
+    internal fun activePreviewClipIndex(): Int {
+        val playheadClipId = mapPlayheadToClip(playheadMs)?.first?.id
+        if (playheadClipId != null) {
+            val idx = project.clips.indexOfFirst { it.id == playheadClipId }
+            if (idx >= 0) return idx
+        }
+        return project.selectedClipIndex.takeIf { it in project.clips.indices }
+            ?: if (project.clips.isNotEmpty()) 0 else -1
+    }
+
+    internal fun activePreviewClip(): VideoClipItem? =
+        project.clips.getOrNull(activePreviewClipIndex())
+
     fun toggleFit() {
         if (fitLocked) {
             fitLocked = false
             return
         }
-        if (project.selectedClipIndex !in project.clips.indices) {
-            if (project.clips.isEmpty()) return
-            project = project.copy(selectedClipIndex = 0)
+        val idx = activePreviewClipIndex()
+        if (idx < 0) return
+        if (project.selectedClipIndex != idx) {
+            project = project.copy(selectedClipIndex = idx)
         }
-        val clip = project.selectedClip ?: return
+        val clip = project.clips[idx]
         val (fw, fh) = previewFramePx.takeIf { it.first > 0f && it.second > 0f } ?: previewContainerPx
         val (cw, ch) = previewCoverPx
         if (fw <= 0f || fh <= 0f || cw <= 0f || ch <= 0f) return
@@ -201,9 +216,10 @@ class VideoEditorStateHolder(
     }
 
     init {
-        val ids = initialMedia.mapTo(HashSet()) { it.id }
-        if (restored != null && restored.clips.isNotEmpty() && restored.clips.all { it.media.id in ids }) {
-            project = restored
+        if (restored != null && restored.clips.isNotEmpty()) {
+            project = restored.copy(
+                selectedClipIndex = restored.selectedClipIndex.coerceIn(0, restored.clips.lastIndex),
+            )
         } else {
             buildInitialProject(initialMedia, context)
         }
@@ -338,6 +354,9 @@ class VideoEditorStateHolder(
             val previous = undoStack.removeAt(undoStack.size - 1)
             redoStack.add(project)
             project = previous
+            framingLocked = false
+            fitLocked = false
+            playheadMs = playheadMs.coerceIn(0L, project.totalTimelineDurationMs.coerceAtLeast(0L))
             historyVersion++
         }
     }
@@ -348,12 +367,19 @@ class VideoEditorStateHolder(
             val next = redoStack.removeAt(redoStack.size - 1)
             undoStack.add(project)
             project = next
+            framingLocked = false
+            fitLocked = false
+            playheadMs = playheadMs.coerceIn(0L, project.totalTimelineDurationMs.coerceAtLeast(0L))
             historyVersion++
         }
     }
 
     fun selectClip(index: Int) {
         if (index in project.clips.indices) {
+            if (project.selectedClipIndex != index) {
+                framingLocked = false
+                fitLocked = false
+            }
             project = project.copy(
                 selectedClipIndex = index,
                 selectedTextId = null,
@@ -413,7 +439,9 @@ class VideoEditorStateHolder(
             mutable.removeAt(idx)
             val newIdx = idx.coerceAtMost(mutable.size - 1)
             project = project.copy(clips = mutable, selectedClipIndex = newIdx)
-            playheadMs = mutable.getOrNull(newIdx)?.timelineStartMs ?: 0L
+            framingLocked = false
+            fitLocked = false
+            seekTo(mutable.getOrNull(newIdx)?.timelineStartMs ?: 0L)
         }
     }
 
@@ -600,6 +628,7 @@ class VideoEditorStateHolder(
         }
         // A slower clip gets longer: the ones after it move instead of being overlapped.
         project = project.copy(clips = withoutOverlaps(mutable))
+        playheadMs = playheadMs.coerceIn(0L, project.totalTimelineDurationMs.coerceAtLeast(0L))
     }
 
     fun updateVolume(volume: Float, isMuted: Boolean, recordUndo: Boolean = true) {
@@ -632,7 +661,7 @@ class VideoEditorStateHolder(
         maxPanX: Float? = null,
         maxPanY: Float? = null,
     ) {
-        val idx = project.selectedClipIndex
+        val idx = activePreviewClipIndex()
         val clip = project.clips.getOrNull(idx) ?: return
         recordContinuousEdit("framing:$idx")
         // Down to 0.2: the whole of a landscape video in a 9:16 frame is about 0.32.
@@ -645,7 +674,7 @@ class VideoEditorStateHolder(
             panY = clampedPanY,
             zoomScale = clampedZoom,
         )
-        project = project.copy(clips = mutable)
+        project = project.copy(clips = mutable, selectedClipIndex = idx)
     }
 
     fun updateRotationFlip(rotation: Int, flipH: Boolean, flipV: Boolean, recordUndo: Boolean = true) {

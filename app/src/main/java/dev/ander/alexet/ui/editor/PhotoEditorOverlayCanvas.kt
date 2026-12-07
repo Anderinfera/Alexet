@@ -283,7 +283,7 @@ fun PhotoEditorOverlayCanvas(
                             .align(Alignment.TopCenter)
                             .offset(y = (-28).dp * inverseScale)
                             .graphicsLayer {
-                                rotationZ = -rotation
+                                rotationZ = if (flipH xor flipV) rotation else -rotation
                                 scaleX = inverseScale * (if (flipH) -1f else 1f)
                                 scaleY = inverseScale * (if (flipV) -1f else 1f)
                             }
@@ -565,8 +565,8 @@ fun InteractiveBlurOverlay(
     val currentConfig by rememberUpdatedState(config)
     val currentOnConfigChange by rememberUpdatedState(onConfigChange)
     val currentImageRect by rememberUpdatedState(imageRect)
-    val cx = imageRect.left + config.focusCenter.x * imageRect.width
-    val cy = imageRect.top + config.focusCenter.y * imageRect.height
+    val cx = imageRect.left + config.focusCenter.x.coerceIn(0f, 1f) * imageRect.width
+    val cy = imageRect.top + config.focusCenter.y.coerceIn(0f, 1f) * imageRect.height
     val w = imageRect.width.roundToInt().coerceAtLeast(1)
     val h = imageRect.height.roundToInt().coerceAtLeast(1)
     val minDim = minOf(imageRect.width, imageRect.height)
@@ -584,7 +584,10 @@ fun InteractiveBlurOverlay(
                     val cfg0 = currentConfig
                     val rect0 = currentImageRect
                     val min0 = minOf(rect0.width, rect0.height)
-                    val center0 = Offset(rect0.left + cfg0.focusCenter.x * rect0.width, rect0.top + cfg0.focusCenter.y * rect0.height)
+                    val center0 = Offset(
+                        rect0.left + cfg0.focusCenter.x.coerceIn(0f, 1f) * rect0.width,
+                        rect0.top + cfg0.focusCenter.y.coerceIn(0f, 1f) * rect0.height,
+                    )
                     val knob = center0 + Offset(ImageEditEngine.blurFocusPx(cfg0, rect0.width.roundToInt().coerceAtLeast(1), rect0.height.roundToInt().coerceAtLeast(1)), 0f)
                     if (cfg0.type == BlurType.RADIAL && min0 > 0f && (down.position - knob).getDistance() <= knobTouch) {
                         // Radius handle: the circle follows the finger.
@@ -624,8 +627,8 @@ fun InteractiveBlurOverlay(
                             changed = true
                         }
                         if (pan != Offset.Zero && rect.width > 0f && rect.height > 0f) {
-                            val newX = (updated.focusCenter.x + pan.x / rect.width).coerceIn(0.02f, 0.98f)
-                            val newY = (updated.focusCenter.y + pan.y / rect.height).coerceIn(0.02f, 0.98f)
+                            val newX = (updated.focusCenter.x.coerceIn(0f, 1f) + pan.x / rect.width).coerceIn(0.02f, 0.98f)
+                            val newY = (updated.focusCenter.y.coerceIn(0f, 1f) + pan.y / rect.height).coerceIn(0.02f, 0.98f)
                             updated = updated.copy(focusCenter = NormPoint(newX, newY))
                             changed = true
                         }

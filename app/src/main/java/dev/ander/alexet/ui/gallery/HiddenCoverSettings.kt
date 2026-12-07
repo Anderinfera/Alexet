@@ -350,8 +350,9 @@ internal fun HiddenCoverSettingsPage(
                         picking = null
                     }
                 },
-                onOpenEyedropper = {},
+                onOpenEyedropper = null,
                 onClose = { picking = null },
+                shape = RoundedCornerShape(28.dp),
             )
         }
     }

@@ -646,10 +646,10 @@ fun VideoEditorControls(
                             }
                         }
                         Slider(
-                            value = selectedText.rotationDeg,
+                            value = selectedText.rotationDeg.coerceIn(0f, 359f),
                             onValueChange = { state.setTextRotation(selectedText.id, it) },
                             onValueChangeFinished = { state.endGesture() },
-                            valueRange = 0f..360f,
+                            valueRange = 0f..359f,
                             colors = sliderColors,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -771,7 +771,10 @@ fun VideoEditorControls(
                                 listOf(0f, 90f, 180f, 270f).forEach { deg ->
                                     VideoToolPillChip(
                                         selected = selectedImage.rotationDeg.roundToInt() == deg.toInt(),
-                                        onClick = { state.setImageRotation(selectedImage.id, deg) },
+                                        onClick = {
+                                            state.setImageRotation(selectedImage.id, deg)
+                                            state.endGesture()
+                                        },
                                         label = "${deg.toInt()}°",
                                         tabular = true,
                                     )
@@ -780,9 +783,10 @@ fun VideoEditorControls(
                         }
 
                         Slider(
-                            value = selectedImage.rotationDeg,
+                            value = selectedImage.rotationDeg.coerceIn(0f, 359f),
                             onValueChange = { state.setImageRotation(selectedImage.id, it) },
-                            valueRange = 0f..360f,
+                            onValueChangeFinished = { state.endGesture() },
+                            valueRange = 0f..359f,
                             colors = sliderColors,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -815,11 +819,12 @@ fun VideoEditorControls(
                         }
 
                         Slider(
-                            value = selectedImage.scale,
+                            value = selectedImage.scale.coerceIn(0.3f, 5.0f),
                             onValueChange = { newScale ->
                                 state.scaleImageOverlay(selectedImage.id, newScale - selectedImage.scale)
                             },
-                            valueRange = 0.4f..3.0f,
+                            onValueChangeFinished = { state.endGesture() },
+                            valueRange = 0.3f..5.0f,
                             colors = sliderColors,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -1040,20 +1045,21 @@ fun VideoEditorControls(
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                // Custom angle slider (0°..360°)
+                                // Custom angle slider (0°..359°)
                                 Text(
                                     text = stringResource(R.string.ve_custom_angle),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Slider(
-                                    value = targetClip.rotation.toFloat(),
+                                    value = targetClip.rotation.toFloat().coerceIn(0f, 359f),
                                     onValueChange = { newVal ->
                                         // One undo step per drag (recorded inside updateRotationFlip).
                                         val rounded = (newVal.roundToInt() % 360 + 360) % 360
                                         state.updateRotationFlip(rounded, targetClip.flipH, targetClip.flipV, recordUndo = false)
                                     },
-                                    valueRange = 0f..360f,
+                                    onValueChangeFinished = { state.endGesture() },
+                                    valueRange = 0f..359f,
                                     colors = sliderColors,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
